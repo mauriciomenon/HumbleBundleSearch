@@ -5,3 +5,7 @@
 humble-export.json
 build/
 *.app
+
+# ícone gerado
+Icon.icns
+Icon.iconset/

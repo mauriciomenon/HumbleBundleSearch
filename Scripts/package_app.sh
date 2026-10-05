@@ -66,12 +66,11 @@ APP="$ROOT/${APP_NAME}.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 
-# Convert Icon.icon to Icon.icns if present (requires iconutil).
-ICON_SOURCE="$ROOT/Icon.icon"
+# Icon: gera Icon.iconset via Swift/AppKit e converte pra icns.
+ICONSET="$ROOT/Icon.iconset"
 ICON_TARGET="$ROOT/Icon.icns"
-if [[ -f "$ICON_SOURCE" ]]; then
-  iconutil --convert icns --output "$ICON_TARGET" "$ICON_SOURCE"
-fi
+swift "$ROOT/Scripts/make_icon.swift" "$ICONSET"
+iconutil --convert icns --output "$ICON_TARGET" "$ICONSET"
 
 LSUI_VALUE="false"
 if [[ "$MENU_BAR_APP" == "1" ]]; then
