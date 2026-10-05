@@ -131,15 +131,17 @@ extension LibraryDatabase {
             .filter { $0.isLetter || $0.isNumber }
     }
 
-    public func itemsMissingEdition(limit: Int = 100) throws -> [Item] {
+    public func itemsMissingEdition(limit: Int = 100, after: Int64 = 0) throws -> [Item] {
         try db.read { d in
-            try Item.filter(Column("edition_id") == nil)
+            try Item.filter(Column("edition_id") == nil && Column("id") > after)
                 .order(Column("id")).limit(limit).fetchAll(d)
         }
     }
 
-    /// Enriquece itens sem edição. `fetch` injetável para testes/reprocessamento.
-    /// Re-rodável: só pega items ainda sem edition_id.
+    /// Enriquece itens sem edição — varre o backlog inteiro via cursor de id
+    /// (sem cursor, os sem-match ficavam na cabeça da fila e eram re-tentados
+    /// a cada chamada, e a cauda nunca era consultada).
+    /// `fetch` injetável para testes/reprocessamento. Re-rodável.
     public func enrichMissing(
         limit: Int = 100,
         fetch: @Sendable (String) async throws -> EditionDraft? = { t in
@@ -149,28 +151,111 @@ extension LibraryDatabase {
         }
     ) async throws -> EnrichResult {
         var r = EnrichResult()
-        for item in try itemsMissingEdition(limit: limit) {
-            r.checked += 1
-            do {
-                if let draft = try await fetch(item.remoteName) {
-                    try apply(draft, to: item)
-                    r.matched += 1
+        var cursor: Int64 = 0
+        while true {
+            let batch = try itemsMissingEdition(limit: limit, after: cursor)
+            if batch.isEmpty { break }
+            for item in batch {
+                cursor = max(cursor, item.id ?? 0)
+                r.checked += 1
+                do {
+                    if let draft = try await fetchFirst(item.remoteName, fetch: fetch) {
+                        try apply(draft, to: item)
+                        r.matched += 1
+                    }
+                } catch {
+                    r.failed += 1
                 }
-            } catch {
-                r.failed += 1
+                try? await Task.sleep(for: .milliseconds(250)) // educado com a API
             }
-            try? await Task.sleep(for: .milliseconds(250)) // educado com a API
         }
         try rebuildFTS()
         return r
     }
 
-    /// Pipeline completo: GB→OL por item, capas por ISBN, lugar/sumário via OL.
+    /// Sufixos de edição ("Python Cookbook, 3E", "- Fourth Edition") afogam a
+    /// busca — tenta o título original e depois a versão limpa.
+    static func searchVariants(_ title: String) -> [String] {
+        let base = title.replacingOccurrences(
+            of: #"[,\-–—]\s*[^,\-–—]*(edition|\d+e)\s*$"#,
+            with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespaces)
+        return base != title && base.count >= 4 ? [title, base] : [title]
+    }
+
+    private func fetchFirst(
+        _ title: String,
+        fetch: @Sendable (String) async throws -> EditionDraft?
+    ) async throws -> EditionDraft? {
+        for q in Self.searchVariants(title) {
+            if let d = try await fetch(q) { return d }
+        }
+        return nil
+    }
+
+    /// Pipeline completo: GB→OL por item, ISBNs retroativos, capas por ISBN,
+    /// lugar/sumário via OL.
     public func enrichAll() async throws -> (r: EnrichResult, covers: Int, openLibrary: Int) {
         let r = try await enrichMissing()
+        _ = try await backfillEditionISBNs()
         let covers = try backfillCovers()
         let ol = try await enrichOpenLibrary()
         return (r, covers, ol)
+    }
+
+    /// Edições casadas antes do fields= no OL ficaram sem ISBN — re-busca por
+    /// título e preenche o que falta (isbn, editora, data, páginas, lugar).
+    /// Marca extras.isbn_tried pra não re-tentar quem não tem no OL. Re-rodável.
+    @discardableResult
+    public func backfillEditionISBNs(
+        limit: Int = 50,
+        fetch: @Sendable (String) async throws -> EditionDraft? = OpenLibrary.search
+    ) async throws -> Int {
+        struct E: Sendable { var id: Int64; var title: String }
+        var updated = 0
+        var cursor: Int64 = 0
+        while true {
+            let after = cursor
+            let eds = try await db.read { d in
+                try Row.fetchAll(d, sql: """
+                    SELECT e.id, w.title FROM editions e JOIN works w ON w.id=e.work_id
+                    WHERE e.id > ?
+                      AND COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) IS NULL
+                      AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.isbn_tried'),0) = 0
+                    ORDER BY e.id LIMIT ?
+                    """, arguments: [after, limit])
+                .map { E(id: $0["id"], title: $0["title"]) }
+            }
+            if eds.isEmpty { break }
+            for e in eds {
+                cursor = max(cursor, e.id)
+                if let d = try? await fetch(e.title) {
+                    try await db.write { db in
+                        try db.execute(sql: """
+                            UPDATE editions SET
+                              isbn13=COALESCE(NULLIF(isbn13,''),?),
+                              isbn10=COALESCE(NULLIF(isbn10,''),?),
+                              publisher=COALESCE(NULLIF(publisher,''),?),
+                              pub_date=COALESCE(NULLIF(pub_date,''),?),
+                              pages=COALESCE(pages,?),
+                              place=COALESCE(NULLIF(place,''),?)
+                            WHERE id=?
+                            """, arguments: [d.isbn13, d.isbn10, d.publisher,
+                                           d.pubDate, d.pages, d.place, e.id])
+                    }
+                    try mergeEditionData(e.id, cover: d.cover, toc: d.toc, place: d.place)
+                    updated += 1
+                }
+                try await db.write { d in
+                    try d.execute(sql: """
+                        UPDATE editions SET extras =
+                          json_set(COALESCE(extras,'{}'),'$.isbn_tried',1) WHERE id=?
+                        """, arguments: [e.id])
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+        return updated
     }
 
     func apply(_ d: EditionDraft, to item: Item) throws {
@@ -328,32 +413,39 @@ extension LibraryDatabase {
         fetch: @Sendable (String) async throws -> OpenLibraryData? = OpenLibrary.fetch
     ) async throws -> Int {
         struct E: Sendable { var id: Int64; var isbn: String? }
-        let eds = try await db.read { d in
-            try Row.fetchAll(d, sql: """
-                SELECT id, isbn13, isbn10 FROM editions
-                WHERE (place IS NULL
-                       OR json_extract(COALESCE(extras,'{}'),'$.toc') IS NULL)
-                  AND COALESCE(isbn13, isbn10) IS NOT NULL
-                  AND COALESCE(json_extract(COALESCE(extras,'{}'),'$.ol'),0) = 0
-                LIMIT ?
-                """, arguments: [limit])
-            .map { r in E(id: r["id"], isbn: r["isbn13"] ?? r["isbn10"]) }
-        }
         var updated = 0
-        for e in eds {
-            guard let isbn = e.isbn else { continue }
-            if let ol = try? await fetch(isbn) {
-                try mergeEditionData(e.id, cover: nil, toc: ol.toc, place: ol.place)
-                updated += 1
+        var cursor: Int64 = 0
+        while true {
+            let after = cursor
+            let eds = try await db.read { d in
+                try Row.fetchAll(d, sql: """
+                    SELECT id, isbn13, isbn10 FROM editions
+                    WHERE id > ?
+                      AND (place IS NULL
+                           OR json_extract(COALESCE(extras,'{}'),'$.toc') IS NULL)
+                      AND COALESCE(isbn13, isbn10) IS NOT NULL
+                      AND COALESCE(json_extract(COALESCE(extras,'{}'),'$.ol'),0) = 0
+                    ORDER BY id LIMIT ?
+                    """, arguments: [after, limit])
+                .map { r in E(id: r["id"], isbn: r["isbn13"] ?? r["isbn10"]) }
             }
-            // marca tentativa — não re-busca quem não tem dados no OL
-            try await db.write { d in
-                try d.execute(sql: """
-                    UPDATE editions SET extras =
-                      json_set(COALESCE(extras,'{}'),'$.ol',1) WHERE id=?
-                    """, arguments: [e.id])
+            if eds.isEmpty { break }
+            for e in eds {
+                cursor = max(cursor, e.id)
+                guard let isbn = e.isbn else { continue }
+                if let ol = try? await fetch(isbn) {
+                    try mergeEditionData(e.id, cover: nil, toc: ol.toc, place: ol.place)
+                    updated += 1
+                }
+                // marca tentativa — não re-busca quem não tem dados no OL
+                try await db.write { d in
+                    try d.execute(sql: """
+                        UPDATE editions SET extras =
+                          json_set(COALESCE(extras,'{}'),'$.ol',1) WHERE id=?
+                        """, arguments: [e.id])
+                }
+                try? await Task.sleep(for: .milliseconds(300))
             }
-            try? await Task.sleep(for: .milliseconds(300))
         }
         return updated
     }
@@ -373,6 +465,10 @@ public enum OpenLibrary {
         c.queryItems = [
             URLQueryItem(name: "title", value: title),
             URLQueryItem(name: "limit", value: "5"),
+            // sem fields= a resposta não traz isbn/publisher/páginas
+            URLQueryItem(name: "fields", value:
+                "title,subtitle,author_name,publisher,first_publish_year,"
+                + "number_of_pages_median,publish_place,language,isbn,cover_i"),
         ]
         let (data, _) = try await URLSession.shared.data(from: c.url!)
         guard let docs = (try JSONSerialization.jsonObject(with: data)

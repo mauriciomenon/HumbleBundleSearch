@@ -379,3 +379,16 @@ import Testing
     #expect(SafariCookies.parse(Data("lixo".utf8), name: "x",
                                 domain: "y") == nil)
 }
+
+@Test func searchVariantsStripEditionSuffix() {
+    #expect(LibraryDatabase.searchVariants("Python Cookbook, 3E")
+        == ["Python Cookbook, 3E", "Python Cookbook"])
+    #expect(LibraryDatabase.searchVariants("Mastering Python Networking - Fourth Edition")
+        == ["Mastering Python Networking - Fourth Edition", "Mastering Python Networking"])
+    #expect(LibraryDatabase.searchVariants("Hacking, 2nd edition")
+        == ["Hacking, 2nd edition", "Hacking"])
+    // sem sufixo de edição → uma variante só
+    #expect(LibraryDatabase.searchVariants("The GNU Make Book") == ["The GNU Make Book"])
+    #expect(LibraryDatabase.searchVariants("PostgreSQL: Up and Running")
+        == ["PostgreSQL: Up and Running"])
+}
