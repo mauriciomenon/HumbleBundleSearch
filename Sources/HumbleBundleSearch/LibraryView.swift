@@ -162,9 +162,37 @@ struct LibraryView: View {
                         Text("Todos").tag(String?.none)
                         ForEach(model.years, id: \.self) { Text($0).tag(String?($0)) }
                     }
+                    Picker("Loja", selection: $model.storeFilter) {
+                        Text("Todas").tag(String?.none)
+                        ForEach(model.stores, id: \.self) { Text($0).tag(String?($0)) }
+                    }
+                    Divider()
+                    Picker("Ordenar por", selection: $model.sortMode) {
+                        Text("Título").tag(LibraryDatabase.ItemSort.title)
+                        Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
+                        Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
+                    }
                 } label: {
                     Label("Filtros", systemImage: "line.3.horizontal.decrease.circle")
                 }
+            }
+            ToolbarItem {
+                Button {
+                    let p = NSSavePanel()
+                    p.nameFieldStringValue = "biblioteca.csv"
+                    p.allowedContentTypes = [.commaSeparatedText]
+                    if p.runModal() == .OK, let url = p.url {
+                        Task {
+                            if let csv = await model.exportCSV() {
+                                try? csv.write(to: url, atomically: true, encoding: .utf8)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Exportar CSV", systemImage: "square.and.arrow.up")
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .help("Exporta a biblioteca inteira em CSV (re-importável)")
             }
             ToolbarItem {
                 Button { Task { await model.enrich() } } label: {

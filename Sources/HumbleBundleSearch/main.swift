@@ -14,6 +14,7 @@ struct HumbleBundleSearchApp: App {
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
               --compare <url>     compara um bundle com a biblioteca (tenho/parecido/novo)
               --linkfiles <dir>   vincula arquivos locais aos downloads (md5 do Humble)
+              --export <arquivo>  exporta a biblioteca em CSV (re-importável)
               --shot              renderiza a UI com dados reais em /tmp/hbs-shots (sem abrir janela)
               --help              esta ajuda
               (sem flags)         abre a GUI
@@ -107,6 +108,24 @@ struct HumbleBundleSearchApp: App {
                     print("linkfiles: \(n) arquivos vinculados")
                 } catch {
                     print("linkfiles failed: \(error)")
+                }
+                sema.signal()
+            }
+            sema.wait()
+            exit(0)
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--export"),
+           CommandLine.arguments.indices.contains(i + 1) {
+            let out = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+            let sema = DispatchSemaphore(value: 0)
+            Task.detached {
+                do {
+                    let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
+                    try await db.exportCSV().write(to: out, atomically: true,
+                                                   encoding: .utf8)
+                    print("export: \(out.path)")
+                } catch {
+                    print("export failed: \(error)")
                 }
                 sema.signal()
             }

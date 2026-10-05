@@ -11,6 +11,8 @@ public struct LibraryStats: Sendable {
     public var purchasesPerYear: [StatPoint] = []
     public var spendPerYear: [StatPoint] = []
     public var itemsPerPublisher: [StatPoint] = []
+    public var itemsPerAuthor: [StatPoint] = []
+    public var editionsPerPubYear: [StatPoint] = []
     public var filesPerFormat: [StatPoint] = []
     public var totalPurchases = 0
     public var totalItems = 0
@@ -49,6 +51,17 @@ extension LibraryDatabase {
                 .sorted { $0.value == $1.value ? $0.label < $1.label
                                                : $0.value > $1.value }
                 .prefix(15).map { $0 }
+            s.itemsPerAuthor = try StatPoint.fetchAll(d, sql: """
+                SELECT a.name AS label, COUNT(DISTINCT wa.work_id) AS value
+                FROM authors a JOIN work_authors wa ON wa.author_id = a.id
+                GROUP BY a.id ORDER BY value DESC, label LIMIT 12
+                """)
+            s.editionsPerPubYear = try StatPoint.fetchAll(d, sql: """
+                SELECT substr(pub_date,1,4) AS label, COUNT(DISTINCT id) AS value
+                FROM editions
+                WHERE pub_date IS NOT NULL AND length(pub_date) >= 4
+                GROUP BY label ORDER BY label
+                """)
             s.filesPerFormat = try StatPoint.fetchAll(d, sql: """
                 SELECT format AS label, COUNT(*) AS value FROM downloads
                 GROUP BY format ORDER BY value DESC

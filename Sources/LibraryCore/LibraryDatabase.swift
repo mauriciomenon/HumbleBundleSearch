@@ -288,9 +288,14 @@ public actor LibraryDatabase {
         }
     }
 
+    public enum ItemSort: String, Sendable {
+        case title, recent, publisher
+    }
+
     public func itemRows(purchaseId: Int64? = nil, search: String = "",
                          format: String? = nil, publisher: String? = nil,
-                         year: String? = nil) throws -> [ItemRow] {
+                         year: String? = nil, store: String? = nil,
+                         sort: ItemSort = .title) throws -> [ItemRow] {
         try db.read { d in
             var sql = """
                 SELECT i.id, i.remote_name, i.machine_name, i.extras,
@@ -327,8 +332,23 @@ public actor LibraryDatabase {
                 conds.append("substr(p.purchased_at,1,4) = ?")
                 args.append(year)
             }
+            if let store {
+                conds.append("s.name = ?")
+                args.append(store)
+            }
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
-            sql += " GROUP BY i.id ORDER BY display_title"
+            sql += " GROUP BY i.id"
+            switch sort {
+            case .title:
+                sql += " ORDER BY display_title"
+            case .recent:
+                sql += " ORDER BY p.purchased_at DESC, display_title"
+            case .publisher:
+                sql += """
+                     ORDER BY COALESCE(ed.publisher,
+                         json_extract(i.extras,'$.payee'), ''), display_title
+                    """
+            }
             return try ItemRow.fetchAll(d, sql: sql, arguments: StatementArguments(args))
         }
     }
@@ -377,6 +397,15 @@ public actor LibraryDatabase {
             try String.fetchAll(d, sql: """
                 SELECT DISTINCT json_extract(extras,'$.payee') FROM items
                 WHERE json_extract(extras,'$.payee') IS NOT NULL ORDER BY 1
+                """)
+        }
+    }
+
+    public func distinctStores() throws -> [String] {
+        try db.read { d in
+            try String.fetchAll(d, sql: """
+                SELECT DISTINCT s.name FROM stores s
+                JOIN purchases p ON p.store_id = s.id ORDER BY 1
                 """)
         }
     }

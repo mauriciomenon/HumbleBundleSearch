@@ -49,6 +49,34 @@ struct StatsContent: View {
                 .frame(height: 160)
             }
 
+            if !stats.editionsPerPubYear.isEmpty {
+                SectionCard(title: "Edições por ano de publicação", icon: "books.vertical") {
+                    Chart(stats.editionsPerPubYear, id: \.label) {
+                        BarMark(x: .value("Ano", $0.label),
+                                y: .value("Edições", $0.value))
+                        .foregroundStyle(LinearGradient(
+                            colors: [.purple, .purple.opacity(0.55)],
+                            startPoint: .top, endPoint: .bottom))
+                        .cornerRadius(4)
+                    }
+                    .frame(height: 160)
+                }
+            }
+
+            if !stats.itemsPerAuthor.isEmpty {
+                SectionCard(title: "Autores (top 12)", icon: "person.2") {
+                    Chart(stats.itemsPerAuthor, id: \.label) {
+                        BarMark(x: .value("Obras", $0.value),
+                                y: .value("Autor", $0.label))
+                        .foregroundStyle(LinearGradient(
+                            colors: [.pink, .pink.opacity(0.55)],
+                            startPoint: .leading, endPoint: .trailing))
+                        .cornerRadius(4)
+                    }
+                    .frame(height: 280)
+                }
+            }
+
             SectionCard(title: "Livros por editora (top 15)", icon: "building.2") {
                 Chart(stats.itemsPerPublisher, id: \.label) {
                     BarMark(x: .value("Livros", $0.value),

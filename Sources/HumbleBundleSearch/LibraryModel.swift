@@ -29,6 +29,7 @@ final class LibraryModel {
     var formats: [String] = []
     var publishers: [String] = []
     var years: [String] = []
+    var stores: [String] = []
     var lastSync: String = ""
     var syncRuns: [SyncRunRow] = []
     var isBusy = false
@@ -40,6 +41,8 @@ final class LibraryModel {
     var formatFilter: String?
     var publisherFilter: String?
     var yearFilter: String?
+    var storeFilter: String?
+    var sortMode: LibraryDatabase.ItemSort = .title
     var selection: SidebarSel = .all
 
     var reportURL = ""
@@ -49,7 +52,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")"
+        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(storeFilter ?? "")|\(sortMode.rawValue)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -67,6 +70,7 @@ final class LibraryModel {
         formats = (try? await db?.distinctFormats()) ?? []
         publishers = (try? await db?.distinctPublishers()) ?? []
         years = (try? await db?.distinctYears()) ?? []
+        stores = (try? await db?.distinctStores()) ?? []
         stats = try? await db?.stats()
         await reloadItems()
         syncRuns = (try? await db?.syncRuns()) ?? []
@@ -93,7 +97,8 @@ final class LibraryModel {
                 var rows = try await db?.itemRows(
                     purchaseId: selectedPurchaseId,
                     search: fuzzy ? "" : searchText, format: formatFilter,
-                    publisher: publisherFilter, year: yearFilter) ?? []
+                    publisher: publisherFilter, year: yearFilter,
+                    store: storeFilter, sort: sortMode) ?? []
                 if fuzzy {
                     rows = rows
                         .compactMap { row -> (ItemRow, Int)? in
@@ -177,6 +182,10 @@ final class LibraryModel {
         } catch {
             alertMessage = "Falha no enriquecimento: \(error.localizedDescription)"
         }
+    }
+
+    func exportCSV() async -> String? {
+        try? await db?.exportCSV()
     }
 
     func linkLocalFolder(_ url: URL) async {

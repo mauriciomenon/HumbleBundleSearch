@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 /// Importador CSV genérico para compras de outras lojas.
 /// Cabeçalho obrigatório: `title`. Opcionais:
@@ -69,7 +70,12 @@ extension LibraryDatabase {
                 d.pubDate = v(row, "pubdate")
                 d.pages = v(row, "pages").flatMap { Int($0) }
                 d.language = v(row, "language")
-                if let a = v(row, "author") { d.authors = [a] }
+                if let a = v(row, "author") {
+                    // "A; B" (formato do exportCSV) vira dois autores
+                    d.authors = a.split(separator: ";")
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                        .filter { !$0.isEmpty }.map { String($0) }
+                }
                 var linked = item
                 linked.id = itemId
                 try apply(d, to: linked)
@@ -78,6 +84,53 @@ extension LibraryDatabase {
         try rebuildFTS()
         try recordSync(source: source, purchasesSeen: result.ordersSeen)
         return result
+    }
+
+    /// Exporta a biblioteca: uma linha por item, mesmas colunas que o
+    /// importer aceita — round-trip export→import preserva os dados.
+    public func exportCSV() throws -> String {
+        struct R: Decodable, FetchableRecord {
+            var title, authors, publisher, pubDate, isbn10, isbn13, language,
+                store, bundle, date, formats: String?
+            var pages: Int?
+            static let databaseColumnDecodingStrategy =
+                DatabaseColumnDecodingStrategy.convertFromSnakeCase
+        }
+        let rows = try db.read { d in
+            try R.fetchAll(d, sql: """
+                SELECT COALESCE(w.title, i.remote_name) AS title,
+                  (SELECT GROUP_CONCAT(a.name, '; ') FROM work_authors wa
+                     JOIN authors a ON a.id = wa.author_id
+                     WHERE wa.work_id = e.work_id) AS authors,
+                  e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.language,
+                  s.name AS store, p.title AS bundle,
+                  substr(p.purchased_at,1,10) AS date,
+                  (SELECT GROUP_CONCAT(dl.format) FROM downloads dl
+                     WHERE dl.item_id = i.id) AS formats
+                FROM items i
+                JOIN purchases p ON p.id = i.purchase_id
+                LEFT JOIN stores s ON s.id = p.store_id
+                LEFT JOIN editions e ON e.id = i.edition_id
+                LEFT JOIN works w ON w.id = e.work_id
+                ORDER BY p.purchased_at, title
+                """)
+        }
+        func esc(_ s: String?) -> String {
+            guard let s, !s.isEmpty else { return "" }
+            return s.contains(where: { ",\"\n".contains($0) })
+                ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
+        }
+        var out = "title,author,publisher,pubdate,isbn10,isbn13,pages,"
+            + "language,store,bundle,date,format\n"
+        for r in rows {
+            // format multi-valor: coluna única com todos separados por ;
+            let fields: [String?] = [r.title, r.authors, r.publisher, r.pubDate,
+                r.isbn10, r.isbn13, r.pages.map { String($0) }, r.language,
+                r.store, r.bundle, r.date,
+                r.formats?.replacingOccurrences(of: ",", with: ";")]
+            out += fields.map { esc($0) }.joined(separator: ",") + "\n"
+        }
+        return out
     }
 
     /// Parser CSV mínimo RFC4180 (aspas, vírgula, \r\n).
