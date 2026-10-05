@@ -20,11 +20,11 @@ struct LibraryView: View {
                 Section {
                     Label("Todos os livros", systemImage: "books.vertical.fill")
                         .foregroundStyle(.blue)
-                        .badge(model.items.count)
+                        .badge(model.stats?.totalItems ?? model.items.count)
                         .tag(SidebarSel.all)
                     Label("Obras (dedup)", systemImage: "square.on.square")
                         .foregroundStyle(.indigo)
-                        .badge(model.works.count)
+                        .badge(model.stats?.totalWorks ?? model.works.count)
                         .tag(SidebarSel.works)
                     Label("Estatísticas", systemImage: "chart.bar.fill")
                         .foregroundStyle(Palette.accent)
@@ -148,6 +148,16 @@ struct LibraryView: View {
                 }
             } else if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
                 ItemDetailView(row: row, db: model.db)
+            } else if (model.stats?.totalItems ?? 0) == 0 {
+                ContentUnavailableView {
+                    Label("Biblioteca vazia", systemImage: "books.vertical")
+                } description: {
+                    Text("Importe um humble-export.json (script em export-humble.js)\n"
+                         + "ou configure o cookie em Ajustes e clique em Sincronizar.")
+                } actions: {
+                    Button("Importar arquivo…") { showImporter = true }
+                        .buttonStyle(.borderedProminent)
+                }
             } else {
                 ContentUnavailableView("Selecione um livro", systemImage: "book.closed")
             }
