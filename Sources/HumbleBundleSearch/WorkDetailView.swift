@@ -11,60 +11,83 @@ struct WorkDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(work.title).font(.title2).bold()
-                if let a = work.authors {
-                    LabeledContent("Autores", value: a)
+            VStack(alignment: .leading, spacing: 16) {
+                // hero
+                HStack(alignment: .top, spacing: 16) {
+                    BookBadge(format: "book", size: 64)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(work.title)
+                            .font(rounded(.title2, weight: .bold))
+                        if let a = work.authors {
+                            Text(a).font(.callout).foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 6) {
+                            Text("×\(work.copies) cópias")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(.indigo.opacity(0.15), in: .capsule)
+                                .foregroundStyle(.indigo)
+                            if let s = work.series {
+                                FormatChip(format: s)
+                            }
+                        }
+                    }
                 }
-                LabeledContent("Cópias", value: "\(work.copies)")
                 if let b = work.bundles {
                     Text(b).font(.caption).foregroundStyle(.secondary)
                 }
 
-                Text("Coleção").font(.headline).padding(.top, 8)
-                HStack {
-                    TextField("Nome da coleção/série", text: $seriesName)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("Vol.", text: $seriesVolume)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 56)
-                    Button("Salvar") {
-                        Task {
-                            await model.assignSeries(
-                                workId: work.id, name: seriesName,
-                                volume: seriesVolume.isEmpty ? nil : seriesVolume)
-                        }
-                    }
-                }
-
-                Text("Cópias").font(.headline).padding(.top, 8)
-                ForEach(copies) { c in
+                SectionCard(title: "Coleção / série", icon: "books.vertical") {
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(c.remoteName)
-                            Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
-                                .font(.caption).foregroundStyle(.secondary)
+                        TextField("Nome da coleção/série", text: $seriesName)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("Vol.", text: $seriesVolume)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 56)
+                        Button("Salvar") {
+                            Task {
+                                await model.assignSeries(
+                                    workId: work.id, name: seriesName,
+                                    volume: seriesVolume.isEmpty ? nil : seriesVolume)
+                            }
                         }
-                        Spacer()
-                        Button("Desvincular") {
-                            Task { await model.unlinkItem(c.id) }
-                        }
-                        .help("Tira a cópia da edição — volta para a fila de enriquecimento")
+                        .buttonStyle(.borderedProminent)
+                        .tint(Palette.accent)
                     }
                 }
 
-                Text("Mesclar").font(.headline).padding(.top, 8)
-                HStack {
-                    Picker("Obra a absorver", selection: $mergeTarget) {
-                        Text("escolher…").tag(Int64(0))
-                        ForEach(model.works.filter { $0.id != work.id }) {
-                            Text($0.title).tag($0.id)
+                SectionCard(title: "Cópias", icon: "square.on.square") {
+                    ForEach(copies) { c in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(c.remoteName).font(.callout.weight(.medium))
+                                Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Desvincular") {
+                                Task { await model.unlinkItem(c.id) }
+                            }
+                            .controlSize(.small)
+                            .help("Tira a cópia da edição — volta para a fila de enriquecimento")
                         }
+                        if c.id != copies.last?.id { Divider() }
                     }
-                    Button("Absorver nesta") {
-                        Task { await model.mergeWork(from: mergeTarget, into: work.id) }
+                }
+
+                SectionCard(title: "Mesclar", icon: "arrow.triangle.merge") {
+                    HStack {
+                        Picker("Obra a absorver", selection: $mergeTarget) {
+                            Text("escolher…").tag(Int64(0))
+                            ForEach(model.works.filter { $0.id != work.id }) {
+                                Text($0.title).tag($0.id)
+                            }
+                        }
+                        Button("Absorver nesta") {
+                            Task { await model.mergeWork(from: mergeTarget, into: work.id) }
+                        }
+                        .disabled(mergeTarget == 0)
                     }
-                    .disabled(mergeTarget == 0)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

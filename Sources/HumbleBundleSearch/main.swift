@@ -69,6 +69,7 @@ struct HumbleBundleSearchApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .task { await model.load() }
                 .preferredColorScheme(colorScheme)
+                .tint(Palette.accent)
         }
         .defaultSize(width: 1100, height: 700)
         Settings {
