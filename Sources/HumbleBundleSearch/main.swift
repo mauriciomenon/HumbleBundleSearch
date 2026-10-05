@@ -12,6 +12,7 @@ struct HumbleBundleSearchApp: App {
               --import <arquivo>  importa humble-export.json ou CSV de outra loja
               --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
+              --compare <url>     compara um bundle com a biblioteca (tenho/parecido/novo)
               --shot              renderiza a UI com dados reais em /tmp/hbs-shots (sem abrir janela)
               --help              esta ajuda
               (sem flags)         abre a GUI
@@ -59,6 +60,34 @@ struct HumbleBundleSearchApp: App {
                     print("enrich: \(r.matched)/\(r.checked) matched, \(r.failed) failed, \(covers) covers, ol:\(ol)")
                 } catch {
                     print("enrich failed: \(error)")
+                }
+                sema.signal()
+            }
+            sema.wait()
+            exit(0)
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--compare"),
+           CommandLine.arguments.indices.contains(i + 1),
+           let url = URL(string: CommandLine.arguments[i + 1]) {
+            let sema = DispatchSemaphore(value: 0)
+            Task.detached {
+                do {
+                    let entries = try await BundleScraper.fetch(url)
+                    print("compare: \(entries.count) títulos na página")
+                    let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
+                    for row in try await db.bundleReport(entries) {
+                        if row.ownedCopies > 0 {
+                            let dates = row.myPubDates.isEmpty ? ""
+                                : " (suas edições: \(row.myPubDates.joined(separator: ", ")))"
+                            print("  TENHO ×\(row.ownedCopies)\(dates) — \(row.title)")
+                        } else if let sim = row.similarTitle {
+                            print("  PARECIDO — \(row.title) ≈ \(sim)")
+                        } else {
+                            print("  NOVO — \(row.title)")
+                        }
+                    }
+                } catch {
+                    print("compare failed: \(error)")
                 }
                 sema.signal()
             }

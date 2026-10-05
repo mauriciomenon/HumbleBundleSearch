@@ -85,20 +85,32 @@ public enum GoogleBooks {
     /// Primeiro volume cujo título casa com o do item (prefixo normalizado).
     /// ponytail: heurística de match ingênua — upgrade = score/Levenshtein se der falso positivo.
     public static func fetch(title: String) async throws -> EditionDraft? {
+        try await fetchQuery("intitle:\(title)") { v in
+            let cand = LibraryDatabase.normalizeTitle(v.title ?? "")
+            let wanted = LibraryDatabase.normalizeTitle(title)
+            return cand.count >= 8
+                && (cand == wanted || cand.hasPrefix(wanted) || wanted.hasPrefix(cand))
+        }
+    }
+
+    /// ISBN indexado no GB cobre o que o OL ainda não catalogou (Packt novos).
+    public static func fetch(isbn: String) async throws -> EditionDraft? {
+        try await fetchQuery("isbn:\(isbn)") { _ in true }
+    }
+
+    private static func fetchQuery(
+        _ q: String,
+        match: (Response.Entry.Volume) -> Bool
+    ) async throws -> EditionDraft? {
         var c = URLComponents(string: "https://www.googleapis.com/books/v1/volumes")!
         c.queryItems = [
-            URLQueryItem(name: "q", value: "intitle:\(title)"),
+            URLQueryItem(name: "q", value: q),
             URLQueryItem(name: "maxResults", value: "5"),
         ]
         let (data, _) = try await URLSession.shared.data(from: c.url!)
         let resp = try JSONDecoder().decode(Response.self, from: data)
-        let wanted = LibraryDatabase.normalizeTitle(title)
         for entry in resp.items ?? [] {
-            guard let v = entry.volumeInfo else { continue }
-            let cand = LibraryDatabase.normalizeTitle(v.title ?? "")
-            guard cand.count >= 8,
-                  cand == wanted || cand.hasPrefix(wanted) || wanted.hasPrefix(cand)
-            else { continue }
+            guard let v = entry.volumeInfo, match(v) else { continue }
             var d = EditionDraft()
             d.title = v.title
             d.subtitle = v.subtitle
@@ -148,6 +160,10 @@ extension LibraryDatabase {
             // GB primeiro; falha/cota/sem-match → OpenLibrary
             if let d = try? await GoogleBooks.fetch(title: t) { return d }
             return try await OpenLibrary.search(title: t)
+        },
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
+            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
+            return try await OpenLibrary.searchISBN(isbn)
         }
     ) async throws -> EnrichResult {
         var r = EnrichResult()
@@ -159,7 +175,15 @@ extension LibraryDatabase {
                 cursor = max(cursor, item.id ?? 0)
                 r.checked += 1
                 do {
-                    if let draft = try await fetchFirst(item.remoteName, fetch: fetch) {
+                    // ISBN na URL da editora (Packt: /product/slug/978…) = match exato
+                    var draft: EditionDraft?
+                    if let isbn = Self.isbnInExtras(item.extras) {
+                        draft = try await isbnFetch(isbn)
+                    }
+                    if draft == nil {
+                        draft = try await fetchFirst(item.remoteName, fetch: fetch)
+                    }
+                    if let draft {
                         try apply(draft, to: item)
                         r.matched += 1
                     }
@@ -181,6 +205,18 @@ extension LibraryDatabase {
             with: "", options: [.regularExpression, .caseInsensitive])
             .trimmingCharacters(in: .whitespaces)
         return base != title && base.count >= 4 ? [title, base] : [title]
+    }
+
+    /// ISBN-13 embutido na URL da editora em extras.url (Packt usa /product/slug/{isbn}).
+    static func isbnInExtras(_ extras: String?) -> String? {
+        guard let extras,
+              let obj = try? JSONSerialization.jsonObject(with: Data(extras.utf8))
+                as? [String: Any],
+              let url = obj["url"] as? String else { return nil }
+        guard let m = try? NSRegularExpression(pattern: #"\b(97[89]\d{10})\b"#)
+            .firstMatch(in: url, range: NSRange(url.startIndex..., in: url)),
+              let r = Range(m.range(at: 1), in: url) else { return nil }
+        return String(url[r])
     }
 
     private func fetchFirst(
@@ -461,9 +497,29 @@ public enum OpenLibrary {
     /// Fallback de enriquecimento quando o Google Books falha/cota estoura.
     /// Devolve draft quase completo: isbn, autores, editora, páginas, capa, lugar.
     public static func search(title: String) async throws -> EditionDraft? {
+        guard let docs = try await searchDocs(param: "title", value: title)
+        else { return nil }
+        let wanted = LibraryDatabase.normalizeTitle(title)
+        for d0 in docs {
+            let cand = LibraryDatabase.normalizeTitle(d0["title"] as? String ?? "")
+            guard cand.count >= 8,
+                  cand == wanted || cand.hasPrefix(wanted) || wanted.hasPrefix(cand)
+            else { continue }
+            return draft(from: d0)
+        }
+        return nil
+    }
+
+    /// Busca exata por ISBN — usado quando a URL da editora embute o código.
+    public static func searchISBN(_ isbn: String) async throws -> EditionDraft? {
+        try await searchDocs(param: "isbn", value: isbn)?.first.flatMap(draft(from:))
+    }
+
+    private static func searchDocs(param: String, value: String)
+        async throws -> [[String: Any]]? {
         var c = URLComponents(string: "https://openlibrary.org/search.json")!
         c.queryItems = [
-            URLQueryItem(name: "title", value: title),
+            URLQueryItem(name: param, value: value),
             URLQueryItem(name: "limit", value: "5"),
             // sem fields= a resposta não traz isbn/publisher/páginas
             URLQueryItem(name: "fields", value:
@@ -471,33 +527,28 @@ public enum OpenLibrary {
                 + "number_of_pages_median,publish_place,language,isbn,cover_i"),
         ]
         let (data, _) = try await URLSession.shared.data(from: c.url!)
-        guard let docs = (try JSONSerialization.jsonObject(with: data)
-                as? [String: Any])?["docs"] as? [[String: Any]] else { return nil }
-        let wanted = LibraryDatabase.normalizeTitle(title)
-        for d0 in docs {
-            let cand = LibraryDatabase.normalizeTitle(d0["title"] as? String ?? "")
-            guard cand.count >= 8,
-                  cand == wanted || cand.hasPrefix(wanted) || wanted.hasPrefix(cand)
-            else { continue }
-            var d = EditionDraft()
-            d.title = d0["title"] as? String
-            d.subtitle = d0["subtitle"] as? String
-            d.authors = (d0["author_name"] as? [String]) ?? []
-            d.publisher = (d0["publisher"] as? [String])?.first
-            if let y = d0["first_publish_year"] as? Int { d.pubDate = String(y) }
-            d.pages = d0["number_of_pages_median"] as? Int
-            d.place = (d0["publish_place"] as? [String])?.first
-            d.language = (d0["language"] as? [String])?.first
-            for isbn in (d0["isbn"] as? [String]) ?? [] {
-                if isbn.count == 13 && d.isbn13 == nil { d.isbn13 = isbn }
-                if isbn.count == 10 && d.isbn10 == nil { d.isbn10 = isbn }
-            }
-            if let ci = d0["cover_i"] as? Int {
-                d.cover = "https://covers.openlibrary.org/b/id/\(ci)-M.jpg"
-            }
-            return d
+        return (try JSONSerialization.jsonObject(with: data)
+            as? [String: Any])?["docs"] as? [[String: Any]]
+    }
+
+    private static func draft(from d0: [String: Any]) -> EditionDraft {
+        var d = EditionDraft()
+        d.title = d0["title"] as? String
+        d.subtitle = d0["subtitle"] as? String
+        d.authors = (d0["author_name"] as? [String]) ?? []
+        d.publisher = (d0["publisher"] as? [String])?.first
+        if let y = d0["first_publish_year"] as? Int { d.pubDate = String(y) }
+        d.pages = d0["number_of_pages_median"] as? Int
+        d.place = (d0["publish_place"] as? [String])?.first
+        d.language = (d0["language"] as? [String])?.first
+        for isbn in (d0["isbn"] as? [String]) ?? [] {
+            if isbn.count == 13 && d.isbn13 == nil { d.isbn13 = isbn }
+            if isbn.count == 10 && d.isbn10 == nil { d.isbn10 = isbn }
         }
-        return nil
+        if let ci = d0["cover_i"] as? Int {
+            d.cover = "https://covers.openlibrary.org/b/id/\(ci)-M.jpg"
+        }
+        return d
     }
 
     public static func fetch(isbn: String) async throws -> OpenLibraryData? {
