@@ -218,6 +218,8 @@ struct WorkRowView: View {
     let work: WorkRow
     var body: some View {
         HStack(spacing: 10) {
+            CoverBadge(cover: work.cover.flatMap(URL.init(string:)),
+                       format: "work", size: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(work.title).font(rounded(.callout, weight: .semibold))
                     .lineLimit(2)

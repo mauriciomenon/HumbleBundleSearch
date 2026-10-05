@@ -10,6 +10,7 @@ public struct WorkRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var series: String?
     public var copies: Int
     public var bundles: String?
+    public var cover: String?
 }
 
 /// Uma cópia (item de compra) de uma obra.
@@ -34,7 +35,11 @@ extension LibraryDatabase {
                      JOIN series s ON s.id = ws.series_id
                      WHERE ws.work_id = w.id) AS series,
                   COUNT(DISTINCT i.id) AS copies,
-                  GROUP_CONCAT(DISTINCT p.title) AS bundles
+                  GROUP_CONCAT(DISTINCT p.title) AS bundles,
+                  (SELECT json_extract(e2.extras,'$.cover') FROM editions e2
+                     WHERE e2.work_id = w.id
+                       AND json_extract(e2.extras,'$.cover') IS NOT NULL
+                     LIMIT 1) AS cover
                 FROM works w
                 JOIN editions e ON e.work_id = w.id
                 JOIN items i ON i.edition_id = e.id

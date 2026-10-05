@@ -14,7 +14,8 @@ struct WorkDetailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 // hero
                 HStack(alignment: .top, spacing: 16) {
-                    BookBadge(format: "work", size: 64)
+                    CoverBadge(cover: work.cover.flatMap(URL.init(string:)),
+                               format: "work", size: 64)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(work.title)
                             .font(rounded(.title2, weight: .bold))

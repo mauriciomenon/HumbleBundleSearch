@@ -47,6 +47,25 @@ enum Snapshot {
             save(StatsContent(stats: s).padding().frame(width: 560), "\(dir)/stats.png")
         }
 
+        // mesma lista em dark mode — pega bug de contraste
+        save(VStack(alignment: .leading, spacing: 0) {
+            ForEach(model.items.prefix(12)) { ItemRowView(row: $0).padding(.horizontal, 10) }
+        }
+        .frame(width: 400)
+        .environment(\.colorScheme, .dark)
+        .background(Color(nsColor: .windowBackgroundColor)),
+        "\(dir)/items-dark.png")
+
+        if let row = model.items.first(where: { $0.cover != nil }) ?? model.items.first {
+            let edition = try? await db.editionInfo(itemId: row.id)
+            let downloads = (try? await db.downloads(itemId: row.id)) ?? []
+            save(ItemDetailContent(row: row, downloads: downloads, edition: edition)
+                    .padding().frame(width: 620)
+                    .environment(\.colorScheme, .dark)
+                    .background(Color(nsColor: .windowBackgroundColor)),
+                 "\(dir)/detail-dark.png")
+        }
+
         // relatório de bundle com dados reais: alguns títulos meus + alguns fora
         var titles = model.items.prefix(4).map { $0.displayTitle ?? $0.remoteName }
         titles += ["Designing Data-Intensive Applications", "A Game of Thrones",

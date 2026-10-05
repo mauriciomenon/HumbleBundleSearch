@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 
 /// Design tokens + componentes visuais compartilhados.
@@ -55,25 +56,58 @@ struct BookBadge: View {
     }
 }
 
+/// Cache em disco de capas — AsyncImage re-baixava a cada scroll.
+enum CoverCache {
+    private static var dir: URL {
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("HumbleBundleSearch/covers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private static func file(for url: URL) -> URL {
+        let name = Insecure.MD5.hash(data: Data(url.absoluteString.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        return dir.appendingPathComponent(name)
+    }
+
+    static func cached(_ url: URL) -> NSImage? {
+        guard let data = try? Data(contentsOf: file(for: url)) else { return nil }
+        return NSImage(data: data)
+    }
+
+    static func store(_ data: Data, for url: URL) {
+        try? data.write(to: file(for: url))
+    }
+}
+
 /// Capa real via URL (Google Books / OpenLibrary) com BookBadge de fallback.
+/// Baixa uma vez e cacheia em disco; `.task(id:)` lida com reuso de célula.
 struct CoverBadge: View {
     let cover: URL?
     let format: String
     var size: CGFloat = 34
+    @State private var image: NSImage?
+
     var body: some View {
-        if let cover {
-            AsyncImage(url: cover) { phase in
-                if case .success(let img) = phase {
-                    img.resizable().scaledToFill()
-                        .frame(width: size, height: size * 1.35)
-                        .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
-                        .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
-                } else {
-                    BookBadge(format: format, size: size)
-                }
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size * 1.35)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
+                    .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
+            } else {
+                BookBadge(format: format, size: size)
             }
-        } else {
-            BookBadge(format: format, size: size)
+        }
+        .task(id: cover) {
+            image = nil
+            guard let cover else { return }
+            if let hit = CoverCache.cached(cover) { image = hit; return }
+            guard let (data, _) = try? await URLSession.shared.data(from: cover),
+                  let ni = NSImage(data: data) else { return }
+            CoverCache.store(data, for: cover)
+            image = ni
         }
     }
 }
