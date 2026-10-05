@@ -30,6 +30,7 @@ final class LibraryModel {
     var publishers: [String] = []
     var years: [String] = []
     var lastSync: String = ""
+    var syncRuns: [SyncRunRow] = []
     var isBusy = false
     var alertMessage: String?
     var dataVersion = 0
@@ -68,6 +69,7 @@ final class LibraryModel {
         years = (try? await db?.distinctYears()) ?? []
         stats = try? await db?.stats()
         await reloadItems()
+        syncRuns = (try? await db?.syncRuns()) ?? []
         if let s = try? await db?.lastSync() { lastSync = s.finishedAt }
         dataVersion += 1
     }

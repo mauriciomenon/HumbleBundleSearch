@@ -5,6 +5,17 @@ import LibraryCore
 @main
 struct HumbleBundleSearchApp: App {
     init() {
+        if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
+            print("""
+            HumbleBundleSearch — biblioteca local de ebooks
+              --import <arquivo>  importa humble-export.json ou CSV de outra loja
+              --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
+              --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
+              --help              esta ajuda
+              (sem flags)         abre a GUI
+            """)
+            exit(0)
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--import"),
            CommandLine.arguments.indices.contains(i + 1) {
             let path = CommandLine.arguments[i + 1]
@@ -13,7 +24,9 @@ struct HumbleBundleSearchApp: App {
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
                     let data = try Data(contentsOf: URL(fileURLWithPath: path))
-                    let r = try await db.importHumbleExport(data)
+                    let r = path.lowercased().hasSuffix(".csv")
+                        ? try await db.importCSV(data, source: path)
+                        : try await db.importHumbleExport(data)
                     print("import: \(r.ordersSeen) orders, \(r.itemsUpserted) items, \(r.downloadsUpserted) downloads")
                 } catch {
                     print("import failed: \(error)")

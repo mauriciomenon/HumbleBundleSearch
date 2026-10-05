@@ -58,12 +58,23 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 210, ideal: 260)
             .safeAreaInset(edge: .bottom) {
                 if !model.lastSync.isEmpty {
-                    Label("Atualizado \(String(model.lastSync.prefix(10)))",
-                          systemImage: "checkmark.circle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .symbolRenderingMode(.multicolor)
-                        .padding(.vertical, 6)
+                    Menu {
+                        ForEach(model.syncRuns) { r in
+                            Label(
+                                "\(r.source) — \(String(r.finishedAt?.prefix(16) ?? "")) · \(r.purchasesSeen) compras",
+                                systemImage: "clock")
+                        }
+                    } label: {
+                        Label("Atualizado \(String(model.lastSync.prefix(10)))",
+                              systemImage: "checkmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .symbolRenderingMode(.multicolor)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .padding(.vertical, 6)
+                    .help("Histórico de sincronizações")
                 }
             }
         } content: {

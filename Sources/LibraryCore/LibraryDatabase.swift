@@ -158,6 +158,17 @@ public struct PurchaseRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var itemCount: Int
 }
 
+/// Linha de histórico de sync (auditoria).
+public struct SyncRunRow: Decodable, FetchableRecord, Sendable, Identifiable {
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public var id: Int64
+    public var source: String
+    public var startedAt: String?
+    public var finishedAt: String?
+    public var purchasesSeen: Int
+    public var notes: String?
+}
+
 public actor LibraryDatabase {
     let db: DatabaseQueue
 
@@ -370,6 +381,15 @@ public actor LibraryDatabase {
     public func downloads(itemId: Int64) throws -> [Download] {
         try db.read { d in
             try Download.filter(Column("item_id") == itemId).order(Column("format")).fetchAll(d)
+        }
+    }
+
+    public func syncRuns(limit: Int = 20) throws -> [SyncRunRow] {
+        try db.read { d in
+            try SyncRunRow.fetchAll(d, sql: """
+                SELECT id, source, started_at, finished_at, purchases_seen, notes
+                FROM sync_runs ORDER BY id DESC LIMIT ?
+                """, arguments: [limit])
         }
     }
 
