@@ -62,12 +62,12 @@ public struct Download: Codable, FetchableRecord, MutablePersistableRecord, Send
     public var id: Int64?
     public var itemId: Int64
     public var format: String
-    public var sizeBytes: Int?
+    public var sizeBytes: Int64?
     public var url: String?
     public var localPath: String?
     public var md5: String?
     public var extras: String?
-    public init(id: Int64? = nil, itemId: Int64, format: String, sizeBytes: Int? = nil,
+    public init(id: Int64? = nil, itemId: Int64, format: String, sizeBytes: Int64? = nil,
                 url: String? = nil, localPath: String? = nil, md5: String? = nil, extras: String? = nil) {
         self.id = id; self.itemId = itemId; self.format = format; self.sizeBytes = sizeBytes
         self.url = url; self.localPath = localPath; self.md5 = md5; self.extras = extras

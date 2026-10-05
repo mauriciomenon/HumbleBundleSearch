@@ -37,3 +37,50 @@ import Testing
     #expect(last?.source == "test")
     #expect(last?.purchasesSeen == 1)
 }
+
+@Test func humbleImportIsIdempotent() async throws {
+    let sample = """
+    [{
+      "gamekey": "gk1",
+      "product": {"human_name": "Humble Tech Book Bundle: Test", "machine_name": "test_bundle"},
+      "created": "2026-08-08T00:00:00",
+      "amount_spent": 20.0,
+      "currency": "USD",
+      "subproducts": [
+        {
+          "machine_name": "hands_on_llm",
+          "human_name": "Hands-On Large Language Models",
+          "url": "https://...",
+          "payee": {"human_name": "O'Reilly Media"},
+          "downloads": [{"platform": "ebook", "download_struct": [
+            {"name": "PDF", "file_size": 18400000, "md5": "abc", "url": {"web": "https://dl/pdf"}},
+            {"name": "EPUB", "file_size": 20400000, "md5": "def", "url": {"web": "https://dl/epub"}}
+          ]}]
+        }
+      ]
+    }]
+    """.data(using: .utf8)!
+
+    let lib = try LibraryDatabase()
+    let r1 = try await lib.importHumbleExport(sample)
+    let r2 = try await lib.importHumbleExport(sample)
+    #expect(r1.ordersSeen == 1 && r1.itemsUpserted == 1 && r1.downloadsUpserted == 2)
+    #expect(r2.ordersSeen == 1)
+
+    let purchases = try await lib.purchases()
+    #expect(purchases.count == 1)
+    #expect(purchases[0].title == "Humble Tech Book Bundle: Test")
+    #expect(purchases[0].totalCents == 2000)
+    #expect(purchases[0].remotePayload?.contains("hands_on_llm") == true)
+
+    let items = try await lib.items(purchaseId: purchases[0].id!)
+    #expect(items.count == 1)
+    #expect(items[0].remoteName == "Hands-On Large Language Models")
+    #expect(items[0].extras?.contains("O'Reilly") == true)
+
+    let downloads = try await lib.downloads(itemId: items[0].id!)
+    #expect(downloads.count == 2)
+    #expect(downloads.map(\.format).sorted() == ["epub", "pdf"])
+
+    #expect(try await lib.lastSync()?.purchasesSeen == 1)
+}
