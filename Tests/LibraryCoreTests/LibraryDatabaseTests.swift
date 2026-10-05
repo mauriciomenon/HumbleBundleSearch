@@ -231,9 +231,12 @@ import Testing
     let html = """
         <html><script id="webpack-bundle-page-json" type="application/json">
         {"tier_item_data":{
-          "a":{"human_name":"Some Great Book","publisher":"No Starch Press"},
-          "b":{"human_name":"Rust for Rustaceans","publisher":"No Starch Press"},
-          "c":{"human_name":"Some Great Book","publisher":"No Starch Press"}
+          "a":{"human_name":"Some Great Book",
+               "publishers":[{"publisher-name":"No Starch Press"}]},
+          "b":{"human_name":"Rust for Rustaceans",
+               "publishers":[{"publisher-name":"No Starch Press"}]},
+          "c":{"human_name":"Some Great Book",
+               "publishers":[{"publisher-name":"No Starch Press"}]}
         }}</script></html>
         """
     let entries = BundleScraper.parse(html: html)

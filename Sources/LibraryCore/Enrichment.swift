@@ -39,6 +39,8 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
     public var isbn13: String?
     public var pages: Int?
     public var place: String?
+    public var language: String?
+    public var description: String?
     public var extras: String?
 
     private var extrasDict: [String: Any]? {
@@ -260,7 +262,8 @@ extension LibraryDatabase {
                        (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = w.id) AS authors,
-                       e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.place, e.extras
+                       e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.place,
+                       e.language, w.description, e.extras
                 FROM items i
                 JOIN editions e ON e.id = i.edition_id
                 JOIN works w ON w.id = e.work_id

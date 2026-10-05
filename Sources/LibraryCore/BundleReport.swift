@@ -56,19 +56,34 @@ public enum BundleScraper {
 
     // MARK: extratores
 
-    /// Humble embute `tier_item_data` num <script id="webpack-bundle-page-json">.
+    /// Humble embute `tier_item_data` num <script type="application/json">
+    /// (id varia: webpack-bundle-page-data/-json). Varre todos os scripts JSON
+    /// e desce recursivamente até achar a chave — resiste a mudança de id.
     static func humbleEntries(html: String) -> [BundleEntry] {
-        guard let body = scriptBody(html: html, attr: "id", value: "webpack-bundle-page-json"),
-              let data = body.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return [] }
         var out: [BundleEntry] = []
-        for (_, v) in (obj["tier_item_data"] as? [String: Any] ?? [:]) {
-            guard let d = v as? [String: Any],
-                  let name = d["human_name"] as? String else { continue }
-            out.append(BundleEntry(title: name, publisher: d["publisher"] as? String))
+        for body in scriptBodies(html: html, attr: "type", value: "application/json") {
+            guard body.contains("\"tier_item_data\""),
+                  let data = body.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data)
+            else { continue }
+            findTierItems(obj, into: &out)
         }
         return out
+    }
+
+    private static func findTierItems(_ node: Any, into out: inout [BundleEntry]) {
+        guard let d = node as? [String: Any] else { return }
+        if let tiers = d["tier_item_data"] as? [String: Any] {
+            for (_, v) in tiers {
+                guard let t = v as? [String: Any],
+                      let name = t["human_name"] as? String else { continue }
+                let pub = (t["publishers"] as? [[String: Any]])?
+                    .first?["publisher-name"] as? String
+                out.append(BundleEntry(title: name, publisher: pub))
+            }
+            return
+        }
+        for v in d.values { findTierItems(v, into: &out) }
     }
 
     /// JSON-LD genérico: pega `name` de nós Book/Product/ItemList.
@@ -110,10 +125,6 @@ public enum BundleScraper {
             }
         }
         return nil
-    }
-
-    static func scriptBody(html: String, attr: String, value: String) -> String? {
-        scriptBodies(html: html, attr: attr, value: value).first
     }
 
     static func scriptBodies(html: String, attr: String, value: String) -> [String] {

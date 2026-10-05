@@ -249,6 +249,7 @@ struct ItemDetailView: View {
                             if let i = e.isbn10 { MetaField(label: "ISBN-10", value: i) }
                             if let p = e.pages { MetaField(label: "Páginas", value: "\(p)") }
                             if let p = e.place { MetaField(label: "Local", value: p) }
+                            if let l = e.language { MetaField(label: "Idioma", value: l) }
                         }
                         if let payee = extrasValue(row.extras, "payee"),
                            edition?.publisher == nil {
@@ -278,6 +279,13 @@ struct ItemDetailView: View {
                                 .font(.callout)
                         }
                         .padding(.top, 4)
+                    }
+                }
+
+                if let desc = edition?.description, !desc.isEmpty {
+                    SectionCard(title: "Sobre", icon: "text.alignleft") {
+                        Text(desc).font(.callout).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
                     }
                 }
 
