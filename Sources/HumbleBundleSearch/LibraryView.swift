@@ -95,7 +95,7 @@ struct LibraryView: View {
                 List(model.items, selection: $selectedItem) { row in
                     ItemRowView(row: row)
                 }
-                .navigationSplitViewColumnWidth(min: 300, ideal: 400)
+                .navigationSplitViewColumnWidth(min: 360, ideal: 480)
                 .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
                 .overlay {
                     if model.items.isEmpty && !model.searchText.isEmpty {
@@ -301,7 +301,7 @@ struct ItemDetailContent: View {
         VStack(alignment: .leading, spacing: 16) {
                 // hero
                 HStack(alignment: .top, spacing: 16) {
-                    CoverBadge(cover: edition?.coverURL, format: primaryFormat, size: 72)
+                    CoverBadge(cover: edition?.coverURL, format: primaryFormat, size: 140)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(row.displayTitle ?? row.remoteName)
                             .font(rounded(.title2, weight: .bold))
@@ -326,7 +326,9 @@ struct ItemDetailContent: View {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                               spacing: 12) {
                         if let e = edition {
-                            if let p = e.publisher { MetaField(label: "Editora", value: p) }
+                            if let p = e.publisher {
+                                MetaField(label: "Editora", value: canonicalPublisher(p))
+                            }
                             if let d = e.pubDate { MetaField(label: "Publicação", value: d) }
                             if let i = e.isbn13 { MetaField(label: "ISBN-13", value: i) }
                             if let i = e.isbn10 { MetaField(label: "ISBN-10", value: i) }

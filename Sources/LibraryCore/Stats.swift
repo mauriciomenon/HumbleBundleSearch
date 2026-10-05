@@ -68,7 +68,7 @@ extension LibraryDatabase {
 /// completo ("O'Reilly Media, Incorporated", "Wiley & Sons, Incorporated,
 /// John", "de Gruyter GmbH, Walter") — alias por substring normalizada cobre
 /// os grandes grupos; fallback tira sufixo corporativo.
-func canonicalPublisher(_ name: String) -> String {
+public func canonicalPublisher(_ name: String) -> String {
     let n = name.folding(options: [.diacriticInsensitive, .caseInsensitive],
                          locale: nil)
         .lowercased()
