@@ -1,0 +1,195 @@
+import Foundation
+import GRDB
+
+public struct Store: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
+    public static let databaseTableName = "stores"
+    public var id: Int64?
+    public var name: String
+    public var url: String?
+    public var country: String?
+    public init(id: Int64? = nil, name: String, url: String? = nil, country: String? = nil) {
+        self.id = id; self.name = name; self.url = url; self.country = country
+    }
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
+    public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
+}
+
+public struct Purchase: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
+    public static let databaseTableName = "purchases"
+    public var id: Int64?
+    public var storeId: Int64
+    public var remoteKey: String
+    public var title: String
+    public var purchasedAt: String?
+    public var totalCents: Int?
+    public var currency: String?
+    public var remotePayload: String?
+    public var syncedAt: String?
+    public var extras: String?
+    public init(id: Int64? = nil, storeId: Int64, remoteKey: String, title: String,
+                purchasedAt: String? = nil, totalCents: Int? = nil, currency: String? = nil,
+                remotePayload: String? = nil, syncedAt: String? = nil, extras: String? = nil) {
+        self.id = id; self.storeId = storeId; self.remoteKey = remoteKey; self.title = title
+        self.purchasedAt = purchasedAt; self.totalCents = totalCents; self.currency = currency
+        self.remotePayload = remotePayload; self.syncedAt = syncedAt; self.extras = extras
+    }
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
+    public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
+}
+
+public struct Item: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
+    public static let databaseTableName = "items"
+    public var id: Int64?
+    public var purchaseId: Int64
+    public var editionId: Int64?
+    public var remoteName: String
+    public var machineName: String
+    public var extras: String?
+    public init(id: Int64? = nil, purchaseId: Int64, editionId: Int64? = nil,
+                remoteName: String, machineName: String = "", extras: String? = nil) {
+        self.id = id; self.purchaseId = purchaseId; self.editionId = editionId
+        self.remoteName = remoteName; self.machineName = machineName; self.extras = extras
+    }
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
+    public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
+}
+
+public struct Download: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
+    public static let databaseTableName = "downloads"
+    public var id: Int64?
+    public var itemId: Int64
+    public var format: String
+    public var sizeBytes: Int?
+    public var url: String?
+    public var localPath: String?
+    public var md5: String?
+    public var extras: String?
+    public init(id: Int64? = nil, itemId: Int64, format: String, sizeBytes: Int? = nil,
+                url: String? = nil, localPath: String? = nil, md5: String? = nil, extras: String? = nil) {
+        self.id = id; self.itemId = itemId; self.format = format; self.sizeBytes = sizeBytes
+        self.url = url; self.localPath = localPath; self.md5 = md5; self.extras = extras
+    }
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
+    public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
+}
+
+public actor LibraryDatabase {
+    private let db: DatabaseQueue
+
+    public init(path: String? = nil) throws {
+        db = try path.map { try DatabaseQueue(path: $0) } ?? DatabaseQueue()
+        try Schema.migrator.migrate(db)
+    }
+
+    public static func defaultURL() throws -> URL {
+        let dir = try FileManager.default
+            .url(for: .applicationSupportDirectory, in: .userDomainMask,
+                 appropriateFor: nil, create: true)
+            .appendingPathComponent("HumbleBundleSearch", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("library.sqlite")
+    }
+
+    @discardableResult
+    public func upsertStore(name: String, url: String? = nil, country: String? = nil) throws -> Int64 {
+        try db.write { d in
+            try d.execute(sql: """
+                INSERT INTO stores(name,url,country) VALUES(?,?,?)
+                ON CONFLICT(name) DO UPDATE SET url=excluded.url, country=excluded.country
+                """, arguments: [name, url, country])
+            return try Int64.fetchOne(d, sql: "SELECT id FROM stores WHERE name=?", arguments: [name])!
+        }
+    }
+
+    @discardableResult
+    public func upsertPurchase(_ p: Purchase) throws -> Int64 {
+        try db.write { d in
+            try d.execute(sql: """
+                INSERT INTO purchases(store_id,remote_key,title,purchased_at,total_cents,
+                                      currency,remote_payload,synced_at,extras)
+                VALUES(?,?,?,?,?,?,?,datetime('now'),?)
+                ON CONFLICT(store_id,remote_key) DO UPDATE SET
+                    title=excluded.title, purchased_at=excluded.purchased_at,
+                    total_cents=excluded.total_cents, currency=excluded.currency,
+                    remote_payload=excluded.remote_payload, synced_at=excluded.synced_at,
+                    extras=excluded.extras
+                """, arguments: [p.storeId, p.remoteKey, p.title, p.purchasedAt,
+                               p.totalCents, p.currency, p.remotePayload, p.extras])
+            return try Int64.fetchOne(d, sql: """
+                SELECT id FROM purchases WHERE store_id=? AND remote_key=?
+                """, arguments: [p.storeId, p.remoteKey])!
+        }
+    }
+
+    @discardableResult
+    public func upsertItem(_ i: Item) throws -> Int64 {
+        try db.write { d in
+            try d.execute(sql: """
+                INSERT INTO items(purchase_id,edition_id,remote_name,machine_name,extras)
+                VALUES(?,?,?,?,?)
+                ON CONFLICT(purchase_id,machine_name) DO UPDATE SET
+                    edition_id=COALESCE(excluded.edition_id, items.edition_id),
+                    remote_name=excluded.remote_name, extras=excluded.extras
+                """, arguments: [i.purchaseId, i.editionId, i.remoteName, i.machineName, i.extras])
+            return try Int64.fetchOne(d, sql: """
+                SELECT id FROM items WHERE purchase_id=? AND machine_name=?
+                """, arguments: [i.purchaseId, i.machineName])!
+        }
+    }
+
+    @discardableResult
+    public func upsertDownload(_ dl: Download) throws -> Int64 {
+        try db.write { d in
+            try d.execute(sql: """
+                INSERT INTO downloads(item_id,format,size_bytes,url,local_path,md5,extras)
+                VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(item_id,format) DO UPDATE SET
+                    size_bytes=excluded.size_bytes, url=excluded.url,
+                    local_path=COALESCE(excluded.local_path, downloads.local_path),
+                    md5=excluded.md5, extras=excluded.extras
+                """, arguments: [dl.itemId, dl.format, dl.sizeBytes, dl.url, dl.localPath, dl.md5, dl.extras])
+            return try Int64.fetchOne(d, sql: """
+                SELECT id FROM downloads WHERE item_id=? AND format=?
+                """, arguments: [dl.itemId, dl.format])!
+        }
+    }
+
+    @discardableResult
+    public func recordSync(source: String, purchasesSeen: Int, notes: String? = nil) throws -> Int64 {
+        try db.write { d in
+            try d.execute(sql: """
+                INSERT INTO sync_runs(source,started_at,finished_at,purchases_seen,notes)
+                VALUES(?,datetime('now'),datetime('now'),?,?)
+                """, arguments: [source, purchasesSeen, notes])
+            return d.lastInsertedRowID
+        }
+    }
+
+    public func purchases() throws -> [Purchase] {
+        try db.read { d in try Purchase.order(Column("purchased_at").desc).fetchAll(d) }
+    }
+
+    public func items(purchaseId: Int64) throws -> [Item] {
+        try db.read { d in
+            try Item.filter(Column("purchase_id") == purchaseId).order(Column("remote_name")).fetchAll(d)
+        }
+    }
+
+    public func downloads(itemId: Int64) throws -> [Download] {
+        try db.read { d in
+            try Download.filter(Column("item_id") == itemId).order(Column("format")).fetchAll(d)
+        }
+    }
+
+    public func lastSync() throws -> (source: String, finishedAt: String, purchasesSeen: Int)? {
+        try db.read { d in
+            try Row.fetchOne(d, sql: """
+                SELECT source, finished_at, purchases_seen FROM sync_runs ORDER BY id DESC LIMIT 1
+                """).map { ($0["source"], $0["finished_at"], $0["purchases_seen"]) }
+        }
+    }
+}

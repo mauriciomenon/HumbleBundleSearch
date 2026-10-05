@@ -1,0 +1,113 @@
+import GRDB
+
+enum Schema {
+    static let migrator: DatabaseMigrator = {
+        var m = DatabaseMigrator()
+        m.registerMigration("v1-schema") { db in
+            try db.create(table: "stores") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("name", .text).notNull().unique()
+                t.column("url", .text)
+                t.column("country", .text)
+            }
+            try db.create(table: "purchases") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("store_id", .integer).notNull().references("stores", onDelete: .cascade)
+                t.column("remote_key", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("purchased_at", .text)
+                t.column("total_cents", .integer)
+                t.column("currency", .text)
+                t.column("remote_payload", .text)
+                t.column("synced_at", .text)
+                t.column("extras", .text)
+                t.uniqueKey(["store_id", "remote_key"])
+            }
+            try db.create(table: "sync_runs") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("source", .text).notNull()
+                t.column("started_at", .text)
+                t.column("finished_at", .text)
+                t.column("purchases_seen", .integer)
+                t.column("notes", .text)
+            }
+            try db.create(table: "works") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("title", .text).notNull()
+                t.column("subtitle", .text)
+                t.column("language", .text)
+                t.column("description", .text)
+                t.column("extras", .text)
+            }
+            try db.create(table: "authors") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("name", .text).notNull().unique()
+            }
+            try db.create(table: "work_authors") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("work_id", .integer).notNull().references("works", onDelete: .cascade)
+                t.column("author_id", .integer).notNull().references("authors", onDelete: .cascade)
+                t.column("role", .text).notNull().defaults(to: "author")
+                t.column("position", .integer)
+                t.uniqueKey(["work_id", "author_id", "role"])
+            }
+            try db.create(table: "series") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("name", .text).notNull().unique()
+            }
+            try db.create(table: "work_series") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("work_id", .integer).notNull().references("works", onDelete: .cascade)
+                t.column("series_id", .integer).notNull().references("series", onDelete: .cascade)
+                t.column("volume", .text)
+                t.uniqueKey(["work_id", "series_id"])
+            }
+            try db.create(table: "editions") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("work_id", .integer).notNull().references("works", onDelete: .cascade)
+                t.column("publisher", .text)
+                t.column("pub_date", .text)
+                t.column("edition_label", .text)
+                t.column("isbn10", .text)
+                t.column("isbn13", .text)
+                t.column("pages", .integer)
+                t.column("place", .text)
+                t.column("kind", .text)
+                t.column("language", .text)
+                t.column("extras", .text)
+            }
+            try db.create(table: "items") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("purchase_id", .integer).notNull().references("purchases", onDelete: .cascade)
+                t.column("edition_id", .integer).references("editions", onDelete: .setNull)
+                t.column("remote_name", .text).notNull()
+                t.column("machine_name", .text).notNull().defaults(to: "")
+                t.column("extras", .text)
+                t.uniqueKey(["purchase_id", "machine_name"])
+            }
+            try db.create(table: "downloads") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("item_id", .integer).notNull().references("items", onDelete: .cascade)
+                t.column("format", .text).notNull()
+                t.column("size_bytes", .integer)
+                t.column("url", .text)
+                t.column("local_path", .text)
+                t.column("md5", .text)
+                t.column("extras", .text)
+                t.uniqueKey(["item_id", "format"])
+            }
+            try db.create(index: "idx_items_purchase", on: "items", columns: ["purchase_id"])
+            try db.create(index: "idx_items_edition", on: "items", columns: ["edition_id"])
+            try db.create(index: "idx_downloads_item", on: "downloads", columns: ["item_id"])
+            try db.create(index: "idx_editions_isbn13", on: "editions", columns: ["isbn13"])
+            try db.create(virtualTable: "books_fts", using: FTS5()) { t in
+                t.column("title")
+                t.column("author")
+                t.column("publisher")
+                t.column("isbn")
+                t.column("series")
+            }
+        }
+        return m
+    }()
+}
