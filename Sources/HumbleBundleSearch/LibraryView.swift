@@ -20,6 +20,7 @@ struct LibraryView: View {
                 Section("Biblioteca") {
                     Label("Todos os livros", systemImage: "books.vertical").tag(SidebarSel.all)
                     Label("Obras (dedup)", systemImage: "square.on.square").tag(SidebarSel.works)
+                    Label("Estatísticas", systemImage: "chart.bar").tag(SidebarSel.stats)
                 }
                 Section("Bundles") {
                     ForEach(model.purchases) { p in
@@ -40,7 +41,10 @@ struct LibraryView: View {
                 }
             }
         } content: {
-            if model.selection == .works {
+            if model.selection == .stats {
+                StatsView(stats: model.stats)
+                    .navigationSplitViewColumnWidth(min: 320, ideal: 480)
+            } else if model.selection == .works {
                 List(model.works, selection: $selectedWork) { w in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(w.title)
@@ -62,7 +66,9 @@ struct LibraryView: View {
                 .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
             }
         } detail: {
-            if model.selection == .works {
+            if model.selection == .stats {
+                ContentUnavailableView("Estatísticas", systemImage: "chart.bar")
+            } else if model.selection == .works {
                 if let wid = selectedWork, let w = model.works.first(where: { $0.id == wid }) {
                     WorkDetailView(work: w, model: model)
                 } else {
@@ -80,6 +86,8 @@ struct LibraryView: View {
         .toolbar {
             ToolbarItem {
                 Menu {
+                    Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
+                    Divider()
                     Picker("Formato", selection: $model.formatFilter) {
                         Text("Todos").tag(String?.none)
                         ForEach(model.formats, id: \.self) { Text($0.uppercased()).tag(String?($0)) }

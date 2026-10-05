@@ -4,12 +4,14 @@ import LibraryCore
 enum SidebarSel: Hashable {
     case all
     case works
+    case stats
     case purchase(Int64)
 
     var key: String {
         switch self {
         case .all: "all"
         case .works: "works"
+        case .stats: "stats"
         case .purchase(let id): "p\(id)"
         }
     }
@@ -21,6 +23,7 @@ final class LibraryModel {
     var purchases: [Purchase] = []
     var items: [ItemRow] = []
     var works: [WorkRow] = []
+    var stats: LibraryStats?
     var formats: [String] = []
     var publishers: [String] = []
     var years: [String] = []
@@ -30,6 +33,7 @@ final class LibraryModel {
     var dataVersion = 0
 
     var searchText = ""
+    var fuzzyMode = false
     var formatFilter: String?
     var publisherFilter: String?
     var yearFilter: String?
@@ -37,7 +41,11 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(selection.key)|\(searchText)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")"
+        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")"
+    }
+
+    var selectedPurchaseId: Int64? {
+        if case .purchase(let id) = selection { id } else { nil }
     }
 
     func load() async {
@@ -51,6 +59,7 @@ final class LibraryModel {
         formats = (try? await db?.distinctFormats()) ?? []
         publishers = (try? await db?.distinctPublishers()) ?? []
         years = (try? await db?.distinctYears()) ?? []
+        stats = try? await db?.stats()
         await reloadItems()
         if let s = try? await db?.lastSync() { lastSync = s.finishedAt }
         dataVersion += 1
@@ -61,15 +70,29 @@ final class LibraryModel {
             try await Task.sleep(for: .milliseconds(150)) // debounce
             switch selection {
             case .works:
-                works = try await db?.workRows() ?? []
-            case .all:
-                items = try await db?.itemRows(
-                    search: searchText, format: formatFilter,
+                let all = try await db?.workRows() ?? []
+                works = searchText.isEmpty ? all : all.filter {
+                    LibraryDatabase.normalizeTitle($0.title + " " + ($0.authors ?? ""))
+                        .contains(LibraryDatabase.normalizeTitle(searchText))
+                }
+            case .stats:
+                stats = try await db?.stats()
+            case .all, .purchase:
+                let fuzzy = fuzzyMode && !searchText.isEmpty
+                var rows = try await db?.itemRows(
+                    purchaseId: selectedPurchaseId,
+                    search: fuzzy ? "" : searchText, format: formatFilter,
                     publisher: publisherFilter, year: yearFilter) ?? []
-            case .purchase(let id):
-                items = try await db?.itemRows(
-                    purchaseId: id, search: searchText, format: formatFilter,
-                    publisher: publisherFilter, year: yearFilter) ?? []
+                if fuzzy {
+                    rows = rows
+                        .compactMap { row -> (ItemRow, Int)? in
+                            Fuzzy.score(searchText, in: row.remoteName + " " + row.bundle)
+                                .map { (row, $0) }
+                        }
+                        .sorted { $0.1 < $1.1 }
+                        .map(\.0)
+                }
+                items = rows
             }
         } catch { /* cancelado por keystroke nova */ }
     }

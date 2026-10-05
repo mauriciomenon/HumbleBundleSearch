@@ -170,3 +170,30 @@ import Testing
     try await lib.unlinkItem(i1)
     #expect(try await lib.itemsMissingEdition().count == 1)
 }
+
+@Test func fuzzyScoreAndStats() async throws {
+    // fzf-lite: chars em ordem, normalizado
+    #expect(Fuzzy.score("hllm", in: "Hands-On Large Language Models") != nil)
+    #expect(Fuzzy.score("hands on", in: "Hands-On Large Language Models") != nil)
+    #expect(Fuzzy.score("xyz", in: "Hands-On Large Language Models") == nil)
+    // match contíguo pontua melhor que espalhado
+    let close = Fuzzy.score("hands", in: "Hands-On Large Language Models")!
+    let spread = Fuzzy.score("hands", in: "Hardened And Numerically Dense Strings")!
+    #expect(close < spread)
+
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(
+        storeId: storeId, remoteKey: "a", title: "Bundle A",
+        purchasedAt: "2026-08-08", totalCents: 2000))
+    let itemId = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Book"))
+    _ = try await lib.upsertDownload(Download(itemId: itemId, format: "pdf", sizeBytes: 2048))
+    _ = try await lib.upsertDownload(Download(itemId: itemId, format: "epub", sizeBytes: 1024))
+
+    let s = try await lib.stats()
+    #expect(s.totalPurchases == 1 && s.totalItems == 1 && s.totalDownloads == 2)
+    #expect(s.totalBytes == 3072)
+    #expect(s.purchasesPerYear == [StatPoint(label: "2026", value: 1)])
+    #expect(s.spendPerYear.first?.value == 20.0)
+    #expect(s.filesPerFormat.map(\.label).sorted() == ["epub", "pdf"])
+}
