@@ -17,24 +17,36 @@ struct SettingsView: View {
                 Text("Escuro").tag(2)
             }
             Section("Humble Bundle") {
-                if SafariCookies.humbleSession() != nil {
-                    Label("Sessão detectada no Safari — Sincronizar funciona direto",
+                if SessionStore.load() != nil {
+                    Label("Sessão ativa salva no app — sync funciona sem Safari",
                           systemImage: "checkmark.circle.fill")
+                        .font(.caption).foregroundStyle(.green)
+                } else if SafariCookies.humbleSession() != nil {
+                    Label("Sessão detectada no Safari — será salva no primeiro sync",
+                          systemImage: "checkmark.circle")
                         .font(.caption).foregroundStyle(.green)
                 }
                 SecureField("cookie _simpleauth_sess (só se não usa Safari)",
                             text: $cookie)
                     .textFieldStyle(.roundedBorder)
                 HStack {
-                    Button("Salvar no Keychain") {
+                    Button("Salvar sessão") {
                         Keychain.set(cookie, account: "humble_session")
+                        try? SessionStore.save(cookie)
                         saved = true
                     }
                     .disabled(cookie.isEmpty)
                     if saved { Text("salvo").foregroundStyle(.secondary) }
+                    Spacer()
+                    if SessionStore.load() != nil {
+                        Button("Apagar sessão", role: .destructive) {
+                            SessionStore.clear()
+                        }
+                    }
                 }
-                Text("Com login no Safari o cookie é lido sozinho. "
-                     + "Outro browser: copie _simpleauth_sess manualmente.")
+                Text("Depois de capturada, a sessão fica num arquivo do app "
+                     + "(0600) — sync diário não depende do Safari. "
+                     + "Se expirar, re-captura automática no próximo login Safari.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Arquivos locais") {

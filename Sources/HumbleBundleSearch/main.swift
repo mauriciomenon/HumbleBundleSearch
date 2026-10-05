@@ -117,16 +117,11 @@ struct HumbleBundleSearchApp: App {
             let sema = DispatchSemaphore(value: 0)
             Task.detached {
                 do {
-                    // Safari primeiro: ler o cookie do arquivo não dispara prompt de Keychain
-                    guard let cookie = SafariCookies.humbleSession()
-                            ?? Keychain.get(account: "humble_session") else {
-                        print("sync: sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes")
-                        sema.signal()
-                        return
-                    }
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
-                    let r = try await db.syncHumble(cookie: cookie)
+                    let r = try await db.syncHumbleAuto()
                     print("sync: \(r.ordersSeen) orders, \(r.itemsUpserted) items, \(r.downloadsUpserted) downloads")
+                } catch is LibraryDatabase.SyncAuthError {
+                    print("sync: sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes")
                 } catch {
                     print("sync failed: \(error)")
                 }

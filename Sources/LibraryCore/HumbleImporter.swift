@@ -99,6 +99,29 @@ extension LibraryDatabase {
         try importOrders(await HumbleSync.fetchOrders(cookie: cookie), source: "humble-sync")
     }
 
+    public enum SyncAuthError: Error { case noSession }
+
+    /// Sync com resolução de sessão: usa o cookie salvo; se a API responder
+    /// 401/403 (expirado), invalida e re-captura do Safari/Keychain — o app
+    /// não fica preso ao cookie colado nem depende do Safari pra sempre.
+    @discardableResult
+    public func syncHumbleAuto() async throws -> ImportResult {
+        guard let cookie = SessionStore.resolveCookie() else {
+            throw SyncAuthError.noSession
+        }
+        do {
+            return try await syncHumble(cookie: cookie)
+        } catch ImportError.http(let code) where code == 401 || code == 403 {
+            SessionStore.clear()
+            guard let fresh = SafariCookies.humbleSession()
+                    ?? Keychain.get(account: "humble_session") else {
+                throw SyncAuthError.noSession
+            }
+            try? SessionStore.save(fresh)
+            return try await syncHumble(cookie: fresh)
+        }
+    }
+
     /// Pipeline compartilhado. Idempotente: upsert por gamekey/machine_name;
     /// raw payload de cada order fica em purchases.remote_payload.
     @discardableResult

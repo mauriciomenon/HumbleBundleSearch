@@ -126,18 +126,14 @@ final class LibraryModel {
 
     func syncHumble() async {
         guard let db else { return }
-        // Safari primeiro: ler o cookie do arquivo não dispara prompt de Keychain
-        guard let cookie = SafariCookies.humbleSession()
-                ?? Keychain.get(account: "humble_session") else {
-            alertMessage = "Sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes (⌘,)"
-            return
-        }
         isBusy = true
         defer { isBusy = false }
         do {
-            let r = try await db.syncHumble(cookie: cookie)
+            let r = try await db.syncHumbleAuto()
             alertMessage = "Sync: \(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
             await load()
+        } catch is LibraryDatabase.SyncAuthError {
+            alertMessage = "Sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes (⌘,)"
         } catch {
             alertMessage = "Sync falhou: \(error.localizedDescription)"
         }
