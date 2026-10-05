@@ -1,0 +1,74 @@
+import AppKit
+import SwiftUI
+import LibraryCore
+
+/// `--shot` — renderiza os componentes reais da UI em PNG, sem abrir janela.
+/// ImageRenderer não suporta List/ScrollView/NavigationSplitView, então
+/// compomos os mesmos subviews (ItemRowView, ItemDetailContent…) em VStacks.
+enum Snapshot {
+    @MainActor
+    static func run() async {
+        let model = LibraryModel()
+        await model.load()
+        guard let db = model.db else { print("sem db"); return }
+
+        let dir = "/tmp/hbs-shots"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+
+        // coluna da lista de livros (largura real ~380)
+        save(VStack(alignment: .leading, spacing: 0) {
+            ForEach(model.items.prefix(12)) { ItemRowView(row: $0).padding(.horizontal, 10) }
+        }.frame(width: 400), "\(dir)/items.png")
+
+        // sidebar de bundles (~250)
+        save(VStack(alignment: .leading, spacing: 4) {
+            ForEach(model.purchases.prefix(12)) {
+                PurchaseRowView(purchase: $0).padding(.horizontal, 10)
+            }
+        }.frame(width: 250), "\(dir)/sidebar.png")
+
+        // obras (dedup)
+        save(VStack(alignment: .leading, spacing: 4) {
+            ForEach(model.works.prefix(12)) {
+                WorkRowView(work: $0).padding(.horizontal, 10)
+            }
+        }.frame(width: 380), "\(dir)/works.png")
+
+        // detalhe de um item enriquecido (edição/downloads pré-carregados)
+        if let row = model.items.first(where: { $0.cover != nil }) ?? model.items.first {
+            let edition = try? await db.editionInfo(itemId: row.id)
+            let downloads = (try? await db.downloads(itemId: row.id)) ?? []
+            save(ItemDetailContent(row: row, downloads: downloads, edition: edition)
+                    .padding().frame(width: 620),
+                 "\(dir)/detail.png")
+        }
+
+        if let s = model.stats {
+            save(StatsContent(stats: s).padding().frame(width: 560), "\(dir)/stats.png")
+        }
+
+        // relatório de bundle com dados reais: alguns títulos meus + alguns fora
+        var titles = model.items.prefix(4).map { $0.displayTitle ?? $0.remoteName }
+        titles += ["Designing Data-Intensive Applications", "A Game of Thrones",
+                   "livro inexistente xyz 123"]
+        if let rows = try? await db.bundleReport(titles.map { BundleEntry(title: $0) }) {
+            save(VStack(spacing: 8) {
+                ForEach(rows) { ReportRowView(row: $0) }
+            }.padding().frame(width: 560), "\(dir)/compare.png")
+        }
+
+        print("shots em \(dir)")
+    }
+
+    @MainActor
+    private static func save<V: View>(_ view: V, _ path: String) {
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        guard let img = r.nsImage,
+              let tiff = img.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:])
+        else { print("snapshot falhou:", path); return }
+        try? png.write(to: URL(fileURLWithPath: path))
+    }
+}

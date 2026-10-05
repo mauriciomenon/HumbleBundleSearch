@@ -14,12 +14,13 @@ struct WorkDetailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 // hero
                 HStack(alignment: .top, spacing: 16) {
-                    BookBadge(format: "book", size: 64)
+                    BookBadge(format: "work", size: 64)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(work.title)
                             .font(rounded(.title2, weight: .bold))
                         if let a = work.authors {
-                            Text(a).font(.callout).foregroundStyle(.secondary)
+                            Text(a).font(rounded(.callout, weight: .medium))
+                                .foregroundStyle(.primary.opacity(0.75))
                         }
                         HStack(spacing: 6) {
                             Text("×\(work.copies) cópias")

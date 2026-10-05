@@ -33,26 +33,21 @@ struct LibraryView: View {
                         .foregroundStyle(.pink)
                         .tag(SidebarSel.compare)
                 } header: {
-                    Text("Biblioteca").font(rounded(.subheadline, weight: .bold))
+                    Text("Biblioteca")
+                        .font(rounded(.caption, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
                 }
                 Section {
                     ForEach(model.purchases) { p in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.title).lineLimit(2)
-                                .font(.callout.weight(.medium))
-                            HStack(spacing: 4) {
-                                Text(String(p.purchasedAt?.prefix(10) ?? ""))
-                                Text("·")
-                                Text("\(p.itemCount) itens")
-                            }
-                            .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .tag(SidebarSel.purchase(p.id))
+                        PurchaseRowView(purchase: p)
+                            .tag(SidebarSel.purchase(p.id))
                     }
                 } header: {
                     Label("Bundles", systemImage: "shippingbox.fill")
-                        .font(rounded(.subheadline, weight: .bold))
-                        .foregroundStyle(.teal)
+                        .font(rounded(.caption, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
                 }
             }
             .navigationSplitViewColumnWidth(min: 210, ideal: 260)
@@ -86,42 +81,13 @@ struct LibraryView: View {
                     .navigationSplitViewColumnWidth(min: 380, ideal: 560)
             } else if model.selection == .works {
                 List(model.works, selection: $selectedWork) { w in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(w.title).font(.callout.weight(.medium))
-                            Text(w.authors ?? w.series ?? "")
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        Text("×\(w.copies)")
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(.indigo.opacity(0.15), in: .capsule)
-                            .foregroundStyle(.indigo)
-                    }
+                    WorkRowView(work: w)
                 }
                 .navigationSplitViewColumnWidth(min: 280, ideal: 380)
                 .searchable(text: $model.searchText, prompt: "Título ou autor")
             } else {
                 List(model.items, selection: $selectedItem) { row in
-                    HStack(spacing: 10) {
-                        CoverBadge(cover: row.cover.flatMap(URL.init(string:)),
-                                   format: row.formats?.split(separator: ",").first
-                                    .map(String.init) ?? "book")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(row.remoteName).font(.callout.weight(.medium))
-                            HStack(spacing: 6) {
-                                Text(row.bundle).font(.caption)
-                                    .foregroundStyle(.secondary).lineLimit(1)
-                                Spacer()
-                                ForEach(row.formats?.split(separator: ",")
-                                    .map { String($0) } ?? [], id: \.self) {
-                                    FormatChip(format: $0)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 3)
+                    ItemRowView(row: row)
                 }
                 .navigationSplitViewColumnWidth(min: 300, ideal: 400)
                 .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
@@ -225,30 +191,107 @@ struct LibraryView: View {
     }
 }
 
-struct ItemDetailView: View {
+/// Linha de bundle na sidebar.
+struct PurchaseRowView: View {
+    let purchase: PurchaseRow
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(purchase.title).lineLimit(2)
+                .font(rounded(.callout, weight: .medium))
+            HStack(spacing: 4) {
+                if let store = purchase.store, store != "humble" {
+                    Text(store).font(rounded(.caption2, weight: .bold))
+                        .foregroundStyle(.purple)
+                    Text("·")
+                }
+                Text(String(purchase.purchasedAt?.prefix(10) ?? ""))
+                Text("·")
+                Text("\(purchase.itemCount) itens")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Linha de obra (dedup) na coluna do meio.
+struct WorkRowView: View {
+    let work: WorkRow
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(work.title).font(rounded(.callout, weight: .semibold))
+                    .lineLimit(2)
+                Text(work.authors ?? work.series ?? "")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Text("×\(work.copies)")
+                .font(rounded(.caption, weight: .bold))
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(.indigo.opacity(0.15), in: .capsule)
+                .foregroundStyle(.indigo)
+        }
+    }
+}
+
+/// Linha de livro na coluna do meio: capa + título + autores + bundle/formatos.
+struct ItemRowView: View {
     let row: ItemRow
-    let db: LibraryDatabase?
-    @State private var downloads: [Download] = []
-    @State private var edition: EditionInfo?
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            CoverBadge(cover: row.cover.flatMap(URL.init(string:)),
+                       format: row.formats?.split(separator: ",").first
+                        .map(String.init) ?? "book")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.displayTitle ?? row.remoteName)
+                    .font(rounded(.callout, weight: .semibold))
+                    .lineLimit(2)
+                if let authors = row.authors {
+                    Text(authors).font(.caption)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    Text(row.store.map { $0 == "humble" ? row.bundle : "\(row.bundle) · \($0)" }
+                             ?? row.bundle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                        .layoutPriority(-1)
+                    Spacer(minLength: 4)
+                    ForEach(row.formats?.split(separator: ",")
+                        .map { String($0) } ?? [], id: \.self) {
+                        FormatChip(format: $0)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// Conteúdo do detalhe (sem ScrollView — permite snapshot headless via ImageRenderer).
+struct ItemDetailContent: View {
+    let row: ItemRow
+    let downloads: [Download]
+    let edition: EditionInfo?
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 16) {
                 // hero
                 HStack(alignment: .top, spacing: 16) {
                     CoverBadge(cover: edition?.coverURL, format: primaryFormat, size: 72)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(row.remoteName)
+                        Text(row.displayTitle ?? row.remoteName)
                             .font(rounded(.title2, weight: .bold))
-                        if let a = edition?.authors {
-                            Text(a).font(.callout).foregroundStyle(.secondary)
-                        }
                         if let s = edition?.subtitle {
-                            Text(s).font(.callout).foregroundStyle(.secondary)
+                            Text(s).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        if let a = edition?.authors {
+                            Text(a).font(rounded(.callout, weight: .medium))
+                                .foregroundStyle(.primary.opacity(0.75))
                         }
                         HStack(spacing: 6) {
                             ForEach(row.formats?.split(separator: ",")
@@ -338,7 +381,19 @@ struct ItemDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+    }
+}
+
+struct ItemDetailView: View {
+    let row: ItemRow
+    let db: LibraryDatabase?
+    @State private var downloads: [Download] = []
+    @State private var edition: EditionInfo?
+
+    var body: some View {
+        ScrollView {
+            ItemDetailContent(row: row, downloads: downloads, edition: edition)
+                .padding()
         }
         .task {
             downloads = (try? await db?.downloads(itemId: row.id)) ?? []

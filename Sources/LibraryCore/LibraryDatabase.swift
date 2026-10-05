@@ -90,6 +90,9 @@ public struct ItemRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var formats: String?
     public var extras: String?
     public var cover: String?
+    public var displayTitle: String?
+    public var authors: String?
+    public var store: String?
 }
 
 public struct Work: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
@@ -155,6 +158,7 @@ public struct PurchaseRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var purchasedAt: String?
     public var totalCents: Int?
     public var currency: String?
+    public var store: String?
     public var itemCount: Int
 }
 
@@ -269,8 +273,10 @@ public actor LibraryDatabase {
         try db.read { d in
             try PurchaseRow.fetchAll(d, sql: """
                 SELECT p.id, p.title, p.purchased_at, p.total_cents, p.currency,
+                       s.name AS store,
                        (SELECT COUNT(*) FROM items i WHERE i.purchase_id = p.id) AS item_count
                 FROM purchases p
+                LEFT JOIN stores s ON s.id = p.store_id
                 ORDER BY p.purchased_at DESC
                 """)
         }
@@ -288,13 +294,19 @@ public actor LibraryDatabase {
         try db.read { d in
             var sql = """
                 SELECT i.id, i.remote_name, i.machine_name, i.extras,
-                       p.title AS bundle, p.purchased_at,
+                       p.title AS bundle, p.purchased_at, s.name AS store,
                        GROUP_CONCAT(dl.format) AS formats,
-                       json_extract(ed.extras,'$.cover') AS cover
+                       json_extract(ed.extras,'$.cover') AS cover,
+                       COALESCE(wk.title, i.remote_name) AS display_title,
+                       (SELECT GROUP_CONCAT(a.name, '; ') FROM work_authors wa
+                          JOIN authors a ON a.id = wa.author_id
+                          WHERE wa.work_id = ed.work_id) AS authors
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
+                LEFT JOIN stores s ON s.id = p.store_id
                 LEFT JOIN downloads dl ON dl.item_id = i.id
                 LEFT JOIN editions ed ON ed.id = i.edition_id
+                LEFT JOIN works wk ON wk.id = ed.work_id
                 """
             var conds: [String] = []
             var args: [any DatabaseValueConvertible?] = []
@@ -316,7 +328,7 @@ public actor LibraryDatabase {
                 args.append(year)
             }
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
-            sql += " GROUP BY i.id ORDER BY i.remote_name"
+            sql += " GROUP BY i.id ORDER BY display_title"
             return try ItemRow.fetchAll(d, sql: sql, arguments: StatementArguments(args))
         }
     }

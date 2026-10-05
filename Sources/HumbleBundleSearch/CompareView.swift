@@ -52,35 +52,7 @@ struct CompareView: View {
                     }
 
                     ForEach(rows) { r in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                statusChip(r)
-                                Text(r.title).font(.callout.weight(.medium))
-                                if let p = r.publisher {
-                                    Text(p).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            if r.ownedCopies > 0 && !r.myPubDates.isEmpty {
-                                Text("Suas edições: "
-                                     + r.myPubDates.map { String($0.prefix(4)) }
-                                        .joined(separator: ", "))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            if let s = r.similarTitle, r.ownedCopies == 0 {
-                                Label("Parecido com: \(s)", systemImage: "sparkle.magnifyingglass")
-                                    .font(.caption).foregroundStyle(.orange)
-                            }
-                            if !r.relatedTitles.isEmpty && r.ownedCopies == 0 {
-                                Label("Assunto próximo: "
-                                      + r.relatedTitles.prefix(3).joined(separator: ", "),
-                                      systemImage: "books.vertical")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(statusColor(r).opacity(0.07),
-                                    in: .rect(cornerRadius: 10))
+                        ReportRowView(row: r)
                     }
                 }
             }
@@ -90,23 +62,67 @@ struct CompareView: View {
     }
 
     private func chip(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.caption.weight(.bold))
+        StatusChip(text: text, color: color)
+    }
+}
+
+/// Chip de status do relatório (TENHO / PARECIDO / NOVO).
+struct StatusChip: View {
+    let text: String
+    let color: Color
+    var body: some View {
+        Text(text).font(rounded(.caption, weight: .bold))
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(color.opacity(0.15), in: .capsule)
             .foregroundStyle(color)
     }
+}
 
-    private func statusColor(_ r: BundleReportRow) -> Color {
-        r.ownedCopies > 0 ? .green : (r.similarTitle != nil ? .orange : .blue)
+/// Uma linha do relatório "devo comprar?".
+struct ReportRowView: View {
+    let row: BundleReportRow
+
+    private var statusColor: Color {
+        row.ownedCopies > 0 ? .green : (row.similarTitle != nil ? .orange : .blue)
     }
 
-    @ViewBuilder private func statusChip(_ r: BundleReportRow) -> some View {
-        if r.ownedCopies > 0 {
-            chip("TENHO ×\(r.ownedCopies)", .green)
-        } else if r.similarTitle != nil {
-            chip("PARECIDO", .orange)
-        } else {
-            chip("NOVO", .blue)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top) {
+                if row.ownedCopies > 0 {
+                    StatusChip(text: "TENHO ×\(row.ownedCopies)", color: .green)
+                } else if row.similarTitle != nil {
+                    StatusChip(text: "PARECIDO", color: .orange)
+                } else {
+                    StatusChip(text: "NOVO", color: .blue)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title)
+                        .font(rounded(.callout, weight: .semibold))
+                        .lineLimit(2)
+                    if let p = row.publisher {
+                        Text(p).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if row.ownedCopies > 0 && !row.myPubDates.isEmpty {
+                Text("Suas edições: "
+                     + row.myPubDates.map { String($0.prefix(4)) }.joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let s = row.similarTitle, row.ownedCopies == 0 {
+                Label("Parecido com: \(s)", systemImage: "sparkle.magnifyingglass")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if !row.relatedTitles.isEmpty && row.ownedCopies == 0 {
+                Label("Assunto próximo: "
+                      + row.relatedTitles.prefix(3).joined(separator: ", "),
+                      systemImage: "books.vertical")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(statusColor.opacity(0.07), in: .rect(cornerRadius: 10))
     }
 }

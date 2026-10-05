@@ -14,6 +14,7 @@ enum Palette {
         case "cbz", "cbr": .purple
         case "mp3", "m4b", "flac", "audiobook": .blue
         case "mp4", "video", "zip", "mobi_zip": .teal
+        case "book", "work": .indigo
         default: .secondary
         }
     }
@@ -28,7 +29,7 @@ struct FormatChip: View {
     let format: String
     var body: some View {
         Text(format.uppercased())
-            .font(.caption2.weight(.bold))
+            .font(rounded(.caption2, weight: .bold))
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(Palette.format(format).opacity(0.16), in: .capsule)
             .foregroundStyle(Palette.format(format))
@@ -109,10 +110,10 @@ struct StatCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.opacity(0.08), in: .rect(cornerRadius: 12))
+        .background(tint.opacity(0.10), in: .rect(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(tint.opacity(0.18), lineWidth: 1)
+                .strokeBorder(tint.opacity(0.25), lineWidth: 1)
         }
     }
 }
@@ -132,6 +133,10 @@ struct SectionCard<Content: View>: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 14))
+        .background(Color(.controlBackgroundColor), in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        }
     }
 }
