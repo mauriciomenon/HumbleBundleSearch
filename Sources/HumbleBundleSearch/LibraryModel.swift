@@ -171,9 +171,7 @@ final class LibraryModel {
         isBusy = true
         defer { isBusy = false }
         do {
-            let r = try await db.enrichMissing()
-            let covers = try await db.backfillCovers()
-            let ol = try await db.enrichOpenLibrary()
+            let (r, covers, ol) = try await db.enrichAll()
             alertMessage = "Enriquecidos: \(r.matched)/\(r.checked)"
                 + (r.failed > 0 ? " (\(r.failed) falhas)" : "")
                 + " · \(covers) capas · OL: \(ol)"

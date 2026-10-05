@@ -142,7 +142,11 @@ extension LibraryDatabase {
     /// Re-rodável: só pega items ainda sem edition_id.
     public func enrichMissing(
         limit: Int = 100,
-        fetch: @Sendable (String) async throws -> EditionDraft? = GoogleBooks.fetch
+        fetch: @Sendable (String) async throws -> EditionDraft? = { t in
+            // GB primeiro; falha/cota/sem-match → OpenLibrary
+            if let d = try? await GoogleBooks.fetch(title: t) { return d }
+            return try await OpenLibrary.search(title: t)
+        }
     ) async throws -> EnrichResult {
         var r = EnrichResult()
         for item in try itemsMissingEdition(limit: limit) {
@@ -159,6 +163,14 @@ extension LibraryDatabase {
         }
         try rebuildFTS()
         return r
+    }
+
+    /// Pipeline completo: GB→OL por item, capas por ISBN, lugar/sumário via OL.
+    public func enrichAll() async throws -> (r: EnrichResult, covers: Int, openLibrary: Int) {
+        let r = try await enrichMissing()
+        let covers = try backfillCovers()
+        let ol = try await enrichOpenLibrary()
+        return (r, covers, ol)
     }
 
     func apply(_ d: EditionDraft, to item: Item) throws {
@@ -354,6 +366,44 @@ public struct OpenLibraryData: Sendable {
 }
 
 public enum OpenLibrary {
+    /// Fallback de enriquecimento quando o Google Books falha/cota estoura.
+    /// Devolve draft quase completo: isbn, autores, editora, páginas, capa, lugar.
+    public static func search(title: String) async throws -> EditionDraft? {
+        var c = URLComponents(string: "https://openlibrary.org/search.json")!
+        c.queryItems = [
+            URLQueryItem(name: "title", value: title),
+            URLQueryItem(name: "limit", value: "5"),
+        ]
+        let (data, _) = try await URLSession.shared.data(from: c.url!)
+        guard let docs = (try JSONSerialization.jsonObject(with: data)
+                as? [String: Any])?["docs"] as? [[String: Any]] else { return nil }
+        let wanted = LibraryDatabase.normalizeTitle(title)
+        for d0 in docs {
+            let cand = LibraryDatabase.normalizeTitle(d0["title"] as? String ?? "")
+            guard cand.count >= 8,
+                  cand == wanted || cand.hasPrefix(wanted) || wanted.hasPrefix(cand)
+            else { continue }
+            var d = EditionDraft()
+            d.title = d0["title"] as? String
+            d.subtitle = d0["subtitle"] as? String
+            d.authors = (d0["author_name"] as? [String]) ?? []
+            d.publisher = (d0["publisher"] as? [String])?.first
+            if let y = d0["first_publish_year"] as? Int { d.pubDate = String(y) }
+            d.pages = d0["number_of_pages_median"] as? Int
+            d.place = (d0["publish_place"] as? [String])?.first
+            d.language = (d0["language"] as? [String])?.first
+            for isbn in (d0["isbn"] as? [String]) ?? [] {
+                if isbn.count == 13 && d.isbn13 == nil { d.isbn13 = isbn }
+                if isbn.count == 10 && d.isbn10 == nil { d.isbn10 = isbn }
+            }
+            if let ci = d0["cover_i"] as? Int {
+                d.cover = "https://covers.openlibrary.org/b/id/\(ci)-M.jpg"
+            }
+            return d
+        }
+        return nil
+    }
+
     public static func fetch(isbn: String) async throws -> OpenLibraryData? {
         let (data, resp) = try await URLSession.shared.data(
             from: URL(string: "https://openlibrary.org/isbn/\(isbn).json")!)

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import LibraryCore
@@ -11,6 +12,7 @@ struct HumbleBundleSearchApp: App {
               --import <arquivo>  importa humble-export.json ou CSV de outra loja
               --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
+              --shot              renderiza a UI com dados reais em /tmp/hbs-shots (sem abrir janela)
               --help              esta ajuda
               (sem flags)         abre a GUI
             """)
@@ -20,7 +22,7 @@ struct HumbleBundleSearchApp: App {
            CommandLine.arguments.indices.contains(i + 1) {
             let path = CommandLine.arguments[i + 1]
             let sema = DispatchSemaphore(value: 0)
-            Task {
+            Task.detached { // detached: init() é @MainActor — Task comum travaria a main thread
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
                     let data = try Data(contentsOf: URL(fileURLWithPath: path))
@@ -36,13 +38,25 @@ struct HumbleBundleSearchApp: App {
             sema.wait()
             exit(0)
         }
+        if CommandLine.arguments.contains("--shot") {
+            var done = false
+            Task { // MainActor: ImageRenderer exige; runloop abaixo deixa a task rodar
+                await Snapshot.run()
+                done = true
+            }
+            while !done {
+                _ = RunLoop.current.run(mode: .default,
+                                        before: Date(timeIntervalSinceNow: 0.05))
+            }
+            exit(0)
+        }
         if CommandLine.arguments.contains("--enrich") {
             let sema = DispatchSemaphore(value: 0)
-            Task {
+            Task.detached {
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
-                    let r = try await db.enrichMissing()
-                    print("enrich: \(r.matched)/\(r.checked) matched, \(r.failed) failed")
+                    let (r, covers, ol) = try await db.enrichAll()
+                    print("enrich: \(r.matched)/\(r.checked) matched, \(r.failed) failed, \(covers) covers, ol:\(ol)")
                 } catch {
                     print("enrich failed: \(error)")
                 }
@@ -53,7 +67,7 @@ struct HumbleBundleSearchApp: App {
         }
         if CommandLine.arguments.contains("--sync") {
             let sema = DispatchSemaphore(value: 0)
-            Task {
+            Task.detached {
                 do {
                     guard let cookie = Keychain.get(account: "humble_session") else {
                         print("sync: cookie humble_session não está no Keychain")
@@ -80,7 +94,14 @@ struct HumbleBundleSearchApp: App {
         WindowGroup {
             LibraryView(model: model)
                 .frame(minWidth: 900, minHeight: 560)
-                .task { await model.load() }
+                .task {
+                    await model.load()
+                    // frame restaurado pode ficar fora da tela (monitor desconectado) — recentraliza
+                    for w in NSApp.windows
+                    where !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(w.frame) }) {
+                        w.center()
+                    }
+                }
                 .preferredColorScheme(colorScheme)
                 .tint(Palette.accent)
         }
