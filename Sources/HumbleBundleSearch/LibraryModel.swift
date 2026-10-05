@@ -126,8 +126,10 @@ final class LibraryModel {
 
     func syncHumble() async {
         guard let db else { return }
-        guard let cookie = Keychain.get(account: "humble_session") else {
-            alertMessage = "Configure o cookie do Humble em Ajustes (⌘,)"
+        // Safari primeiro: ler o cookie do arquivo não dispara prompt de Keychain
+        guard let cookie = SafariCookies.humbleSession()
+                ?? Keychain.get(account: "humble_session") else {
+            alertMessage = "Sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes (⌘,)"
             return
         }
         isBusy = true

@@ -323,3 +323,59 @@ import Testing
     #expect(try await lib.editionInfo(itemId: ob.id!)?.coverURL?.absoluteString
         == "https://covers.openlibrary.org/b/isbn/9788500608696-M.jpg")
 }
+
+@Test func safariCookiesParser() {
+    // blob binário sintético no formato Cookies.binarycookies:
+    // header "cook" + nº de páginas BE + tamanhos BE; página: 0x00000100,
+    // nº cookies LE, offsets LE, rodapé; registro: offsets de strings em
+    // +16(url) +20(name) +24(path) +28(value), expiração double em +40.
+    func cstr(_ s: String) -> [UInt8] { Array(s.utf8) + [0] }
+    func record(domain: String, name: String, path: String, value: String,
+                exp: Double) -> [UInt8] {
+        let dom = cstr(domain), nm = cstr(name), pt = cstr(path), vl = cstr(value)
+        let base = 56
+        let uOff = base, nOff = uOff + dom.count, pOff = nOff + nm.count,
+            vOff = pOff + pt.count
+        var r = [UInt8](repeating: 0, count: base + dom.count + nm.count
+                        + pt.count + vl.count)
+        func le32(_ v: Int, _ at: Int) {
+            r[at] = UInt8(v & 0xff); r[at+1] = UInt8(v >> 8 & 0xff)
+            r[at+2] = UInt8(v >> 16 & 0xff); r[at+3] = UInt8(v >> 24 & 0xff)
+        }
+        le32(r.count, 0); le32(uOff, 16); le32(nOff, 20); le32(pOff, 24)
+        le32(vOff, 28)
+        var e = exp.bitPattern
+        for i in 0..<8 { r[40+i] = UInt8(e & 0xff); e >>= 8 }
+        r.replaceSubrange(uOff..<uOff+dom.count, with: dom)
+        r.replaceSubrange(nOff..<nOff+nm.count, with: nm)
+        r.replaceSubrange(pOff..<pOff+pt.count, with: pt)
+        r.replaceSubrange(vOff..<vOff+vl.count, with: vl)
+        return r
+    }
+    let recs = [record(domain: ".humblebundle.com", name: "_simpleauth_sess",
+                       path: "/", value: "segredo123", exp: 800_000_000),
+                record(domain: ".example.com", name: "other",
+                       path: "/", value: "nope", exp: 800_000_000)]
+    var page = [UInt8](repeating: 0, count: 8 + 4 * recs.count + 4)
+    page[0] = 0; page[1] = 0; page[2] = 1; page[3] = 0 // 0x00000100 BE
+    page[4] = UInt8(recs.count)
+    var off = 8 + 4 * recs.count + 4
+    for (i, r) in recs.enumerated() {
+        page[8 + 4 * i] = UInt8(off & 0xff)
+        page[9 + 4 * i] = UInt8(off >> 8 & 0xff)
+        off += r.count
+    }
+    for r in recs { page += r }
+    var blob = Array("cook".utf8)
+    blob += [0, 0, 0, 1]                       // 1 página BE
+    blob += [UInt8(page.count >> 24 & 0xff), UInt8(page.count >> 16 & 0xff),
+             UInt8(page.count >> 8 & 0xff), UInt8(page.count & 0xff)]
+    blob += page
+    let data = Data(blob)
+    #expect(SafariCookies.parse(data, name: "_simpleauth_sess",
+                                domain: "humblebundle") == "segredo123")
+    #expect(SafariCookies.parse(data, name: "_simpleauth_sess",
+                                domain: "example.com") == nil)
+    #expect(SafariCookies.parse(Data("lixo".utf8), name: "x",
+                                domain: "y") == nil)
+}

@@ -69,8 +69,10 @@ struct HumbleBundleSearchApp: App {
             let sema = DispatchSemaphore(value: 0)
             Task.detached {
                 do {
-                    guard let cookie = Keychain.get(account: "humble_session") else {
-                        print("sync: cookie humble_session não está no Keychain")
+                    // Safari primeiro: ler o cookie do arquivo não dispara prompt de Keychain
+                    guard let cookie = SafariCookies.humbleSession()
+                            ?? Keychain.get(account: "humble_session") else {
+                        print("sync: sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes")
                         sema.signal()
                         return
                     }

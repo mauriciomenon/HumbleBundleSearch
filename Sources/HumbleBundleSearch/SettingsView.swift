@@ -14,7 +14,13 @@ struct SettingsView: View {
                 Text("Escuro").tag(2)
             }
             Section("Humble Bundle") {
-                SecureField("cookie _simpleauth_sess", text: $cookie)
+                if SafariCookies.humbleSession() != nil {
+                    Label("Sessão detectada no Safari — Sincronizar funciona direto",
+                          systemImage: "checkmark.circle.fill")
+                        .font(.caption).foregroundStyle(.green)
+                }
+                SecureField("cookie _simpleauth_sess (só se não usa Safari)",
+                            text: $cookie)
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Button("Salvar no Keychain") {
@@ -24,8 +30,8 @@ struct SettingsView: View {
                     .disabled(cookie.isEmpty)
                     if saved { Text("salvo").foregroundStyle(.secondary) }
                 }
-                Text("Safari → Develop → Web Inspector → Storage → Cookies → "
-                     + "humblebundle.com → _simpleauth_sess")
+                Text("Com login no Safari o cookie é lido sozinho. "
+                     + "Outro browser: copie _simpleauth_sess manualmente.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
