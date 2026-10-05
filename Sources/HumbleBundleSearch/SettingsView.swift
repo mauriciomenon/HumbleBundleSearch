@@ -1,8 +1,11 @@
 import SwiftUI
+import AppKit
 import LibraryCore
 
 struct SettingsView: View {
     @AppStorage("appearance") var appearance = 0
+    @AppStorage("localFolder") var localFolder = ""
+    var onLink: ((URL) async -> Void)?
     @State private var cookie = ""
     @State private var saved = false
 
@@ -34,9 +37,35 @@ struct SettingsView: View {
                      + "Outro browser: copie _simpleauth_sess manualmente.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Arquivos locais") {
+                LabeledContent("Pasta", value: localFolder.isEmpty
+                               ? "não configurada" : localFolder)
+                HStack {
+                    Button("Escolher pasta…") { pickFolder() }
+                    Button("Vincular agora") {
+                        guard let url = URL(string: "file://" + localFolder)
+                        else { return }
+                        Task { await onLink?(url) }
+                    }
+                    .disabled(localFolder.isEmpty || onLink == nil)
+                }
+                Text("Cruza arquivos já baixados com os md5 do Humble "
+                     + "(por tamanho + hash) e marca 'no disco' no detalhe.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding()
         .frame(width: 460)
         .onAppear { cookie = Keychain.get(account: "humble_session") ?? "" }
+    }
+
+    private func pickFolder() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.allowsMultipleSelection = false
+        if p.runModal() == .OK, let url = p.url {
+            localFolder = url.path
+        }
     }
 }

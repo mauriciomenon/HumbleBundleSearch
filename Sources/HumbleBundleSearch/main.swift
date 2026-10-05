@@ -13,6 +13,7 @@ struct HumbleBundleSearchApp: App {
               --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
               --compare <url>     compara um bundle com a biblioteca (tenho/parecido/novo)
+              --linkfiles <dir>   vincula arquivos locais aos downloads (md5 do Humble)
               --shot              renderiza a UI com dados reais em /tmp/hbs-shots (sem abrir janela)
               --help              esta ajuda
               (sem flags)         abre a GUI
@@ -95,6 +96,23 @@ struct HumbleBundleSearchApp: App {
             sema.wait()
             exit(0)
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--linkfiles"),
+           CommandLine.arguments.indices.contains(i + 1) {
+            let dir = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+            let sema = DispatchSemaphore(value: 0)
+            Task.detached {
+                do {
+                    let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
+                    let n = try await db.linkLocalFiles(in: dir)
+                    print("linkfiles: \(n) arquivos vinculados")
+                } catch {
+                    print("linkfiles failed: \(error)")
+                }
+                sema.signal()
+            }
+            sema.wait()
+            exit(0)
+        }
         if CommandLine.arguments.contains("--sync") {
             let sema = DispatchSemaphore(value: 0)
             Task.detached {
@@ -139,7 +157,9 @@ struct HumbleBundleSearchApp: App {
         }
         .defaultSize(width: 1100, height: 700)
         Settings {
-            SettingsView()
+            SettingsView { url in
+                await model.linkLocalFolder(url)
+            }
         }
     }
 

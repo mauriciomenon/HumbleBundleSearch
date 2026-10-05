@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import LibraryCore
 
 private func extrasValue(_ extras: String?, _ key: String) -> String? {
@@ -388,6 +389,17 @@ struct ItemDetailContent: View {
                         ForEach(downloads) { dl in
                             HStack {
                                 FormatChip(format: dl.format)
+                                if let path = dl.localPath {
+                                    Image(systemName: "internaldrive")
+                                        .foregroundStyle(.green)
+                                        .help("No disco: \(path)")
+                                    Button("Revelar") {
+                                        NSWorkspace.shared.activateFileViewerSelecting(
+                                            [URL(fileURLWithPath: path)])
+                                    }
+                                    .controlSize(.small)
+                                    .buttonStyle(.borderless)
+                                }
                                 Spacer()
                                 Text(dl.sizeBytes.map {
                                     ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)

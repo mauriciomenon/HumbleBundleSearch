@@ -183,6 +183,21 @@ final class LibraryModel {
         }
     }
 
+    func linkLocalFolder(_ url: URL) async {
+        guard let db else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let n = try await db.linkLocalFiles(in: url)
+            alertMessage = n > 0
+                ? "\(n) arquivos locais vinculados aos downloads"
+                : "Nenhum arquivo da pasta casa com os downloads (por md5)"
+            await load()
+        } catch {
+            alertMessage = "Varredura falhou: \(error.localizedDescription)"
+        }
+    }
+
     func mergeWork(from: Int64, into: Int64) async {
         do { try await db?.mergeWork(from: from, into: into); await load() }
         catch { alertMessage = "Merge falhou: \(error.localizedDescription)" }

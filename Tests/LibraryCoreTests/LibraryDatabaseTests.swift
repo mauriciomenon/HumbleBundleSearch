@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Testing
 @testable import LibraryCore
 
@@ -454,4 +455,35 @@ import Testing
     // upgrade é re-rodável: flag skeleton já saiu
     #expect(try await lib.upgradeSkeletalEditions(fetch: { _ in nil },
                                                   isbnFetch: { _ in nil }) == 0)
+}
+
+@Test func linkLocalFilesMatchesBySizeAndMd5() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    let i = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Book"))
+
+    let payload = Data("conteúdo fake do livro em pdf".utf8)
+    let md5 = Insecure.MD5.hash(data: payload)
+        .map { String(format: "%02x", $0) }.joined()
+    _ = try await lib.upsertDownload(Download(itemId: i, format: "pdf",
+                                              sizeBytes: Int64(payload.count),
+                                              url: "https://x/y.pdf", md5: md5))
+
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("livro.pdf")
+    try payload.write(to: file)
+    // isca: tamanho igual mas conteúdo diferente → não deve casar
+    try Data(repeating: 0, count: payload.count)
+        .write(to: dir.appendingPathComponent("isca.pdf"))
+
+    #expect(try await lib.linkLocalFiles(in: dir) == 1)
+    let dls = try await lib.downloads(itemId: i)
+    // enumerador resolve symlinks (/var → /private/var) — compara pelo final
+    #expect(dls[0].localPath?.hasSuffix("/livro.pdf") == true)
+    // re-rodável: já vinculado não muda
+    #expect(try await lib.linkLocalFiles(in: dir) == 0)
 }
