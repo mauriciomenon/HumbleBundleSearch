@@ -392,3 +392,13 @@ import Testing
     #expect(LibraryDatabase.searchVariants("PostgreSQL: Up and Running")
         == ["PostgreSQL: Up and Running"])
 }
+
+@Test func isbnInExtrasUrl() {
+    #expect(LibraryDatabase.isbnInExtras(#"{"url":"https://www.packtpub.com/product/Sustainable-Cloud-Development/9781836208419"}"#) == "9781836208419")
+    #expect(LibraryDatabase.isbnInExtras(#"{"url":"https://link.springer.com/book/10.1007/979-8-8688-1513-3"}"#) == "9798868815133")
+    #expect(LibraryDatabase.isbnInExtras(#"{"url":"https://www.oreilly.com/library/view/dns-and-bind/0596100574"}"#) == "0596100574")
+    // SKU da O'Reilly (0636920…) não é ISBN — check-digit barra
+    #expect(LibraryDatabase.isbnInExtras(#"{"url":"http://shop.oreilly.com/product/0636920328810.do"}"#) == nil)
+    #expect(LibraryDatabase.isbnInExtras(#"{"url":"https://nostarch.com/"}"#) == nil)
+    #expect(LibraryDatabase.isbnInExtras(nil) == nil)
+}

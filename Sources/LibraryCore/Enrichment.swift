@@ -208,16 +208,50 @@ extension LibraryDatabase {
         return base != title && base.count >= 4 ? [title, base] : [title]
     }
 
-    /// ISBN-13 embutido na URL da editora em extras.url (Packt usa /product/slug/{isbn}).
+    /// ISBN embutido na URL da editora em extras.url — Packt /product/slug/{isbn13},
+    /// O'Reilly /view/slug/{isbn10|13}, Springer /10.1007/{isbn13-com-hífens},
+    /// Wiley ?pq={isbn10}. Valida check-digit pra não confundir SKU com ISBN.
     static func isbnInExtras(_ extras: String?) -> String? {
         guard let extras,
               let obj = try? JSONSerialization.jsonObject(with: Data(extras.utf8))
                 as? [String: Any],
               let url = obj["url"] as? String else { return nil }
-        guard let m = try? NSRegularExpression(pattern: #"\b(97[89]\d{10})\b"#)
-            .firstMatch(in: url, range: NSRange(url.startIndex..., in: url)),
-              let r = Range(m.range(at: 1), in: url) else { return nil }
-        return String(url[r])
+        // ISBN-13: 978/979 + 10 dígitos, hífens tolerados (DOI da Springer)
+        if let re = try? NSRegularExpression(pattern: #"97[89][\d\-]{10,15}"#) {
+            for m in re.matches(in: url, range: NSRange(url.startIndex..., in: url)) {
+                let digits = String(url[Range(m.range, in: url)!])
+                    .filter(\.isNumber)
+                guard digits.count == 13, isValidISBN13(digits) else { continue }
+                return digits
+            }
+        }
+        // ISBN-10: 9 dígitos + dígito/X
+        if let re = try? NSRegularExpression(pattern: #"\b\d{9}[\dXx]\b"#) {
+            for m in re.matches(in: url, range: NSRange(url.startIndex..., in: url)) {
+                let s = String(url[Range(m.range, in: url)!])
+                guard isValidISBN10(s) else { continue }
+                return s
+            }
+        }
+        return nil
+    }
+
+    static func isValidISBN13(_ s: String) -> Bool {
+        let d = s.compactMap(\.wholeNumberValue)
+        guard d.count == 13 else { return false }
+        let sum = d.enumerated().reduce(0) { $0 + $1.element * ($1.offset % 2 == 0 ? 1 : 3) }
+        return sum % 10 == 0
+    }
+
+    static func isValidISBN10(_ s: String) -> Bool {
+        guard s.count == 10 else { return false }
+        var sum = 0
+        for (i, c) in s.enumerated() {
+            let v: Int
+            if c == "X" || c == "x" { v = 10 } else { guard let n = c.wholeNumberValue else { return false }; v = n }
+            sum += v * (10 - i)
+        }
+        return sum % 11 == 0
     }
 
     private func fetchFirst(
