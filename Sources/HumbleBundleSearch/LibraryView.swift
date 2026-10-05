@@ -240,7 +240,8 @@ struct WorkRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(work.title).font(rounded(.callout, weight: .semibold))
                     .lineLimit(2)
-                Text(work.authors ?? work.series ?? "")
+                Text(work.authors ?? work.publisher.map(canonicalPublisher)
+                     ?? work.series ?? "")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
@@ -265,8 +266,9 @@ struct ItemRowView: View {
                 Text(row.displayTitle ?? row.remoteName)
                     .font(rounded(.callout, weight: .semibold))
                     .lineLimit(2)
-                if let authors = row.authors {
-                    Text(authors).font(.caption)
+                if let sub = row.authors
+                    ?? extrasValue(row.extras, "payee").map(canonicalPublisher) {
+                    Text(sub).font(.caption)
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 HStack(spacing: 6) {

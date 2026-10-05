@@ -7,6 +7,7 @@ public struct WorkRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var id: Int64
     public var title: String
     public var authors: String?
+    public var publisher: String?
     public var series: String?
     public var copies: Int
     public var bundles: String?
@@ -34,6 +35,8 @@ extension LibraryDatabase {
                   (SELECT GROUP_CONCAT(s.name, ', ') FROM work_series ws
                      JOIN series s ON s.id = ws.series_id
                      WHERE ws.work_id = w.id) AS series,
+                  MIN(COALESCE(e.publisher,
+                     json_extract(i.extras,'$.payee'))) AS publisher,
                   COUNT(DISTINCT i.id) AS copies,
                   GROUP_CONCAT(DISTINCT p.title) AS bundles,
                   (SELECT json_extract(e2.extras,'$.cover') FROM editions e2
