@@ -4,3 +4,4 @@
 *.sqlite-*
 humble-export.json
 build/
+*.app
