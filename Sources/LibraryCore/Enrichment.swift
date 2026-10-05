@@ -331,20 +331,30 @@ extension LibraryDatabase {
             for e in eds {
                 cursor = max(cursor, e.id)
                 if let d = try? await fetch(e.title) {
-                    try await db.write { db in
-                        try db.execute(sql: """
-                            UPDATE editions SET
-                              isbn13=COALESCE(NULLIF(isbn13,''),?),
-                              isbn10=COALESCE(NULLIF(isbn10,''),?),
-                              publisher=COALESCE(NULLIF(publisher,''),?),
-                              pub_date=COALESCE(NULLIF(pub_date,''),?),
-                              pages=COALESCE(pages,?),
-                              place=COALESCE(NULLIF(place,''),?)
-                            WHERE id=?
-                            """, arguments: [d.isbn13, d.isbn10, d.publisher,
-                                           d.pubDate, d.pages, d.place, e.id])
+                    // ISBN novo pode colidir com edição existente → funde
+                    if let dup = try await editionIdByISBN(isbn13: d.isbn13,
+                                                           isbn10: d.isbn10),
+                       dup != e.id {
+                        try await relinkItems(fromEdition: e.id, to: dup)
+                        try mergeEditionData(dup, cover: d.cover, toc: d.toc,
+                                             place: d.place)
+                    } else {
+                        try await db.write { db in
+                            try db.execute(sql: """
+                                UPDATE editions SET
+                                  isbn13=COALESCE(NULLIF(isbn13,''),?),
+                                  isbn10=COALESCE(NULLIF(isbn10,''),?),
+                                  publisher=COALESCE(NULLIF(publisher,''),?),
+                                  pub_date=COALESCE(NULLIF(pub_date,''),?),
+                                  pages=COALESCE(pages,?),
+                                  place=COALESCE(NULLIF(place,''),?)
+                                WHERE id=?
+                                """, arguments: [d.isbn13, d.isbn10, d.publisher,
+                                               d.pubDate, d.pages, d.place, e.id])
+                        }
+                        try mergeEditionData(e.id, cover: d.cover, toc: d.toc,
+                                             place: d.place)
                     }
-                    try mergeEditionData(e.id, cover: d.cover, toc: d.toc, place: d.place)
                     updated += 1
                 }
                 try await db.write { d in
@@ -437,6 +447,28 @@ extension LibraryDatabase {
                   AND COALESCE(pub_date,'')=COALESCE(?,'')
                 LIMIT 1
                 """, arguments: [workId, publisher, pubDate])
+        }
+    }
+
+    /// Edição existente com esse ISBN (qualquer uma das duas formas).
+    func editionIdByISBN(isbn13: String?, isbn10: String?) throws -> Int64? {
+        guard isbn13 != nil || isbn10 != nil else { return nil }
+        return try db.read { d in
+            try Int64.fetchOne(d, sql: """
+                SELECT id FROM editions WHERE
+                  (isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?)
+                  OR (isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?)
+                LIMIT 1
+                """, arguments: [isbn13, isbn10, isbn10, isbn13])
+        }
+    }
+
+    /// Move os items de uma edição duplicada pra canônica e apaga a dup.
+    func relinkItems(fromEdition from: Int64, to: Int64) throws {
+        try db.write { d in
+            try d.execute(sql: "UPDATE items SET edition_id=? WHERE edition_id=?",
+                          arguments: [to, from])
+            try d.execute(sql: "DELETE FROM editions WHERE id=?", arguments: [from])
         }
     }
 
