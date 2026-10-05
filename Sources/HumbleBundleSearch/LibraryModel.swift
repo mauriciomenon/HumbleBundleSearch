@@ -20,7 +20,7 @@ enum SidebarSel: Hashable {
 @Observable @MainActor
 final class LibraryModel {
     var db: LibraryDatabase?
-    var purchases: [Purchase] = []
+    var purchases: [PurchaseRow] = []
     var items: [ItemRow] = []
     var works: [WorkRow] = []
     var stats: LibraryStats?
@@ -54,7 +54,7 @@ final class LibraryModel {
                   let db = try? LibraryDatabase(path: url.path) else { return }
             self.db = db
         }
-        purchases = (try? await db?.purchases()) ?? []
+        purchases = (try? await db?.purchaseRows()) ?? []
         works = (try? await db?.workRows()) ?? []
         formats = (try? await db?.distinctFormats()) ?? []
         publishers = (try? await db?.distinctPublishers()) ?? []
@@ -102,11 +102,31 @@ final class LibraryModel {
         isBusy = true
         defer { isBusy = false }
         do {
-            let r = try await db.importHumbleExport(try Data(contentsOf: url))
+            let data = try Data(contentsOf: url)
+            let r = url.pathExtension.lowercased() == "csv"
+                ? try await db.importCSV(data, source: url.lastPathComponent)
+                : try await db.importHumbleExport(data)
             alertMessage = "\(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
             await load()
         } catch {
             alertMessage = "Falha na importação: \(error.localizedDescription)"
+        }
+    }
+
+    func syncHumble() async {
+        guard let db else { return }
+        guard let cookie = Keychain.get(account: "humble_session") else {
+            alertMessage = "Configure o cookie do Humble em Ajustes (⌘,)"
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let r = try await db.syncHumble(cookie: cookie)
+            alertMessage = "Sync: \(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
+            await load()
+        } catch {
+            alertMessage = "Sync falhou: \(error.localizedDescription)"
         }
     }
 

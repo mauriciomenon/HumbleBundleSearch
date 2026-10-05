@@ -38,15 +38,45 @@ struct HumbleBundleSearchApp: App {
             sema.wait()
             exit(0)
         }
+        if CommandLine.arguments.contains("--sync") {
+            let sema = DispatchSemaphore(value: 0)
+            Task {
+                do {
+                    guard let cookie = Keychain.get(account: "humble_session") else {
+                        print("sync: cookie humble_session não está no Keychain")
+                        sema.signal()
+                        return
+                    }
+                    let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
+                    let r = try await db.syncHumble(cookie: cookie)
+                    print("sync: \(r.ordersSeen) orders, \(r.itemsUpserted) items, \(r.downloadsUpserted) downloads")
+                } catch {
+                    print("sync failed: \(error)")
+                }
+                sema.signal()
+            }
+            sema.wait()
+            exit(0)
+        }
     }
 
     @State private var model = LibraryModel()
+    @AppStorage("appearance") private var appearance = 0
 
     var body: some Scene {
         WindowGroup {
             LibraryView(model: model)
                 .frame(minWidth: 900, minHeight: 560)
                 .task { await model.load() }
+                .preferredColorScheme(colorScheme)
         }
+        .defaultSize(width: 1100, height: 700)
+        Settings {
+            SettingsView()
+        }
+    }
+
+    private var colorScheme: ColorScheme? {
+        appearance == 1 ? .light : appearance == 2 ? .dark : nil
     }
 }

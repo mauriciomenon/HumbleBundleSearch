@@ -138,7 +138,7 @@ extension LibraryDatabase {
         return r
     }
 
-    private func apply(_ d: EditionDraft, to item: Item) throws {
+    func apply(_ d: EditionDraft, to item: Item) throws {
         let workId = try upsertWork(title: d.title ?? item.remoteName,
                                     subtitle: d.subtitle,
                                     language: d.language,

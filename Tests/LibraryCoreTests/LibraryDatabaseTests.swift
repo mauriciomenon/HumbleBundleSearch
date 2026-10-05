@@ -197,3 +197,31 @@ import Testing
     #expect(s.spendPerYear.first?.value == 20.0)
     #expect(s.filesPerFormat.map(\.label).sorted() == ["epub", "pdf"])
 }
+
+@Test func csvImportGroupsByBundleAndDedupesByISBN() async throws {
+    let lib = try LibraryDatabase()
+    let csv = """
+        title,store,bundle,date,total,currency,format,isbn13,author
+        Dom Casmurro,amazon,Promo,2022-01-10,9.90,BRL,epub,9788500608696,Machado de Assis
+        The Pragmatic Programmer,amazon,Promo,2022-01-10,9.90,BRL,,9780135957059,David Thomas
+        Dom Casmurro,google,Livraria,2023-05-01,5.00,BRL,pdf,9788500608696,Machado de Assis
+        """.data(using: .utf8)!
+    let r = try await lib.importCSV(csv)
+    // linhas amazon/Promo/2022-01-10 agrupam numa compra só → 2 purchases, 3 items
+    #expect(r.ordersSeen == 2)
+    #expect(r.itemsUpserted == 3)
+
+    var works = try await lib.workRows()
+    #expect(works.count == 2)
+    // Dom Casmurro em 2 lojas com mesmo ISBN → mesmo work, 2 cópias
+    let dc = works.first { $0.title == "Dom Casmurro" }!
+    #expect(dc.copies == 2)
+    #expect(try await lib.copiesOfWork(dc.id).count == 2)
+
+    // reimport idempotente
+    _ = try await lib.importCSV(csv)
+    works = try await lib.workRows()
+    #expect(works.count == 2)
+    #expect(try await lib.copiesOfWork(dc.id).count == 2)
+    #expect(try await lib.itemRows(search: "Machado").count == 2)
+}

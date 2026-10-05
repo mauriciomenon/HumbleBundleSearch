@@ -146,6 +146,17 @@ public struct Edition: Codable, FetchableRecord, MutablePersistableRecord, Senda
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
+/// Purchase + contagem de itens para a sidebar.
+public struct PurchaseRow: Decodable, FetchableRecord, Sendable, Identifiable {
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public var id: Int64
+    public var title: String
+    public var purchasedAt: String?
+    public var totalCents: Int?
+    public var currency: String?
+    public var itemCount: Int
+}
+
 public actor LibraryDatabase {
     let db: DatabaseQueue
 
@@ -240,6 +251,17 @@ public actor LibraryDatabase {
 
     public func purchases() throws -> [Purchase] {
         try db.read { d in try Purchase.order(Column("purchased_at").desc).fetchAll(d) }
+    }
+
+    public func purchaseRows() throws -> [PurchaseRow] {
+        try db.read { d in
+            try PurchaseRow.fetchAll(d, sql: """
+                SELECT p.id, p.title, p.purchased_at, p.total_cents, p.currency,
+                       (SELECT COUNT(*) FROM items i WHERE i.purchase_id = p.id) AS item_count
+                FROM purchases p
+                ORDER BY p.purchased_at DESC
+                """)
+        }
     }
 
     public func items(purchaseId: Int64) throws -> [Item] {

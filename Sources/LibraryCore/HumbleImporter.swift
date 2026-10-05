@@ -8,6 +8,7 @@ public struct ImportResult: Sendable {
 
 public enum ImportError: Error {
     case invalidExport
+    case http(Int)
 }
 
 private struct HumbleOrder: Decodable {
@@ -47,15 +48,61 @@ private struct HumbleOrder: Decodable {
     }
 }
 
+/// Sync M2/M3: fetch autenticado da API do Humble com o cookie _simpleauth_sess.
+public enum HumbleSync {
+    public static func fetchOrders(cookie: String) async throws -> [Any] {
+        func get(_ url: String) async throws -> (Data, HTTPURLResponse) {
+            var req = URLRequest(url: URL(string: url)!)
+            req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            return (data, resp as! HTTPURLResponse)
+        }
+
+        let (listData, listResp) = try await get(
+            "https://www.humblebundle.com/api/v1/user/order?all_tpkds=true&ajax=true")
+        guard listResp.statusCode == 200 else { throw ImportError.http(listResp.statusCode) }
+        guard let list = try JSONSerialization.jsonObject(with: listData) as? [Any] else {
+            throw ImportError.invalidExport
+        }
+
+        var orders: [Any] = []
+        for entry in list {
+            guard let dict = entry as? [String: Any],
+                  let key = dict["gamekey"] as? String else { continue }
+            let (odata, oresp) = try await get(
+                "https://www.humblebundle.com/api/v1/order/\(key)?all_tpkds=true")
+            guard oresp.statusCode == 200 else { continue }
+            if var obj = try JSONSerialization.jsonObject(with: odata) as? [String: Any] {
+                obj["gamekey"] = key // order detail nem sempre traz o gamekey
+                orders.append(obj)
+            }
+            try await Task.sleep(for: .milliseconds(250)) // educado com a API
+        }
+        return orders
+    }
+}
+
 extension LibraryDatabase {
-    /// Importa humble-export.json (array de orders da API do Humble).
-    /// Idempotente: upsert por gamekey/machine_name; raw payload de cada
-    /// order fica em purchases.remote_payload para re-parse futuro.
+    /// Importa humble-export.json (array de orders) — M1.
     @discardableResult
     public func importHumbleExport(_ data: Data, source: String = "humble-export.json") throws -> ImportResult {
         guard let rawOrders = try JSONSerialization.jsonObject(with: data) as? [Any] else {
             throw ImportError.invalidExport
         }
+        return try importOrders(rawOrders, source: source)
+    }
+
+    /// Sync ao vivo — M2/M3: busca orders e passa pelo mesmo pipeline idempotente.
+    @discardableResult
+    public func syncHumble(cookie: String) async throws -> ImportResult {
+        try importOrders(await HumbleSync.fetchOrders(cookie: cookie), source: "humble-sync")
+    }
+
+    /// Pipeline compartilhado. Idempotente: upsert por gamekey/machine_name;
+    /// raw payload de cada order fica em purchases.remote_payload.
+    @discardableResult
+    public func importOrders(_ rawOrders: [Any], source: String) throws -> ImportResult {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let storeId = try upsertStore(name: "humble", url: "https://www.humblebundle.com", country: "us")

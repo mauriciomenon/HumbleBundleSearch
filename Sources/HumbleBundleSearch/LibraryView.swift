@@ -26,10 +26,10 @@ struct LibraryView: View {
                     ForEach(model.purchases) { p in
                         VStack(alignment: .leading) {
                             Text(p.title).lineLimit(2)
-                            Text(String(p.purchasedAt?.prefix(10) ?? ""))
+                            Text("\(String(p.purchasedAt?.prefix(10) ?? "")) · \(p.itemCount) itens")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        .tag(SidebarSel.purchase(p.id ?? -1))
+                        .tag(SidebarSel.purchase(p.id))
                     }
                 }
             }
@@ -112,12 +112,19 @@ struct LibraryView: View {
                 .help("Busca metadados (ISBN, autor, editora, páginas) no Google Books")
             }
             ToolbarItem {
+                Button { Task { await model.syncHumble() } } label: {
+                    Label("Sincronizar", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(model.isBusy)
+                .help("Busca compras novas no Humble via API (cookie em Ajustes)")
+            }
+            ToolbarItem {
                 Button { showImporter = true } label: {
                     Label("Importar…", systemImage: "square.and.arrow.down")
                 }
             }
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json, .commaSeparatedText]) { result in
             if case .success(let url) = result {
                 Task { await model.importFile(url) }
             }

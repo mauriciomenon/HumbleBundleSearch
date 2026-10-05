@@ -30,10 +30,13 @@ Requisitos:
 - **Estratégia plugável** — um protocolo `OrderSource` com implementações:
   1. **M1 (agora)**: snippet JS no console do Safari (sessão já logada)
      baixa `humble-export.json`; app importa o arquivo.
-  2. **M2**: automação de página dentro do app — fetch com a sessão do
-     usuário (cookie `_simpleauth_sess` ou credencial do macOS).
-  3. **M3 (depois)**: sync totalmente automatizado via API, com credencial
-     persistida (Keychain) e agendamento.
+  2. **M2/M3 (feito no C9)**: `HumbleSync.fetchOrders` faz os mesmos fetchs
+     da API com o cookie `_simpleauth_sess` guardado no Keychain (Ajustes);
+     botão Sincronizar no app + flag `--sync` no CLI. Agendamento real
+     (launchd) ficou como upgrade — hoje é sob demanda.
+  3. **Outras lojas**: `importCSV` — CSV com `title` obrigatório + colunas
+     bibliográficas opcionais (isbn10/13, publisher, pubdate, pages,
+     author…) que já criam work/edition e deduplicam por ISBN.
 - **Payload bruto preservado**: `purchases.remote_payload` guarda o JSON
   original da order — campos que ainda não mapeamos podem ser re-parseados
   depois sem re-fetch.
@@ -98,9 +101,9 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] **C6** — enriquecimento OpenLibrary/Google Books (ISBN 10/13, autor,
   edição, data, páginas, local, coleção/série best-effort, sumário)
 - [ ] **C7** — dedup UI + merge manual de works/editions
-- [ ] **C8** — estatísticas, gráficos por tipo de dado, busca fuzzy
-- [ ] **C9** — sync M2/M3 (automação de página → API agendada c/ Keychain),
-  import de outras lojas, temas, polish
+- [x] **C8** — estatísticas, gráficos por tipo de dado, busca fuzzy
+- [x] **C9** — sync via API c/ cookie no Keychain, import CSV de outras
+  lojas, tema claro/escuro, contagem de itens por bundle
 - [ ] **C10** — publicar: GitHub `mauriciomenon` + GitLab, branch `master`
 
 ## Publicação (C10)
