@@ -104,12 +104,16 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [x] **C8** — estatísticas, gráficos por tipo de dado, busca fuzzy
 - [x] **C9** — sync via API c/ cookie no Keychain, import CSV de outras
   lojas, tema claro/escuro, contagem de itens por bundle
-- [ ] **C10** — publicar: GitHub `mauriciomenon` + GitLab, branch `master`
+- [x] **C10** — publicar: GitHub `mauriciomenon` + GitLab, branch `master`
+- [ ] **C11** — relatório de bundle por link (Humble, Fanatical, Casa do
+  Código, editoras): quais livros já tenho, edição mais antiga, nomes/
+  assuntos próximos via fuzzy
 
 ## Publicação (C10)
 
 - Remotes: `origin` → github.com/mauriciomenon/HumbleBundleSearch,
-  `gitlab` → gitlab.com/mauriciomenon/HumbleBundleSearch.
+  `gitlab` → gitlab.com/mauricio.menon/HumbleBundleSearch.
+- Ambos privados por padrão; `master` é o default branch nos dois.
 - Branch principal: `master` (não `main`).
 - Nada de dados reais no repo: `humble-export.json` e `*.sqlite` no
   `.gitignore`; exportar sample anonimizado se precisar de fixture.
