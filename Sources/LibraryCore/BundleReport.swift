@@ -147,11 +147,31 @@ public enum BundleScraper {
 }
 
 extension LibraryDatabase {
-    /// Tokens de assunto: palavras normalizadas com ≥3 letras.
+    /// Palavras genéricas de títulos de livro/técnica — carregam zero
+    /// sinal de assunto ("data", "applications", "guide", "edition"...).
+    /// Sem elas, "Designing Data-Intensive Applications" casava com
+    /// qualquer "Building Applications with X".
+    static let genericTitleWords: Set<String> = [
+        "the", "and", "for", "with", "your", "you", "how", "use", "using",
+        "guide", "book", "books", "edition", "ed", "vol", "volume",
+        "introduction", "introducing", "complete", "practical", "hands",
+        "data", "application", "applications", "designing", "building",
+        "learning", "learn", "mastering", "beginning", "beginner",
+        "advanced", "professional", "essential", "fundamentals",
+        "programming", "development", "developers", "projects",
+        "getting", "started", "step", "made", "easy", "new",
+        "system", "systems", "approach", "tools", "techniques",
+        "patterns", "modern", "real", "world", "definitive", "cookbook",
+        "handbook", "manual", "reference", "first", "second", "third",
+    ]
+
+    /// Tokens de assunto: palavras normalizadas com ≥3 letras, sem as
+    /// genéricas (senão títulos não relacionados casam por ruído).
     static func subjectTokens(_ s: String) -> Set<String> {
         Set(s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
             .split { !$0.isLetter && !$0.isNumber }
-            .map(String.init).filter { $0.count >= 3 })
+            .map(String.init)
+            .filter { $0.count >= 3 && !genericTitleWords.contains($0) })
     }
 
     /// Cruza títulos raspados com a biblioteca: tenho? parecido? assunto?
