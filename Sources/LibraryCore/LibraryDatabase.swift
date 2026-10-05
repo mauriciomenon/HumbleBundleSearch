@@ -77,6 +77,20 @@ public struct Download: Codable, FetchableRecord, MutablePersistableRecord, Send
     public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
 }
 
+extension Purchase: Identifiable {}
+extension Download: Identifiable {}
+
+public struct ItemRow: Decodable, FetchableRecord, Sendable, Identifiable {
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public var id: Int64
+    public var remoteName: String
+    public var machineName: String
+    public var bundle: String
+    public var purchasedAt: String?
+    public var formats: String?
+    public var extras: String?
+}
+
 public actor LibraryDatabase {
     private let db: DatabaseQueue
 
@@ -176,6 +190,22 @@ public actor LibraryDatabase {
     public func items(purchaseId: Int64) throws -> [Item] {
         try db.read { d in
             try Item.filter(Column("purchase_id") == purchaseId).order(Column("remote_name")).fetchAll(d)
+        }
+    }
+
+    public func itemRows(purchaseId: Int64? = nil) throws -> [ItemRow] {
+        try db.read { d in
+            try ItemRow.fetchAll(d, sql: """
+                SELECT i.id, i.remote_name, i.machine_name, i.extras,
+                       p.title AS bundle, p.purchased_at,
+                       GROUP_CONCAT(dl.format) AS formats
+                FROM items i
+                JOIN purchases p ON p.id = i.purchase_id
+                LEFT JOIN downloads dl ON dl.item_id = i.id
+                \(purchaseId.map { "WHERE i.purchase_id = \($0)" } ?? "")
+                GROUP BY i.id
+                ORDER BY i.remote_name
+                """)
         }
     }
 

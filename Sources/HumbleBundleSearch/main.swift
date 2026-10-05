@@ -25,18 +25,13 @@ struct HumbleBundleSearchApp: App {
         }
     }
 
+    @State private var model = LibraryModel()
+
     var body: some Scene {
         WindowGroup {
-            NavigationSplitView {
-                Text("Biblioteca")
-                    .navigationTitle("HumbleBundleSearch")
-            } detail: {
-                ContentUnavailableView(
-                    "Nenhum livro",
-                    systemImage: "books.vertical",
-                    description: Text("Importe um humble-export.json para começar.")
-                )
-            }
+            LibraryView(model: model)
+                .frame(minWidth: 900, minHeight: 560)
+                .task { await model.load() }
         }
     }
 }

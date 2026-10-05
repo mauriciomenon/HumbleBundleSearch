@@ -1,0 +1,120 @@
+import SwiftUI
+import LibraryCore
+
+private func extrasValue(_ extras: String?, _ key: String) -> String? {
+    guard let data = extras?.data(using: .utf8),
+          let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String]
+    else { return nil }
+    return dict[key]
+}
+
+struct LibraryView: View {
+    @Bindable var model: LibraryModel
+    @State private var selectedPurchase: Int64 = 0
+    @State private var selectedItem: Int64?
+    @State private var showImporter = false
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selectedPurchase) {
+                Label("Todos os livros", systemImage: "books.vertical").tag(Int64(0))
+                Section("Bundles") {
+                    ForEach(model.purchases) { p in
+                        VStack(alignment: .leading) {
+                            Text(p.title).lineLimit(2)
+                            Text(String(p.purchasedAt?.prefix(10) ?? ""))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .tag(p.id ?? -1)
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 200, ideal: 250)
+            .safeAreaInset(edge: .bottom) {
+                if !model.lastSync.isEmpty {
+                    Text("Atualizado: \(model.lastSync)")
+                        .font(.caption2).foregroundStyle(.secondary).padding(6)
+                }
+            }
+        } content: {
+            List(model.items, selection: $selectedItem) { row in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.remoteName)
+                    Text([row.bundle, row.formats].compactMap { $0 }.joined(separator: " — "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 280, ideal: 360)
+            .overlay { if model.isBusy { ProgressView() } }
+        } detail: {
+            if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
+                ItemDetailView(row: row, db: model.db)
+            } else {
+                ContentUnavailableView("Selecione um livro", systemImage: "book")
+            }
+        }
+        .task(id: selectedPurchase) {
+            await model.reloadItems(purchaseId: selectedPurchase == 0 ? nil : selectedPurchase)
+        }
+        .toolbar {
+            ToolbarItem {
+                Button { showImporter = true } label: {
+                    Label("Importar…", systemImage: "square.and.arrow.down")
+                }
+            }
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+            if case .success(let url) = result {
+                Task { await model.importFile(url) }
+            }
+        }
+        .alert("Importação", isPresented: Binding(
+            get: { model.alertMessage != nil },
+            set: { if !$0 { model.alertMessage = nil } })
+        ) {
+            Button("OK") { model.alertMessage = nil }
+        } message: {
+            Text(model.alertMessage ?? "")
+        }
+    }
+}
+
+struct ItemDetailView: View {
+    let row: ItemRow
+    let db: LibraryDatabase?
+    @State private var downloads: [Download] = []
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(row.remoteName).font(.title2).bold()
+                LabeledContent("Bundle", value: row.bundle)
+                if let d = row.purchasedAt {
+                    LabeledContent("Comprado", value: String(d.prefix(10)))
+                }
+                if let payee = extrasValue(row.extras, "payee") {
+                    LabeledContent("Editora", value: payee)
+                }
+                if let link = extrasValue(row.extras, "url") {
+                    LabeledContent("Link", value: link)
+                }
+                if !row.machineName.isEmpty {
+                    LabeledContent("ID", value: row.machineName)
+                }
+                if !downloads.isEmpty {
+                    Text("Arquivos").font(.headline).padding(.top, 8)
+                    ForEach(downloads) { dl in
+                        LabeledContent(
+                            dl.format.uppercased(),
+                            value: dl.sizeBytes.map {
+                                ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+                            } ?? "")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+        .task { downloads = (try? await db?.downloads(itemId: row.id)) ?? [] }
+    }
+}
