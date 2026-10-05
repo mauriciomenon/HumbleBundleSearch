@@ -385,6 +385,8 @@ extension LibraryDatabase {
                           json_set(COALESCE(extras,'{}'),'$.icon',?)
                         WHERE purchase_id=? AND machine_name=?
                         """, arguments: [icon, pid, machine])
+                    // cover vazio OU palpite do OL (b/isbn/ responde placeholder
+                    // em branco quando o ISBN não tem capa) → icon oficial vence
                     try d.execute(sql: """
                         UPDATE editions SET extras =
                           json_set(COALESCE(extras,'{}'),'$.cover',?)
@@ -392,8 +394,12 @@ extension LibraryDatabase {
                             SELECT edition_id FROM items
                             WHERE purchase_id=? AND machine_name=?
                               AND edition_id IS NOT NULL)
-                          AND COALESCE(json_extract(COALESCE(extras,'{}'),
+                          AND (COALESCE(json_extract(COALESCE(extras,'{}'),
                                        '$.cover'),'') = ''
+                               OR json_extract(extras,'$.cover')
+                                  LIKE 'covers.openlibrary.org/b/isbn/%'
+                               OR json_extract(extras,'$.cover')
+                                  LIKE '%covers.openlibrary.org/b/isbn/%')
                         """, arguments: [icon, pid, machine])
                     return Int(d.changesCount)
                 }

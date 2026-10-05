@@ -21,11 +21,16 @@ public enum CoverStore {
     }
 
     public static func cached(_ url: URL) -> Data? {
-        try? Data(contentsOf: file(for: url))
+        guard let d = try? Data(contentsOf: file(for: url)),
+              d.count > 500 else { return nil } // placeholder em branco do OL
+        return d
     }
 
     public static func isCached(_ url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: file(for: url).path)
+        guard let a = try? FileManager.default
+                .attributesOfItem(atPath: file(for: url).path),
+              let size = a[.size] as? Int else { return false }
+        return size > 500
     }
 
     public static func store(_ data: Data, for url: URL) {
@@ -48,7 +53,9 @@ extension LibraryDatabase {
         for url in urls where !CoverStore.isCached(url) {
             guard let (data, resp) = try? await URLSession.shared.data(from: url),
                   (resp as? HTTPURLResponse)?.statusCode == 200,
-                  !data.isEmpty else { continue }
+                  // OL /b/isbn/ devolve JPEG em branco de 43B quando o ISBN
+                  // não tem capa — abaixo de ~500B não é capa de verdade
+                  data.count > 500 else { continue }
             CoverStore.store(data, for: url)
             fetched += 1
         }
