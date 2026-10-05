@@ -181,7 +181,10 @@ extension LibraryDatabase {
                         draft = try await isbnFetch(isbn)
                     }
                     if draft == nil {
-                        draft = try await fetchFirst(item.remoteName, fetch: fetch)
+                        for q in Self.searchVariants(item.remoteName)
+                            + Self.slugVariants(item.extras) {
+                            if let d = try await fetch(q) { draft = d; break }
+                        }
                     }
                     if let draft {
                         try apply(draft, to: item)
@@ -206,6 +209,33 @@ extension LibraryDatabase {
             with: "", options: [.regularExpression, .caseInsensitive])
             .trimmingCharacters(in: .whitespaces)
         return base != title && base.count >= 4 ? [title, base] : [title]
+    }
+
+    /// Slug do produto na URL da editora → título legível pra busca.
+    /// "nostarch.com/deep-learning-visual-approach" → "deep learning visual approach".
+    /// Segmentos só-numéricos/genéricos (product, book, dp, isbn…) são pulados.
+    static func slugVariants(_ extras: String?) -> [String] {
+        guard let extras,
+              let obj = try? JSONSerialization.jsonObject(with: Data(extras.utf8))
+                as? [String: Any],
+              let raw = obj["url"] as? String,
+              let comps = URL(string: raw)?.pathComponents else { return [] }
+        let junk: Set<String> = ["product", "book", "books", "library", "view",
+                                 "dp", "isbn", "en-us", "search", "p", "ebook"]
+        var out: [String] = []
+        for seg in comps.reversed() {
+            let clean = seg.replacingOccurrences(of: #"\.\w+$"#, with: "",
+                                               options: .regularExpression)
+            let slug = clean.lowercased()
+            guard slug.count >= 8, slug.contains("-"),
+                  !slug.allSatisfy(\.isNumber), !junk.contains(slug),
+                  !slug.hasPrefix("97") || !slug.dropFirst(2).allSatisfy(\.isNumber)
+            else { continue }
+            let title = slug.replacingOccurrences(of: "-", with: " ")
+            if !out.contains(title) { out.append(title) }
+            if out.count == 2 { break } // no máximo 2 candidatos por URL
+        }
+        return out
     }
 
     /// ISBN embutido na URL da editora em extras.url — Packt /product/slug/{isbn13},

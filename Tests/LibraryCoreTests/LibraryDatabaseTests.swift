@@ -402,3 +402,15 @@ import Testing
     #expect(LibraryDatabase.isbnInExtras(#"{"url":"https://nostarch.com/"}"#) == nil)
     #expect(LibraryDatabase.isbnInExtras(nil) == nil)
 }
+
+@Test func slugVariantsFromExtrasUrl() {
+    #expect(LibraryDatabase.slugVariants(#"{"url":"https://nostarch.com/deep-learning-visual-approach"}"#)
+        == ["deep learning visual approach"])
+    #expect(LibraryDatabase.slugVariants(#"{"url":"https://www.manning.com/books/the-design-of-web-apis"}"#)
+        == ["the design of web apis"])
+    // Packt: pula "product" e o slug do produto serve; ISBN numérico é ignorado
+    #expect(LibraryDatabase.slugVariants(#"{"url":"https://www.packtpub.com/product/LLM-Design-Patterns/9781836207030"}"#)
+        == ["llm design patterns"])
+    #expect(LibraryDatabase.slugVariants(#"{"url":"https://nostarch.com/"}"#) == [])
+    #expect(LibraryDatabase.slugVariants(nil) == [])
+}
