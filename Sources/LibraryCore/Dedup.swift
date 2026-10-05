@@ -1,0 +1,116 @@
+import Foundation
+import GRDB
+
+/// Obra com contagem de cópias (items ligados via edições) — visão de dedup.
+public struct WorkRow: Decodable, FetchableRecord, Sendable, Identifiable {
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public var id: Int64
+    public var title: String
+    public var authors: String?
+    public var series: String?
+    public var copies: Int
+    public var bundles: String?
+}
+
+/// Uma cópia (item de compra) de uma obra.
+public struct CopyRow: Decodable, FetchableRecord, Sendable, Identifiable {
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public var id: Int64
+    public var remoteName: String
+    public var bundle: String
+    public var purchasedAt: String?
+    public var editionId: Int64?
+}
+
+extension LibraryDatabase {
+    public func workRows() throws -> [WorkRow] {
+        try db.read { d in
+            try WorkRow.fetchAll(d, sql: """
+                SELECT w.id, w.title,
+                  (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
+                     JOIN authors a ON a.id = wa.author_id
+                     WHERE wa.work_id = w.id) AS authors,
+                  (SELECT GROUP_CONCAT(s.name, ', ') FROM work_series ws
+                     JOIN series s ON s.id = ws.series_id
+                     WHERE ws.work_id = w.id) AS series,
+                  COUNT(DISTINCT i.id) AS copies,
+                  GROUP_CONCAT(DISTINCT p.title) AS bundles
+                FROM works w
+                JOIN editions e ON e.work_id = w.id
+                JOIN items i ON i.edition_id = e.id
+                JOIN purchases p ON p.id = i.purchase_id
+                GROUP BY w.id
+                ORDER BY w.title
+                """)
+        }
+    }
+
+    public func copiesOfWork(_ workId: Int64) throws -> [CopyRow] {
+        try db.read { d in
+            try CopyRow.fetchAll(d, sql: """
+                SELECT i.id, i.remote_name, i.edition_id,
+                       p.title AS bundle, p.purchased_at
+                FROM items i
+                JOIN editions e ON e.id = i.edition_id
+                JOIN purchases p ON p.id = i.purchase_id
+                WHERE e.work_id = ?
+                ORDER BY i.remote_name
+                """, arguments: [workId])
+        }
+    }
+
+    /// Absorve `from` em `into`: edições, autores e séries migram; work origem some.
+    public func mergeWork(from: Int64, into: Int64) throws {
+        try db.write { d in
+            try d.execute(sql: "UPDATE editions SET work_id=? WHERE work_id=?",
+                          arguments: [into, from])
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO work_authors(work_id,author_id,role,position)
+                SELECT ?, author_id, role, position FROM work_authors WHERE work_id=?
+                """, arguments: [into, from])
+            try d.execute(sql: "DELETE FROM work_authors WHERE work_id=?", arguments: [from])
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO work_series(work_id,series_id,volume)
+                SELECT ?, series_id, volume FROM work_series WHERE work_id=?
+                """, arguments: [into, from])
+            try d.execute(sql: "DELETE FROM work_series WHERE work_id=?", arguments: [from])
+            try d.execute(sql: "DELETE FROM works WHERE id=?", arguments: [from])
+        }
+        try rebuildFTS()
+    }
+
+    /// Tira o item da edição — volta para a fila de enriquecimento.
+    public func unlinkItem(_ itemId: Int64) throws {
+        try db.write { d in
+            try d.execute(sql: "UPDATE items SET edition_id=NULL WHERE id=?",
+                          arguments: [itemId])
+        }
+        try rebuildFTS()
+    }
+
+    /// Define coleção/série de uma obra; nome vazio remove todas.
+    public func assignSeries(workId: Int64, name: String, volume: String? = nil) throws {
+        try db.write { d in
+            let trimmed = name.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                try d.execute(sql: "DELETE FROM work_series WHERE work_id=?",
+                              arguments: [workId])
+            } else {
+                try d.execute(sql: "INSERT OR IGNORE INTO series(name) VALUES(?)",
+                              arguments: [trimmed])
+                try d.execute(sql: """
+                    INSERT INTO work_series(work_id,series_id,volume)
+                    SELECT ?, id, ? FROM series WHERE name=?
+                    ON CONFLICT(work_id,series_id) DO UPDATE SET volume=excluded.volume
+                    """, arguments: [workId, volume, trimmed])
+            }
+        }
+        try rebuildFTS()
+    }
+
+    public func allSeries() throws -> [String] {
+        try db.read { d in
+            try String.fetchAll(d, sql: "SELECT name FROM series ORDER BY name")
+        }
+    }
+}

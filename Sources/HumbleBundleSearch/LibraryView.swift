@@ -11,12 +11,16 @@ private func extrasValue(_ extras: String?, _ key: String) -> String? {
 struct LibraryView: View {
     @Bindable var model: LibraryModel
     @State private var selectedItem: Int64?
+    @State private var selectedWork: Int64?
     @State private var showImporter = false
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $model.selectedPurchase) {
-                Label("Todos os livros", systemImage: "books.vertical").tag(Int64(0))
+            List(selection: $model.selection) {
+                Section("Biblioteca") {
+                    Label("Todos os livros", systemImage: "books.vertical").tag(SidebarSel.all)
+                    Label("Obras (dedup)", systemImage: "square.on.square").tag(SidebarSel.works)
+                }
                 Section("Bundles") {
                     ForEach(model.purchases) { p in
                         VStack(alignment: .leading) {
@@ -24,7 +28,7 @@ struct LibraryView: View {
                             Text(String(p.purchasedAt?.prefix(10) ?? ""))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        .tag(p.id ?? -1)
+                        .tag(SidebarSel.purchase(p.id ?? -1))
                     }
                 }
             }
@@ -36,18 +40,35 @@ struct LibraryView: View {
                 }
             }
         } content: {
-            List(model.items, selection: $selectedItem) { row in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.remoteName)
-                    Text([row.bundle, row.formats].compactMap { $0 }.joined(separator: " — "))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if model.selection == .works {
+                List(model.works, selection: $selectedWork) { w in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(w.title)
+                        Text("\(w.copies) cópia(s) · \(w.authors ?? w.series ?? "")")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
+                .navigationSplitViewColumnWidth(min: 280, ideal: 360)
+                .searchable(text: $model.searchText, prompt: "Título ou autor")
+            } else {
+                List(model.items, selection: $selectedItem) { row in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.remoteName)
+                        Text([row.bundle, row.formats].compactMap { $0 }.joined(separator: " — "))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .navigationSplitViewColumnWidth(min: 280, ideal: 360)
+                .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
             }
-            .navigationSplitViewColumnWidth(min: 280, ideal: 360)
-            .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
-            .overlay { if model.isBusy { ProgressView() } }
         } detail: {
-            if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
+            if model.selection == .works {
+                if let wid = selectedWork, let w = model.works.first(where: { $0.id == wid }) {
+                    WorkDetailView(work: w, model: model)
+                } else {
+                    ContentUnavailableView("Selecione uma obra", systemImage: "square.on.square")
+                }
+            } else if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
                 ItemDetailView(row: row, db: model.db)
             } else {
                 ContentUnavailableView("Selecione um livro", systemImage: "book")

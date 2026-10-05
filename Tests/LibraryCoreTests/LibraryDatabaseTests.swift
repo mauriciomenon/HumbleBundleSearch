@@ -136,3 +136,37 @@ import Testing
     #expect(try await lib.itemRows(search: "Doe").count == 2)
     _ = i2
 }
+
+@Test func mergeSeriesAndUnlink() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "Bundle A"))
+    let i1 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Book", machineName: "b1"))
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Book: Alt Title", machineName: "b2"))
+
+    // títulos normalizados diferentes → 2 works
+    let r = try await lib.enrichMissing { title in
+        var d = EditionDraft()
+        d.title = title
+        d.isbn13 = title == "Some Book" ? "9780000000001" : "9780000000002"
+        return d
+    }
+    #expect(r.matched == 2)
+    var works = try await lib.workRows()
+    #expect(works.count == 2)
+
+    // série manual + merge do segundo work no primeiro
+    let keep = works.first { $0.title == "Some Book" }!
+    let drop = works.first { $0.title != "Some Book" }!
+    try await lib.assignSeries(workId: keep.id, name: "Penguin Classics", volume: "1")
+    try await lib.mergeWork(from: drop.id, into: keep.id)
+
+    works = try await lib.workRows()
+    #expect(works.count == 1)
+    #expect(works[0].copies == 2)
+    #expect(works[0].series == "Penguin Classics")
+
+    // desvincular volta para a fila de enriquecimento
+    try await lib.unlinkItem(i1)
+    #expect(try await lib.itemsMissingEdition().count == 1)
+}
