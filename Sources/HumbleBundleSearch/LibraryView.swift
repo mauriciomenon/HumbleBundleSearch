@@ -85,12 +85,25 @@ struct LibraryView: View {
                 }
                 .navigationSplitViewColumnWidth(min: 280, ideal: 380)
                 .searchable(text: $model.searchText, prompt: "Título ou autor")
+                .overlay {
+                    if model.works.isEmpty && !model.searchText.isEmpty {
+                        ContentUnavailableView.search(text: model.searchText)
+                    }
+                }
             } else {
                 List(model.items, selection: $selectedItem) { row in
                     ItemRowView(row: row)
                 }
                 .navigationSplitViewColumnWidth(min: 300, ideal: 400)
                 .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
+                .overlay {
+                    if model.items.isEmpty && !model.searchText.isEmpty {
+                        ContentUnavailableView.search(text: model.searchText)
+                    } else if model.items.isEmpty {
+                        ContentUnavailableView("Nenhum livro aqui",
+                                               systemImage: "book.closed")
+                    }
+                }
             }
         } detail: {
             if model.selection == .stats {
@@ -157,6 +170,7 @@ struct LibraryView: View {
                     Label("Enriquecer", systemImage: "wand.and.stars")
                 }
                 .disabled(model.isBusy)
+                .keyboardShortcut("e", modifiers: .command)
                 .help("Busca metadados (ISBN, autor, editora, páginas) no Google Books")
             }
             ToolbarItem {
@@ -164,12 +178,14 @@ struct LibraryView: View {
                     Label("Sincronizar", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .disabled(model.isBusy)
+                .keyboardShortcut("r", modifiers: .command)
                 .help("Busca compras novas no Humble via API (cookie em Ajustes)")
             }
             ToolbarItem {
                 Button { showImporter = true } label: {
                     Label("Importar…", systemImage: "square.and.arrow.down")
                 }
+                .keyboardShortcut("i", modifiers: .command)
             }
             ToolbarItem(placement: .status) {
                 if model.isBusy { ProgressView().controlSize(.small) }
@@ -206,7 +222,7 @@ struct PurchaseRowView: View {
                 }
                 Text(String(purchase.purchasedAt?.prefix(10) ?? ""))
                 Text("·")
-                Text("\(purchase.itemCount) itens")
+                Text("\(purchase.itemCount) itens").monospacedDigit()
             }
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -228,7 +244,7 @@ struct WorkRowView: View {
             }
             Spacer()
             Text("×\(work.copies)")
-                .font(rounded(.caption, weight: .bold))
+                .font(rounded(.caption, weight: .bold)).monospacedDigit()
                 .padding(.horizontal, 7).padding(.vertical, 3)
                 .background(.indigo.opacity(0.15), in: .capsule)
                 .foregroundStyle(.indigo)

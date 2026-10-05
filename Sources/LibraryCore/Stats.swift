@@ -64,12 +64,37 @@ extension LibraryDatabase {
     }
 }
 
-/// Remove sufixos corporativos pra agrupar variantes da mesma editora.
-/// Mantém "Press" (No Starch Press, Cisco Press são os nomes canônicos).
+/// Agrupa variantes da mesma editora. Fontes diferentes trazem o nome legal
+/// completo ("O'Reilly Media, Incorporated", "Wiley & Sons, Incorporated,
+/// John", "de Gruyter GmbH, Walter") — alias por substring normalizada cobre
+/// os grandes grupos; fallback tira sufixo corporativo.
 func canonicalPublisher(_ name: String) -> String {
+    let n = name.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                         locale: nil)
+        .lowercased()
+        .replacingOccurrences(of: "'", with: "")
+        .replacingOccurrences(of: "\u{2019}", with: "")
+    // ordem importa: padrões de selo/grupo antes do genérico
+    let aliases: [(String, String)] = [
+        ("oreilly", "O'Reilly"),
+        ("packt", "Packt"), ("no starch", "No Starch Press"),
+        ("manning", "Manning"), ("pragmatic", "Pragmatic"),
+        ("sitepoint", "SitePoint"), ("leanpub", "Leanpub"),
+        ("mit press", "MIT Press"), ("de gruyter", "de Gruyter"),
+        ("casa do codigo", "Casa do Código"),
+        ("wrox", "Wiley"), ("sybex", "Wiley"), ("for dummies", "Wiley"),
+        ("wiley", "Wiley"),
+        ("informit", "Pearson"), ("cisco press", "Pearson"),
+        ("addison-wesley", "Pearson"), ("pearson", "Pearson"),
+        ("apress", "Apress"), ("springer", "Springer"),
+        ("beammg", "BeamNG"), ("fanatical", "Fanatical"),
+    ]
+    for (pat, canon) in aliases where n.contains(pat) { return canon }
     var s = name.trimmingCharacters(in: .whitespaces)
     let suffixes = [" Media", " Publishing", " Publications", " Books",
-                    " Inc.", " Inc", " LLC", " Ltd.", " Ltd", ", LLC", ", Inc."]
+                    " Press, Incorporated", ", Incorporated", ", Limited",
+                    " GmbH", " L. P.", " Co.", " Inc.", " Inc", " LLC",
+                    " Ltd.", " Ltd", ", LLC", ", Inc."]
     for suf in suffixes where s.hasSuffix(suf) {
         s = String(s.dropLast(suf.count))
         break

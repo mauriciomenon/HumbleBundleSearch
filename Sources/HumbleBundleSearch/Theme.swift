@@ -136,10 +136,11 @@ struct StatCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(title, systemImage: icon)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(tint.opacity(0.9))
                 .symbolRenderingMode(.hierarchical)
             Text(value)
                 .font(.system(.title2, design: .rounded, weight: .bold))
+                .monospacedDigit()
                 .foregroundStyle(tint)
         }
         .padding(12)
