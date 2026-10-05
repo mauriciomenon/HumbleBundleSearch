@@ -414,3 +414,44 @@ import Testing
     #expect(LibraryDatabase.slugVariants(#"{"url":"https://nostarch.com/"}"#) == [])
     #expect(LibraryDatabase.slugVariants(nil) == [])
 }
+
+@Test func skeletalEditionsDedupeOrphansAndUpgrade() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p1 = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "Bundle A"))
+    let p2 = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "b", title: "Bundle B"))
+    let extras = #"{"url":"https://www.packtpub.com/product/Thing-Book/9781836208419","payee":"Packt"}"#
+    let i1 = try await lib.upsertItem(Item(purchaseId: p1, remoteName: "Thing Book",
+                                           machineName: "x", extras: extras))
+    _ = try await lib.upsertItem(Item(purchaseId: p2, remoteName: "Thing Book",
+                                      machineName: "y", extras: extras))
+
+    // sem match externo, o payload basta pra obra+edição (dedup entre bundles)
+    #expect(try await lib.createSkeletalEditions() == 1)
+    #expect(try await lib.itemsMissingEdition().isEmpty)
+    let e1 = try await lib.items(purchaseId: p1)[0].editionId
+    let e2 = try await lib.items(purchaseId: p2)[0].editionId
+    #expect(e1 != nil && e1 == e2)
+
+    // ISBN da URL ficou salvo e editora veio do payee
+    var info = try await lib.editionInfo(itemId: i1)
+    #expect(info?.isbn13 == "9781836208419")
+    #expect(info?.publisher == "Packt")
+
+    // quando uma fonte indexa o ISBN, a esquelética vira edição cheia
+    let upgraded = try await lib.upgradeSkeletalEditions(
+        fetch: { _ in nil },
+        isbnFetch: { _ in
+            var d = EditionDraft()
+            d.title = "Thing Book"; d.authors = ["A. Writer"]
+            d.publisher = "Packt Publishing"; d.pubDate = "2025"; d.pages = 200
+            return d
+        })
+    #expect(upgraded == 1)
+    info = try await lib.editionInfo(itemId: i1)
+    #expect(info?.authors == "A. Writer")
+    #expect(info?.pubDate == "2025")
+    // upgrade é re-rodável: flag skeleton já saiu
+    #expect(try await lib.upgradeSkeletalEditions(fetch: { _ in nil },
+                                                  isbnFetch: { _ in nil }) == 0)
+}

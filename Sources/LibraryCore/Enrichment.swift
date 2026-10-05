@@ -294,14 +294,155 @@ extension LibraryDatabase {
         return nil
     }
 
-    /// Pipeline completo: GB→OL por item, ISBNs retroativos, capas por ISBN,
-    /// lugar/sumário via OL.
+    /// Pipeline completo: GB→OL por item, edições esqueléticas pro resto,
+    /// ISBNs retroativos, upgrade de esqueléticas, capas, lugar/sumário.
     public func enrichAll() async throws -> (r: EnrichResult, covers: Int, openLibrary: Int) {
         let r = try await enrichMissing()
+        _ = try createSkeletalEditions()
         _ = try await backfillEditionISBNs()
+        _ = try await upgradeSkeletalEditions()
         let covers = try backfillCovers()
         let ol = try await enrichOpenLibrary()
         return (r, covers, ol)
+    }
+
+    /// Itens sem match externo viram edição "esquelética" com o que o payload
+    /// já traz (payee → editora, ISBN validado da URL). Sem isso, cópias do
+    /// mesmo título em bundles diferentes ficam soltas fora do dedup.
+    /// extras.skeleton=1 marca pra upgrade quando as fontes voltarem.
+    /// Re-rodável e idempotente.
+    @discardableResult
+    public func createSkeletalEditions() throws -> Int {
+        var created = 0
+        var cursor: Int64 = 0
+        var groups: [String: [Item]] = [:]
+        while true {
+            let batch = try itemsMissingEdition(limit: 500, after: cursor)
+            if batch.isEmpty { break }
+            for item in batch {
+                cursor = max(cursor, item.id ?? 0)
+                groups[Self.normalizeTitle(item.remoteName), default: []].append(item)
+            }
+        }
+        for (_, group) in groups {
+            guard let first = group.first else { continue }
+            let payee = Self.payeeInExtras(first.extras)
+            let isbn = Self.isbnInExtras(first.extras)
+            let workId = try upsertWork(title: first.remoteName, subtitle: nil,
+                                        language: nil, description: nil)
+            let extras = (try? JSONSerialization.data(withJSONObject: [
+                "source": "humble_payload", "skeleton": 1,
+            ])).flatMap { String(data: $0, encoding: .utf8) }
+            let eid: Int64
+            if let existing = try editionId(workId: workId, isbn13: isbn,
+                                            isbn10: nil, publisher: payee,
+                                            pubDate: nil) {
+                eid = existing
+            } else {
+                eid = try insertEdition(Edition(workId: workId, publisher: payee,
+                                                pubDate: nil, isbn10: nil,
+                                                isbn13: isbn, pages: nil,
+                                                place: nil, kind: "digital",
+                                                language: nil, extras: extras))
+            }
+            for item in group {
+                guard let itemId = item.id else { continue }
+                try linkItem(itemId, toEdition: eid)
+            }
+            created += 1
+        }
+        return created
+    }
+
+    /// Editora do item nos extras do payload Humble.
+    static func payeeInExtras(_ extras: String?) -> String? {
+        guard let extras,
+              let obj = try? JSONSerialization.jsonObject(with: Data(extras.utf8))
+                as? [String: Any],
+              let payee = obj["payee"] as? String, !payee.isEmpty else { return nil }
+        return payee
+    }
+
+    /// Esqueléticas com ISBN salvo ganham os metadados completos quando uma
+    /// fonte passa a indexá-las (Packt novos → GB após reset de quota). Sem
+    /// ISBN, tenta variantes de título. Desmarca skeleton ao casar.
+    @discardableResult
+    public func upgradeSkeletalEditions(
+        limit: Int = 50,
+        fetch: @Sendable (String) async throws -> EditionDraft? = { t in
+            if let d = try? await GoogleBooks.fetch(title: t) { return d }
+            return try await OpenLibrary.search(title: t)
+        },
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
+            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
+            return try await OpenLibrary.searchISBN(isbn)
+        }
+    ) async throws -> Int {
+        struct E: Sendable { var id: Int64; var title: String; var isbn: String? }
+        var upgraded = 0
+        var cursor: Int64 = 0
+        while true {
+            let after = cursor
+            let eds = try await db.read { d in
+                try Row.fetchAll(d, sql: """
+                    SELECT e.id, w.title, e.isbn13 FROM editions e
+                    JOIN works w ON w.id=e.work_id
+                    WHERE e.id > ?
+                      AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 1
+                    ORDER BY e.id LIMIT ?
+                    """, arguments: [after, limit])
+                .map { E(id: $0["id"], title: $0["title"], isbn: $0["isbn13"]) }
+            }
+            if eds.isEmpty { break }
+            for e in eds {
+                cursor = max(cursor, e.id)
+                var draft: EditionDraft?
+                if let isbn = e.isbn { draft = try? await isbnFetch(isbn) }
+                if draft == nil {
+                    for q in Self.searchVariants(e.title) {
+                        if let d = try? await fetch(q) { draft = d; break }
+                    }
+                }
+                if let d = draft {
+                    try await db.write { db in
+                        try db.execute(sql: """
+                            UPDATE editions SET
+                              isbn13=COALESCE(NULLIF(isbn13,''),?),
+                              isbn10=COALESCE(NULLIF(isbn10,''),?),
+                              publisher=COALESCE(NULLIF(publisher,''),?),
+                              pub_date=COALESCE(NULLIF(pub_date,''),?),
+                              pages=COALESCE(pages,?),
+                              place=COALESCE(NULLIF(place,''),?),
+                              extras=json_remove(COALESCE(extras,'{}'),'$.skeleton')
+                            WHERE id=?
+                            """, arguments: [d.isbn13, d.isbn10, d.publisher,
+                                           d.pubDate, d.pages, d.place, e.id])
+                        let workId = try Int64.fetchOne(db, sql:
+                            "SELECT work_id FROM editions WHERE id=?",
+                            arguments: [e.id])!
+                        for (i, name) in d.authors.enumerated() {
+                            try db.execute(sql:
+                                "INSERT OR IGNORE INTO authors(name) VALUES(?)",
+                                arguments: [name])
+                            let aid = try Int64.fetchOne(db, sql:
+                                "SELECT id FROM authors WHERE name=?",
+                                arguments: [name])!
+                            try db.execute(sql: """
+                                INSERT INTO work_authors(work_id,author_id,role,position)
+                                VALUES(?,?,'author',?)
+                                ON CONFLICT(work_id,author_id,role)
+                                DO UPDATE SET position=excluded.position
+                                """, arguments: [workId, aid, i])
+                        }
+                    }
+                    try mergeEditionData(e.id, cover: d.cover, toc: d.toc,
+                                         place: d.place)
+                    upgraded += 1
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+        return upgraded
     }
 
     /// Edições casadas antes do fields= no OL ficaram sem ISBN — re-busca por
