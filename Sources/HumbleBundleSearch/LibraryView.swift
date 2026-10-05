@@ -76,6 +76,13 @@ struct LibraryView: View {
                 }
             }
             ToolbarItem {
+                Button { Task { await model.enrich() } } label: {
+                    Label("Enriquecer", systemImage: "wand.and.stars")
+                }
+                .disabled(model.isBusy)
+                .help("Busca metadados (ISBN, autor, editora, páginas) no Google Books")
+            }
+            ToolbarItem {
                 Button { showImporter = true } label: {
                     Label("Importar…", systemImage: "square.and.arrow.down")
                 }
@@ -101,16 +108,31 @@ struct ItemDetailView: View {
     let row: ItemRow
     let db: LibraryDatabase?
     @State private var downloads: [Download] = []
+    @State private var edition: EditionInfo?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 Text(row.remoteName).font(.title2).bold()
+                if let e = edition {
+                    if let a = e.authors { LabeledContent("Autor", value: a) }
+                    if let s = e.subtitle { Text(s).foregroundStyle(.secondary) }
+                    HStack(spacing: 16) {
+                        if let i = e.isbn13 { LabeledContent("ISBN-13", value: i) }
+                        if let i = e.isbn10 { LabeledContent("ISBN-10", value: i) }
+                    }
+                    HStack(spacing: 16) {
+                        if let p = e.publisher { LabeledContent("Editora", value: p) }
+                        if let d = e.pubDate { LabeledContent("Publicação", value: d) }
+                        if let p = e.pages { LabeledContent("Páginas", value: "\(p)") }
+                    }
+                    if let p = e.place { LabeledContent("Local", value: p) }
+                }
                 LabeledContent("Bundle", value: row.bundle)
                 if let d = row.purchasedAt {
                     LabeledContent("Comprado", value: String(d.prefix(10)))
                 }
-                if let payee = extrasValue(row.extras, "payee") {
+                if let payee = extrasValue(row.extras, "payee"), edition?.publisher == nil {
                     LabeledContent("Editora", value: payee)
                 }
                 if let link = extrasValue(row.extras, "url") {
@@ -133,6 +155,9 @@ struct ItemDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
-        .task { downloads = (try? await db?.downloads(itemId: row.id)) ?? [] }
+        .task {
+            downloads = (try? await db?.downloads(itemId: row.id)) ?? []
+            edition = try? await db?.editionInfo(itemId: row.id)
+        }
     }
 }

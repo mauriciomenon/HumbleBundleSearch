@@ -48,6 +48,20 @@ final class LibraryModel {
         } catch { /* cancelado por keystroke nova */ }
     }
 
+    func enrich() async {
+        guard let db else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let r = try await db.enrichMissing()
+            alertMessage = "Enriquecidos: \(r.matched)/\(r.checked)"
+                + (r.failed > 0 ? " (\(r.failed) falhas)" : "")
+            await load()
+        } catch {
+            alertMessage = "Falha no enriquecimento: \(error.localizedDescription)"
+        }
+    }
+
     func importFile(_ url: URL) async {
         guard let db else { return }
         isBusy = true

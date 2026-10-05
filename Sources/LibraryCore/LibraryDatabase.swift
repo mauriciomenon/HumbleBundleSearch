@@ -12,7 +12,7 @@ public struct Store: Codable, FetchableRecord, MutablePersistableRecord, Sendabl
     }
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
     public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
-    public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
 public struct Purchase: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
@@ -36,7 +36,7 @@ public struct Purchase: Codable, FetchableRecord, MutablePersistableRecord, Send
     }
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
     public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
-    public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
 public struct Item: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
@@ -54,7 +54,7 @@ public struct Item: Codable, FetchableRecord, MutablePersistableRecord, Sendable
     }
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
     public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
-    public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
 public struct Download: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
@@ -74,7 +74,7 @@ public struct Download: Codable, FetchableRecord, MutablePersistableRecord, Send
     }
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
     public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
-    public mutating func didInsert(with rowID: Int64, for column: String?) { id = rowID }
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
 extension Purchase: Identifiable {}
@@ -91,8 +91,63 @@ public struct ItemRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var extras: String?
 }
 
+public struct Work: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
+    public static let databaseTableName = "works"
+    public var id: Int64?
+    public var title: String
+    public var subtitle: String?
+    public var language: String?
+    public var description: String?
+    public var extras: String?
+    public init(id: Int64? = nil, title: String, subtitle: String? = nil,
+                language: String? = nil, description: String? = nil, extras: String? = nil) {
+        self.id = id; self.title = title; self.subtitle = subtitle
+        self.language = language; self.description = description; self.extras = extras
+    }
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+public struct Author: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
+    public static let databaseTableName = "authors"
+    public var id: Int64?
+    public var name: String
+    public init(id: Int64? = nil, name: String) { self.id = id; self.name = name }
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+public struct Edition: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
+    public static let databaseTableName = "editions"
+    public var id: Int64?
+    public var workId: Int64
+    public var publisher: String?
+    public var pubDate: String?
+    public var editionLabel: String?
+    public var isbn10: String?
+    public var isbn13: String?
+    public var pages: Int?
+    public var place: String?
+    public var kind: String?
+    public var language: String?
+    public var extras: String?
+    public init(id: Int64? = nil, workId: Int64, publisher: String? = nil, pubDate: String? = nil,
+                editionLabel: String? = nil, isbn10: String? = nil, isbn13: String? = nil,
+                pages: Int? = nil, place: String? = nil, kind: String? = nil,
+                language: String? = nil, extras: String? = nil) {
+        self.id = id; self.workId = workId; self.publisher = publisher; self.pubDate = pubDate
+        self.editionLabel = editionLabel; self.isbn10 = isbn10; self.isbn13 = isbn13
+        self.pages = pages; self.place = place; self.kind = kind; self.language = language; self.extras = extras
+    }
+    public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public static let databaseColumnEncodingStrategy = DatabaseColumnEncodingStrategy.convertToSnakeCase
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
 public actor LibraryDatabase {
-    private let db: DatabaseQueue
+    let db: DatabaseQueue
 
     public init(path: String? = nil) throws {
         db = try path.map { try DatabaseQueue(path: $0) } ?? DatabaseQueue()

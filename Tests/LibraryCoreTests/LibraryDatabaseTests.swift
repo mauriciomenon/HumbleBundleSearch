@@ -97,3 +97,42 @@ import Testing
     #expect(try await lib.distinctPublishers() == ["O'Reilly Media"])
     #expect(try await lib.distinctYears() == ["2026"])
 }
+
+@Test func enrichmentDedupesAcrossPurchases() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p1 = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "Bundle A"))
+    let p2 = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "b", title: "Bundle B"))
+    let i1 = try await lib.upsertItem(Item(purchaseId: p1, remoteName: "Some Great Book", machineName: "b1"))
+    let i2 = try await lib.upsertItem(Item(purchaseId: p2, remoteName: "Some Great Book", machineName: "b2"))
+
+    let draft = {
+        var d = EditionDraft()
+        d.title = "Some Great Book"
+        d.authors = ["Jane Doe", "John Roe"]
+        d.publisher = "No Starch Press"
+        d.pubDate = "2024-05"
+        d.isbn13 = "9781234567890"
+        d.isbn10 = "1234567890"
+        d.pages = 300
+        return d
+    }()
+
+    let r = try await lib.enrichMissing { _ in draft }
+    #expect(r.checked == 2 && r.matched == 2 && r.failed == 0)
+
+    // dedup: mesmo work, mesma edition nos dois items
+    let e1 = try await lib.items(purchaseId: p1)[0].editionId
+    let e2 = try await lib.items(purchaseId: p2)[0].editionId
+    #expect(e1 != nil && e1 == e2)
+    #expect(try await lib.itemsMissingEdition().isEmpty)
+
+    let info = try await lib.editionInfo(itemId: i1)
+    #expect(info?.isbn13 == "9781234567890")
+    #expect(info?.authors == "Jane Doe, John Roe")
+    #expect(info?.pages == 300)
+
+    // autor indexado no FTS
+    #expect(try await lib.itemRows(search: "Doe").count == 2)
+    _ = i2
+}

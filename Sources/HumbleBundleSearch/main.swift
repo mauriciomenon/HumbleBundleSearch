@@ -23,6 +23,21 @@ struct HumbleBundleSearchApp: App {
             sema.wait()
             exit(0)
         }
+        if CommandLine.arguments.contains("--enrich") {
+            let sema = DispatchSemaphore(value: 0)
+            Task {
+                do {
+                    let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
+                    let r = try await db.enrichMissing()
+                    print("enrich: \(r.matched)/\(r.checked) matched, \(r.failed) failed")
+                } catch {
+                    print("enrich failed: \(error)")
+                }
+                sema.signal()
+            }
+            sema.wait()
+            exit(0)
+        }
     }
 
     @State private var model = LibraryModel()
