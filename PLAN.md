@@ -19,9 +19,28 @@ App macOS (SwiftUI) para catalogar e pesquisar livros comprados em bundles
   absorve campos novos sem migração. Migrações GRDB versionadas para mudanças
   estruturais.
 
-## Obtenção de dados (Humble)
+## Atualização do DB (sync) — feature central
 
-API não-oficial usada pela própria página `home/library`:
+O app tem um **processo de atualização** permanente: o mesmo pipeline roda
+toda vez para trazer compras novas/atualizadas para o SQLite local.
+Requisitos:
+
+- **Idempotente**: upsert por `remote_key` (compra) + `machine_name` (item).
+  Rodar N vezes dá o mesmo resultado; reimportar não duplica.
+- **Estratégia plugável** — um protocolo `OrderSource` com implementações:
+  1. **M1 (agora)**: snippet JS no console do Safari (sessão já logada)
+     baixa `humble-export.json`; app importa o arquivo.
+  2. **M2**: automação de página dentro do app — fetch com a sessão do
+     usuário (cookie `_simpleauth_sess` ou credencial do macOS).
+  3. **M3 (depois)**: sync totalmente automatizado via API, com credencial
+     persistida (Keychain) e agendamento.
+- **Payload bruto preservado**: `purchases.remote_payload` guarda o JSON
+  original da order — campos que ainda não mapeamos podem ser re-parseados
+  depois sem re-fetch.
+- **Auditoria**: `sync_runs` registra cada atualização (origem, timestamp,
+  nº de compras vistas) para a UI mostrar "atualizado em …".
+
+Endpoints (API não-oficial que a própria `home/library` usa):
 
 - `GET https://www.humblebundle.com/api/v1/user/order?all_tpkds=true&ajax=true`
   → lista de `gamekey`s.
@@ -31,20 +50,18 @@ API não-oficial usada pela própria página `home/library`:
   `payee`≈editora, `downloads[]` → `download_struct[]` com formato, tamanho,
   URL, md5).
 
-Requer cookie `_simpleauth_sess`. Caminho preguiçoso primeiro: **snippet JS no
-console do Safari** (usuário já logado) que faz fetch das duas URLs e baixa um
-`humble-export.json`; o app importa o arquivo. Automação via agent-browser ou
-cookie colado fica para ciclo posterior se o export manual irritar.
-
 ISBN/autor/edição não vêm do Humble → enriquecimento best-effort via
-OpenLibrary e Google Books (ciclo C6), com cache no próprio DB.
+OpenLibrary e Google Books (ciclo C6), com cache no próprio DB — também é um
+processo re-rodável, não one-off.
 
 ## Modelo de dados
 
 ```
 stores(id, name, url, country)
 purchases(id, store_id→stores, remote_key UNIQUE, title,
-          purchased_at, total_cents, currency, extras JSON)
+          purchased_at, total_cents, currency,
+          remote_payload JSON, synced_at, extras JSON)
+sync_runs(id, source, started_at, finished_at, purchases_seen, notes)
 works(id, title, subtitle, language, description, extras JSON)
 authors(id, name)
 work_authors(work_id, author_id, role, position)
@@ -74,14 +91,16 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [x] **S0** — plano + git init (`master`)
 - [ ] **C1** — scaffold SwiftPM app que compila e abre janela vazia
 - [ ] **C2** — schema + `LibraryDatabase` actor + migrações + teste de seed
-- [ ] **C3** — snippet de export Safari + importer `humble-export.json`
+- [ ] **C3** — sync M1: snippet de export Safari + importer idempotente +
+  `sync_runs` (botão "Atualizar" já funciona reimportando)
 - [ ] **C4** — GUI: bundles, livros por bundle, lista geral, detalhe do livro
 - [ ] **C5** — busca FTS5 + filtros (editora, formato, ano, loja)
 - [ ] **C6** — enriquecimento OpenLibrary/Google Books (ISBN 10/13, autor,
   edição, data, páginas, local, coleção/série best-effort, sumário)
 - [ ] **C7** — dedup UI + merge manual de works/editions
 - [ ] **C8** — estatísticas, gráficos por tipo de dado, busca fuzzy
-- [ ] **C9** — import de outras lojas (schema já prevê), temas, polish
+- [ ] **C9** — sync M2/M3 (automação de página → API agendada c/ Keychain),
+  import de outras lojas, temas, polish
 - [ ] **C10** — publicar: GitHub `mauriciomenon` + GitLab, branch `master`
 
 ## Publicação (C10)
