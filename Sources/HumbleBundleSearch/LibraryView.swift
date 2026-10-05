@@ -94,7 +94,8 @@ struct LibraryView: View {
             } else {
                 List(model.items, selection: $selectedItem) { row in
                     HStack(spacing: 10) {
-                        BookBadge(format: row.formats?.split(separator: ",").first
+                        CoverBadge(cover: row.cover.flatMap(URL.init(string:)),
+                                   format: row.formats?.split(separator: ",").first
                                     .map(String.init) ?? "book")
                         VStack(alignment: .leading, spacing: 3) {
                             Text(row.remoteName).font(.callout.weight(.medium))
@@ -218,7 +219,7 @@ struct ItemDetailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 // hero
                 HStack(alignment: .top, spacing: 16) {
-                    BookBadge(format: primaryFormat, size: 64)
+                    CoverBadge(cover: edition?.coverURL, format: primaryFormat, size: 72)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(row.remoteName)
                             .font(rounded(.title2, weight: .bold))
@@ -277,6 +278,18 @@ struct ItemDetailView: View {
                                 .font(.callout)
                         }
                         .padding(.top, 4)
+                    }
+                }
+
+                if let toc = edition?.toc, !toc.isEmpty {
+                    SectionCard(title: "Sumário", icon: "list.bullet") {
+                        ForEach(toc.prefix(15), id: \.self) {
+                            Text($0).font(.caption)
+                        }
+                        if toc.count > 15 {
+                            Text("… e mais \(toc.count - 15)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
 

@@ -16,6 +16,8 @@ public struct EditionDraft: Sendable {
     public var description: String?
     public var categories: [String] = []
     public var sourceId: String?
+    public var cover: String?
+    public var toc: [String] = []
     public init() {}
 }
 
@@ -37,6 +39,21 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
     public var isbn13: String?
     public var pages: Int?
     public var place: String?
+    public var extras: String?
+
+    private var extrasDict: [String: Any]? {
+        extras.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }
+            as? [String: Any]
+    }
+    public var coverURL: URL? {
+        (extrasDict?["cover"] as? String).flatMap(URL.init(string:))
+    }
+    /// Sumário (table of contents) — populado pelo OpenLibrary.
+    public var toc: [String] {
+        (extrasDict?["toc"] as? [Any])?.compactMap {
+            ($0 as? [String: Any])?["title"] as? String ?? $0 as? String
+        } ?? []
+    }
 }
 
 public enum GoogleBooks {
@@ -56,7 +73,9 @@ public enum GoogleBooks {
                 var description: String?
                 var categories: [String]?
                 var industryIdentifiers: [Iden]?
+                var imageLinks: Images?
                 struct Iden: Decodable { var type: String?; var identifier: String? }
+                struct Images: Decodable { var thumbnail: String?; var smallThumbnail: String? }
             }
         }
     }
@@ -89,6 +108,8 @@ public enum GoogleBooks {
             d.description = v.description
             d.categories = v.categories ?? []
             d.sourceId = entry.id
+            d.cover = (v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail)?
+                .replacingOccurrences(of: "http://", with: "https://")
             for idf in v.industryIdentifiers ?? [] {
                 switch idf.type {
                 case "ISBN_13": d.isbn13 = idf.identifier
@@ -148,13 +169,21 @@ extension LibraryDatabase {
         }
         let extras = (try? JSONSerialization.data(withJSONObject: [
             "source": "google_books", "source_id": d.sourceId ?? "", "categories": d.categories,
+            "cover": d.cover ?? "", "toc": d.toc,
         ])).flatMap { String(data: $0, encoding: .utf8) }
-        let eid = try editionId(workId: workId, isbn13: d.isbn13, isbn10: d.isbn10,
-                              publisher: d.publisher, pubDate: d.pubDate)
-            ?? insertEdition(Edition(workId: workId, publisher: d.publisher, pubDate: d.pubDate,
+        let eid: Int64
+        if let existing = try editionId(workId: workId, isbn13: d.isbn13, isbn10: d.isbn10,
+                                        publisher: d.publisher, pubDate: d.pubDate) {
+            eid = existing
+            // edição já existia — aproveita pra preencher capa/toc/lugar ausentes
+            try mergeEditionData(eid, cover: d.cover, toc: d.toc, place: d.place)
+        } else {
+            eid = try insertEdition(Edition(workId: workId, publisher: d.publisher,
+                                     pubDate: d.pubDate,
                                      isbn10: d.isbn10, isbn13: d.isbn13, pages: d.pages,
                                      place: d.place, kind: "digital",
                                      language: d.language, extras: extras))
+        }
         guard let itemId = item.id else { return }
         try linkItem(itemId, toEdition: eid)
     }
@@ -231,12 +260,109 @@ extension LibraryDatabase {
                        (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = w.id) AS authors,
-                       e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.place
+                       e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.place, e.extras
                 FROM items i
                 JOIN editions e ON e.id = i.edition_id
                 JOIN works w ON w.id = e.work_id
                 WHERE i.id = ?
                 """, arguments: [itemId])
         }
+    }
+
+    /// Mescla capa/toc/lugar numa edição existente — só preenche o que falta.
+    func mergeEditionData(_ id: Int64, cover: String?, toc: [String], place: String?) throws {
+        try db.write { d in
+            let raw = try String.fetchOne(
+                d, sql: "SELECT extras FROM editions WHERE id=?", arguments: [id])
+            var dict = raw.flatMap {
+                try? JSONSerialization.jsonObject(with: Data($0.utf8))
+            } as? [String: Any] ?? [:]
+            if let cover, (dict["cover"] as? String ?? "").isEmpty { dict["cover"] = cover }
+            if !toc.isEmpty, (dict["toc"] as? [Any] ?? []).isEmpty { dict["toc"] = toc }
+            if let data = try? JSONSerialization.data(withJSONObject: dict) {
+                try d.execute(sql: "UPDATE editions SET extras=? WHERE id=?",
+                              arguments: [String(data: data, encoding: .utf8), id])
+            }
+            if let place {
+                try d.execute(sql: "UPDATE editions SET place=COALESCE(place,?) WHERE id=?",
+                              arguments: [place, id])
+            }
+        }
+    }
+
+    /// Capa derivável do ISBN via covers.openlibrary.org — sem fetch nenhum.
+    /// Preenche extras.cover onde ainda não tem. Retorna nº de edições.
+    @discardableResult
+    public func backfillCovers() throws -> Int {
+        try db.write { d in
+            try d.execute(sql: """
+                UPDATE editions SET extras = json_set(COALESCE(extras,'{}'),'$.cover',
+                    'https://covers.openlibrary.org/b/isbn/'
+                    || COALESCE(isbn13, isbn10) || '-M.jpg')
+                WHERE COALESCE(isbn13, isbn10) IS NOT NULL
+                  AND COALESCE(json_extract(COALESCE(extras,'{}'),'$.cover'),'') = ''
+                """)
+            return d.changesCount
+        }
+    }
+
+    /// Segunda fonte de enriquecimento: edições com ISBN mas sem local/sumário.
+    /// `fetch` injetável. Re-rodável.
+    public func enrichOpenLibrary(
+        limit: Int = 50,
+        fetch: @Sendable (String) async throws -> OpenLibraryData? = OpenLibrary.fetch
+    ) async throws -> Int {
+        struct E: Sendable { var id: Int64; var isbn: String? }
+        let eds = try await db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT id, isbn13, isbn10 FROM editions
+                WHERE (place IS NULL
+                       OR json_extract(COALESCE(extras,'{}'),'$.toc') IS NULL)
+                  AND COALESCE(isbn13, isbn10) IS NOT NULL
+                  AND COALESCE(json_extract(COALESCE(extras,'{}'),'$.ol'),0) = 0
+                LIMIT ?
+                """, arguments: [limit])
+            .map { r in E(id: r["id"], isbn: r["isbn13"] ?? r["isbn10"]) }
+        }
+        var updated = 0
+        for e in eds {
+            guard let isbn = e.isbn else { continue }
+            if let ol = try? await fetch(isbn) {
+                try mergeEditionData(e.id, cover: nil, toc: ol.toc, place: ol.place)
+                updated += 1
+            }
+            // marca tentativa — não re-busca quem não tem dados no OL
+            try await db.write { d in
+                try d.execute(sql: """
+                    UPDATE editions SET extras =
+                      json_set(COALESCE(extras,'{}'),'$.ol',1) WHERE id=?
+                    """, arguments: [e.id])
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        return updated
+    }
+}
+
+/// OpenLibrary /isbn/{isbn}.json → lugar de publicação + sumário.
+public struct OpenLibraryData: Sendable {
+    public var place: String?
+    public var toc: [String] = []
+}
+
+public enum OpenLibrary {
+    public static func fetch(isbn: String) async throws -> OpenLibraryData? {
+        let (data, resp) = try await URLSession.shared.data(
+            from: URL(string: "https://openlibrary.org/isbn/\(isbn).json")!)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        var out = OpenLibraryData()
+        out.place = (obj["publish_places"] as? [[String: Any]])?.first?["name"] as? String
+            ?? (obj["publish_place"] as? [String])?.first
+        out.toc = (obj["table_of_contents"] as? [Any])?.compactMap {
+            ($0 as? [String: Any])?["title"] as? String ?? $0 as? String
+        } ?? []
+        return out.place == nil && out.toc.isEmpty ? nil : out
     }
 }

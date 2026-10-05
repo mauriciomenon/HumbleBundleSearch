@@ -1,0 +1,32 @@
+#!/bin/bash
+# Instala launchd agent que roda `HumbleBundleSearch --sync` todo dia 09:00.
+# Requer: ./Scripts/package_app.sh antes (precisa do binário do .app)
+#         e o cookie já salvo em Ajustes (⌘,) do app.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/HumbleBundleSearch.app/Contents/MacOS/HumbleBundleSearch"
+PLIST="$HOME/Library/LaunchAgents/com.menon.humblebundlesearch.sync.plist"
+LOG="$HOME/Library/Logs/HumbleBundleSearch-sync.log"
+
+[ -x "$BIN" ] || { echo "binário não existe — rode Scripts/package_app.sh antes" >&2; exit 1; }
+
+cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.menon.humblebundlesearch.sync</string>
+  <key>ProgramArguments</key><array>
+    <string>$BIN</string><string>--sync</string>
+  </array>
+  <key>StartCalendarInterval</key><dict>
+    <key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key><string>$LOG</string>
+  <key>StandardErrorPath</key><string>$LOG</string>
+</dict></plist>
+EOF
+
+launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+echo "instalado: sync diário 09:00 → $PLIST (log: $LOG)"
+echo "remover:   launchctl bootout gui/$(id -u) '$PLIST'"

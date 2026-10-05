@@ -54,6 +54,29 @@ struct BookBadge: View {
     }
 }
 
+/// Capa real via URL (Google Books / OpenLibrary) com BookBadge de fallback.
+struct CoverBadge: View {
+    let cover: URL?
+    let format: String
+    var size: CGFloat = 34
+    var body: some View {
+        if let cover {
+            AsyncImage(url: cover) { phase in
+                if case .success(let img) = phase {
+                    img.resizable().scaledToFill()
+                        .frame(width: size, height: size * 1.35)
+                        .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
+                        .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
+                } else {
+                    BookBadge(format: format, size: size)
+                }
+            }
+        } else {
+            BookBadge(format: format, size: size)
+        }
+    }
+}
+
 /// Campo de metadado: rótulo pequeno + valor.
 struct MetaField: View {
     let label: String

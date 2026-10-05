@@ -273,3 +273,50 @@ import Testing
     let novo = rows.first { $0.title == "Totally Unrelated Thing" }!
     #expect(novo.ownedCopies == 0 && novo.similarTitle == nil)
 }
+
+@Test func coversAndOpenLibrary() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    let i1 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Great Book"))
+    _ = try await lib.enrichMissing { _ in
+        var d = EditionDraft()
+        d.title = "Some Great Book"
+        d.isbn13 = "9781234567890"
+        d.cover = "https://books.google.com/thumb.jpg"
+        return d
+    }
+
+    // capa do draft vai pro extras e aparece no ItemRow
+    let info = try await lib.editionInfo(itemId: i1)
+    #expect(info?.coverURL?.absoluteString == "https://books.google.com/thumb.jpg")
+    #expect(try await lib.itemRows().first?.cover == "https://books.google.com/thumb.jpg")
+
+    // OpenLibrary preenche place + sumário na edição existente
+    let n = try await lib.enrichOpenLibrary { isbn in
+        #expect(isbn == "9781234567890")
+        var d = OpenLibraryData()
+        d.place = "São Paulo"
+        d.toc = ["Parte 1", "Parte 2"]
+        return d
+    }
+    #expect(n == 1)
+    let info2 = try await lib.editionInfo(itemId: i1)
+    #expect(info2?.place == "São Paulo")
+    #expect(info2?.toc == ["Parte 1", "Parte 2"])
+
+    // edição sem capa ganha URL derivada do ISBN (OpenLibrary covers)
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Other Book",
+                                      machineName: "ob"))
+    _ = try await lib.enrichMissing { _ in
+        var d = EditionDraft()
+        d.title = "Other Book"
+        d.isbn13 = "9788500608696"
+        return d
+    }
+    let covers = try await lib.backfillCovers()
+    #expect(covers >= 1)
+    let ob = try await lib.items(purchaseId: p).first { $0.remoteName == "Other Book" }!
+    #expect(try await lib.editionInfo(itemId: ob.id!)?.coverURL?.absoluteString
+        == "https://covers.openlibrary.org/b/isbn/9788500608696-M.jpg")
+}

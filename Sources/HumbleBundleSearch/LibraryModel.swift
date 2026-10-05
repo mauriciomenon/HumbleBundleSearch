@@ -170,8 +170,11 @@ final class LibraryModel {
         defer { isBusy = false }
         do {
             let r = try await db.enrichMissing()
+            let covers = try await db.backfillCovers()
+            let ol = try await db.enrichOpenLibrary()
             alertMessage = "Enriquecidos: \(r.matched)/\(r.checked)"
                 + (r.failed > 0 ? " (\(r.failed) falhas)" : "")
+                + " · \(covers) capas · OL: \(ol)"
             await load()
         } catch {
             alertMessage = "Falha no enriquecimento: \(error.localizedDescription)"

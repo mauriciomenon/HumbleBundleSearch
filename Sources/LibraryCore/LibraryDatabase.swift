@@ -89,6 +89,7 @@ public struct ItemRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var purchasedAt: String?
     public var formats: String?
     public var extras: String?
+    public var cover: String?
 }
 
 public struct Work: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
@@ -277,10 +278,12 @@ public actor LibraryDatabase {
             var sql = """
                 SELECT i.id, i.remote_name, i.machine_name, i.extras,
                        p.title AS bundle, p.purchased_at,
-                       GROUP_CONCAT(dl.format) AS formats
+                       GROUP_CONCAT(dl.format) AS formats,
+                       json_extract(ed.extras,'$.cover') AS cover
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
                 LEFT JOIN downloads dl ON dl.item_id = i.id
+                LEFT JOIN editions ed ON ed.id = i.edition_id
                 """
             var conds: [String] = []
             var args: [any DatabaseValueConvertible?] = []
