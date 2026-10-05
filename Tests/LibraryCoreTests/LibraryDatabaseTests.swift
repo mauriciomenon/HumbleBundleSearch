@@ -225,3 +225,51 @@ import Testing
     #expect(try await lib.copiesOfWork(dc.id).count == 2)
     #expect(try await lib.itemRows(search: "Machado").count == 2)
 }
+
+@Test func bundleScraperAndReport() async throws {
+    // Humble embute tier_item_data em <script id="webpack-bundle-page-json">
+    let html = """
+        <html><script id="webpack-bundle-page-json" type="application/json">
+        {"tier_item_data":{
+          "a":{"human_name":"Some Great Book","publisher":"No Starch Press"},
+          "b":{"human_name":"Rust for Rustaceans","publisher":"No Starch Press"},
+          "c":{"human_name":"Some Great Book","publisher":"No Starch Press"}
+        }}</script></html>
+        """
+    let entries = BundleScraper.parse(html: html)
+    #expect(entries.count == 2) // dedup por título
+    #expect(entries.contains(BundleEntry(title: "Some Great Book",
+                                         publisher: "No Starch Press")))
+
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    let i1 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Great Book"))
+    _ = try await lib.enrichMissing { _ in
+        var d = EditionDraft()
+        d.title = "Some Great Book"
+        d.isbn13 = "9781234567890"
+        d.pubDate = "2021"
+        return d
+    }
+    // item órfão (não enriquecido) — machine_name distinto pra não colidir no upsert
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Orphan Title Book",
+                                      machineName: "orphan"))
+
+    let rows = try await lib.bundleReport(entries + [
+        BundleEntry(title: "Orphan Title Book"),
+        BundleEntry(title: "Totally Unrelated Thing"),
+    ])
+    #expect(rows.count == 4)
+    let owned = rows.first { $0.title == "Some Great Book" }!
+    #expect(owned.ownedCopies == 1)
+    #expect(owned.myPubDates == ["2021"])
+    _ = i1
+    // "Rust for Rustaceans" não tenho → parecido ou novo
+    let rust = rows.first { $0.title == "Rust for Rustaceans" }!
+    #expect(rust.ownedCopies == 0)
+    // órfão conta como tenho mesmo sem edição
+    #expect(rows.first { $0.title == "Orphan Title Book" }!.ownedCopies == 1)
+    let novo = rows.first { $0.title == "Totally Unrelated Thing" }!
+    #expect(novo.ownedCopies == 0 && novo.similarTitle == nil)
+}

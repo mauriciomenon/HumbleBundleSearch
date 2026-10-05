@@ -105,9 +105,8 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [x] **C9** — sync via API c/ cookie no Keychain, import CSV de outras
   lojas, tema claro/escuro, contagem de itens por bundle
 - [x] **C10** — publicar: GitHub `mauriciomenon` + GitLab, branch `master`
-- [ ] **C11** — relatório de bundle por link (Humble, Fanatical, Casa do
-  Código, editoras): quais livros já tenho, edição mais antiga, nomes/
-  assuntos próximos via fuzzy
+- [x] **C11** — relatório "devo comprar?" por link ou lista colada:
+  já tenho (+ edições), título parecido (fuzzy), assunto próximo (tokens)
 
 ## Publicação (C10)
 

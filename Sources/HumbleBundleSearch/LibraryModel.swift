@@ -5,6 +5,7 @@ enum SidebarSel: Hashable {
     case all
     case works
     case stats
+    case compare
     case purchase(Int64)
 
     var key: String {
@@ -12,6 +13,7 @@ enum SidebarSel: Hashable {
         case .all: "all"
         case .works: "works"
         case .stats: "stats"
+        case .compare: "compare"
         case .purchase(let id): "p\(id)"
         }
     }
@@ -38,6 +40,11 @@ final class LibraryModel {
     var publisherFilter: String?
     var yearFilter: String?
     var selection: SidebarSel = .all
+
+    var reportURL = ""
+    var reportPaste = ""
+    var reportRows: [BundleReportRow]?
+    var reportError: String?
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
@@ -77,6 +84,8 @@ final class LibraryModel {
                 }
             case .stats:
                 stats = try await db?.stats()
+            case .compare:
+                break
             case .all, .purchase:
                 let fuzzy = fuzzyMode && !searchText.isEmpty
                 var rows = try await db?.itemRows(
@@ -127,6 +136,31 @@ final class LibraryModel {
             await load()
         } catch {
             alertMessage = "Sync falhou: \(error.localizedDescription)"
+        }
+    }
+
+    func runReport() async {
+        guard let db else { return }
+        reportError = nil
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let entries: [BundleEntry]
+            if !reportPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                entries = reportPaste
+                    .split(separator: "\n")
+                    .map { String($0).trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                    .map { BundleEntry(title: $0) }
+            } else if let url = URL(string: reportURL.trimmingCharacters(in: .whitespaces)) {
+                entries = try await BundleScraper.fetch(url)
+            } else {
+                reportError = "URL inválida"
+                return
+            }
+            reportRows = try await db.bundleReport(entries)
+        } catch {
+            reportError = "Falhou: \(error.localizedDescription)"
         }
     }
 

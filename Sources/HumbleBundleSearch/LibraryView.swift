@@ -29,6 +29,9 @@ struct LibraryView: View {
                     Label("Estatísticas", systemImage: "chart.bar.fill")
                         .foregroundStyle(Palette.accent)
                         .tag(SidebarSel.stats)
+                    Label("Comparar bundle", systemImage: "checkmark.rectangle.stack.fill")
+                        .foregroundStyle(.pink)
+                        .tag(SidebarSel.compare)
                 } header: {
                     Text("Biblioteca").font(rounded(.subheadline, weight: .bold))
                 }
@@ -67,6 +70,9 @@ struct LibraryView: View {
             if model.selection == .stats {
                 StatsView(stats: model.stats)
                     .navigationSplitViewColumnWidth(min: 340, ideal: 520)
+            } else if model.selection == .compare {
+                CompareView(model: model)
+                    .navigationSplitViewColumnWidth(min: 380, ideal: 560)
             } else if model.selection == .works {
                 List(model.works, selection: $selectedWork) { w in
                     HStack(spacing: 10) {
@@ -114,6 +120,12 @@ struct LibraryView: View {
                     Label("Estatísticas", systemImage: "chart.bar.fill")
                 } description: {
                     Text("Distribuição da biblioteca ao lado.")
+                }
+            } else if model.selection == .compare {
+                ContentUnavailableView {
+                    Label("Devo comprar?", systemImage: "checkmark.rectangle.stack")
+                } description: {
+                    Text("Verde = já tenho · laranja = título parecido · azul = novo.")
                 }
             } else if model.selection == .works {
                 if let wid = selectedWork, let w = model.works.first(where: { $0.id == wid }) {

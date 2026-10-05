@@ -1,0 +1,201 @@
+import Foundation
+import GRDB
+
+/// Título raspado de uma página de bundle.
+public struct BundleEntry: Sendable, Equatable {
+    public var title: String
+    public var publisher: String?
+    public init(title: String, publisher: String? = nil) {
+        self.title = title
+        self.publisher = publisher
+    }
+}
+
+/// Uma linha do relatório "devo comprar este bundle?".
+public struct BundleReportRow: Sendable, Identifiable {
+    public var id: String { title }
+    public var title: String
+    public var publisher: String?
+    /// cópias que já possuo desta obra (match exato por título normalizado)
+    public var ownedCopies: Int
+    /// datas de publicação das edições que possuo — vazio = não tenho
+    public var myPubDates: [String]
+    /// melhor match fuzzy em outra obra (título, score) — só quando não tenho
+    public var similarTitle: String?
+    /// obras com tokens de assunto em comum (não exatas, não fuzzy)
+    public var relatedTitles: [String]
+}
+
+/// Extrai títulos de páginas de bundle/loja.
+public enum BundleScraper {
+    /// Baixa a página e extrai títulos.
+    public static func fetch(_ url: URL) async throws -> [BundleEntry] {
+        var req = URLRequest(url: url)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605.1.15 "
+                     + "(KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+                     forHTTPHeaderField: "User-Agent")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let html = String(data: data, encoding: .utf8)
+        else { throw ImportError.invalidExport }
+        return parse(html: html)
+    }
+
+    /// Extrai títulos do HTML. Ordem: JSON do Humble → JSON-LD → og:title.
+    /// ponytail: cada loja nova com markup próprio (Fanatical tiles, Casa do
+    /// Código) cairia no fallback — enquanto isso a UI aceita colar títulos.
+    public static func parse(html: String) -> [BundleEntry] {
+        var out = humbleEntries(html: html) + ldJsonEntries(html: html)
+        if out.isEmpty, let t = metaContent(html: html, property: "og:title") {
+            out = [BundleEntry(title: htmlUnescape(t))]
+        }
+        // dedup por título normalizado
+        var seen = Set<String>()
+        return out.filter { seen.insert(LibraryDatabase.normalizeTitle($0.title)).inserted }
+    }
+
+    // MARK: extratores
+
+    /// Humble embute `tier_item_data` num <script id="webpack-bundle-page-json">.
+    static func humbleEntries(html: String) -> [BundleEntry] {
+        guard let body = scriptBody(html: html, attr: "id", value: "webpack-bundle-page-json"),
+              let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        var out: [BundleEntry] = []
+        for (_, v) in (obj["tier_item_data"] as? [String: Any] ?? [:]) {
+            guard let d = v as? [String: Any],
+                  let name = d["human_name"] as? String else { continue }
+            out.append(BundleEntry(title: name, publisher: d["publisher"] as? String))
+        }
+        return out
+    }
+
+    /// JSON-LD genérico: pega `name` de nós Book/Product/ItemList.
+    static func ldJsonEntries(html: String) -> [BundleEntry] {
+        var out: [BundleEntry] = []
+        for body in scriptBodies(html: html, attr: "type", value: "application/ld+json") {
+            guard let data = body.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) else { continue }
+            collectNames(obj, into: &out)
+        }
+        return out
+    }
+
+    private static func collectNames(_ node: Any, into out: inout [BundleEntry]) {
+        if let arr = node as? [Any] {
+            arr.forEach { collectNames($0, into: &out) }
+        } else if let d = node as? [String: Any] {
+            let type = (d["@type"] as? String) ?? ((d["@type"] as? [String])?.first ?? "")
+            if ["Book", "Product"].contains(type), let name = d["name"] as? String {
+                let pub = (d["publisher"] as? [String: Any])?["name"] as? String
+                    ?? d["publisher"] as? String
+                out.append(BundleEntry(title: name, publisher: pub))
+            }
+            for key in ["itemListElement", "containsProduct", "hasPart", "@graph"] {
+                if let sub = d[key] { collectNames(sub, into: &out) }
+            }
+        }
+    }
+
+    static func metaContent(html: String, property: String) -> String? {
+        for re in [
+            #"<meta[^>]+property=["']\#(property)["'][^>]+content=["']([^"']*)"#,
+            #"<meta[^>]+content=["']([^"']*)["'][^>]+property=["']\#(property)["']"#,
+        ] {
+            if let m = try? NSRegularExpression(pattern: re, options: .caseInsensitive)
+                .firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+               let r = Range(m.range(at: 1), in: html) {
+                return String(html[r])
+            }
+        }
+        return nil
+    }
+
+    static func scriptBody(html: String, attr: String, value: String) -> String? {
+        scriptBodies(html: html, attr: attr, value: value).first
+    }
+
+    static func scriptBodies(html: String, attr: String, value: String) -> [String] {
+        let re = try? NSRegularExpression(
+            pattern: #"<script[^>]+\#(attr)=["']\#(value)["'][^>]*>(.*?)</script>"#,
+            options: [.caseInsensitive, .dotMatchesLineSeparators])
+        return re?.matches(in: html, range: NSRange(html.startIndex..., in: html))
+            .compactMap { Range($0.range(at: 1), in: html).map { String(html[$0]) } } ?? []
+    }
+
+    static func htmlUnescape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+    }
+}
+
+extension LibraryDatabase {
+    /// Tokens de assunto: palavras normalizadas com ≥3 letras.
+    static func subjectTokens(_ s: String) -> Set<String> {
+        Set(s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init).filter { $0.count >= 3 })
+    }
+
+    /// Cruza títulos raspados com a biblioteca: tenho? parecido? assunto?
+    public func bundleReport(_ entries: [BundleEntry]) throws -> [BundleReportRow] {
+        let workRows = try db.read { d in
+            try Row.fetchAll(d, sql: "SELECT id, title FROM works")
+        }
+        // items ainda sem edição (não aparecem via works)
+        let orphanNames = try db.read { d in
+            try String.fetchAll(d, sql: "SELECT remote_name FROM items WHERE edition_id IS NULL")
+        }
+        // work_id → (copias, datas de edição)
+        func copiesAndDates(_ workId: Int64) throws -> (Int, [String]) {
+            try db.read { d in
+                let copies = try Int.fetchOne(d, sql: """
+                    SELECT COUNT(*) FROM items i JOIN editions e ON e.id=i.edition_id
+                    WHERE e.work_id=?
+                    """, arguments: [workId]) ?? 0
+                let dates = try String.fetchAll(d, sql: """
+                    SELECT DISTINCT pub_date FROM editions
+                    WHERE work_id=? AND pub_date IS NOT NULL ORDER BY pub_date
+                    """, arguments: [workId])
+                return (copies, dates)
+            }
+        }
+
+        let allTitles = workRows.compactMap { $0["title"] as String? } + orphanNames
+        return try entries.map { e in
+            let norm = Self.normalizeTitle(e.title)
+            var row = BundleReportRow(title: e.title, publisher: e.publisher,
+                                      ownedCopies: 0, myPubDates: [],
+                                      similarTitle: nil, relatedTitles: [])
+
+            for w in workRows where Self.normalizeTitle(w["title"] as String? ?? "") == norm {
+                let wid: Int64 = w["id"]
+                let (copies, dates) = try copiesAndDates(wid)
+                row.ownedCopies += copies
+                row.myPubDates += dates
+            }
+            // item sem work ainda (não enriquecido), mesmo nome
+            row.ownedCopies += orphanNames.filter { Self.normalizeTitle($0) == norm }.count
+
+            if row.ownedCopies == 0 {
+                // fuzzy best-match
+                let best = allTitles
+                    .compactMap { t in Fuzzy.score(e.title, in: t).map { (t, $0) } }
+                    .min { $0.1 < $1.1 }
+                row.similarTitle = best?.0
+                // assunto: ≥2 tokens em comum
+                let toks = Self.subjectTokens(e.title)
+                if toks.count >= 2 {
+                    row.relatedTitles = allTitles.filter {
+                        Self.subjectTokens($0).intersection(toks).count >= 2
+                    }
+                }
+            }
+            return row
+        }
+    }
+}
