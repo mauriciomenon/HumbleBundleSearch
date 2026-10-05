@@ -105,6 +105,7 @@ extension LibraryDatabase {
                 }
             }
         }
+        try rebuildFTS()
         try recordSync(source: source, purchasesSeen: result.ordersSeen)
         return result
     }

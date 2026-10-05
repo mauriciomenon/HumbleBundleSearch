@@ -10,13 +10,12 @@ private func extrasValue(_ extras: String?, _ key: String) -> String? {
 
 struct LibraryView: View {
     @Bindable var model: LibraryModel
-    @State private var selectedPurchase: Int64 = 0
     @State private var selectedItem: Int64?
     @State private var showImporter = false
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selectedPurchase) {
+            List(selection: $model.selectedPurchase) {
                 Label("Todos os livros", systemImage: "books.vertical").tag(Int64(0))
                 Section("Bundles") {
                     ForEach(model.purchases) { p in
@@ -45,6 +44,7 @@ struct LibraryView: View {
                 }
             }
             .navigationSplitViewColumnWidth(min: 280, ideal: 360)
+            .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
             .overlay { if model.isBusy { ProgressView() } }
         } detail: {
             if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
@@ -53,10 +53,28 @@ struct LibraryView: View {
                 ContentUnavailableView("Selecione um livro", systemImage: "book")
             }
         }
-        .task(id: selectedPurchase) {
-            await model.reloadItems(purchaseId: selectedPurchase == 0 ? nil : selectedPurchase)
+        .task(id: model.filterKey) {
+            await model.reloadItems()
         }
         .toolbar {
+            ToolbarItem {
+                Menu {
+                    Picker("Formato", selection: $model.formatFilter) {
+                        Text("Todos").tag(String?.none)
+                        ForEach(model.formats, id: \.self) { Text($0.uppercased()).tag(String?($0)) }
+                    }
+                    Picker("Editora", selection: $model.publisherFilter) {
+                        Text("Todas").tag(String?.none)
+                        ForEach(model.publishers, id: \.self) { Text($0).tag(String?($0)) }
+                    }
+                    Picker("Ano", selection: $model.yearFilter) {
+                        Text("Todos").tag(String?.none)
+                        ForEach(model.years, id: \.self) { Text($0).tag(String?($0)) }
+                    }
+                } label: {
+                    Label("Filtros", systemImage: "line.3.horizontal.decrease.circle")
+                }
+            }
             ToolbarItem {
                 Button { showImporter = true } label: {
                     Label("Importar…", systemImage: "square.and.arrow.down")

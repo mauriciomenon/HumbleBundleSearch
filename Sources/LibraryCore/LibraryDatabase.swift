@@ -193,18 +193,96 @@ public actor LibraryDatabase {
         }
     }
 
-    public func itemRows(purchaseId: Int64? = nil) throws -> [ItemRow] {
+    public func itemRows(purchaseId: Int64? = nil, search: String = "",
+                         format: String? = nil, publisher: String? = nil,
+                         year: String? = nil) throws -> [ItemRow] {
         try db.read { d in
-            try ItemRow.fetchAll(d, sql: """
+            var sql = """
                 SELECT i.id, i.remote_name, i.machine_name, i.extras,
                        p.title AS bundle, p.purchased_at,
                        GROUP_CONCAT(dl.format) AS formats
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
                 LEFT JOIN downloads dl ON dl.item_id = i.id
-                \(purchaseId.map { "WHERE i.purchase_id = \($0)" } ?? "")
-                GROUP BY i.id
-                ORDER BY i.remote_name
+                """
+            var conds: [String] = []
+            var args: [any DatabaseValueConvertible?] = []
+            if let purchaseId { conds.append("i.purchase_id = ?"); args.append(purchaseId) }
+            if let q = Self.ftsQuery(search) {
+                conds.append("i.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)")
+                args.append(q)
+            }
+            if let format {
+                conds.append("EXISTS (SELECT 1 FROM downloads d2 WHERE d2.item_id = i.id AND d2.format = ?)")
+                args.append(format)
+            }
+            if let publisher {
+                conds.append("json_extract(i.extras,'$.payee') = ?")
+                args.append(publisher)
+            }
+            if let year {
+                conds.append("substr(p.purchased_at,1,4) = ?")
+                args.append(year)
+            }
+            if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
+            sql += " GROUP BY i.id ORDER BY i.remote_name"
+            return try ItemRow.fetchAll(d, sql: sql, arguments: StatementArguments(args))
+        }
+    }
+
+    /// Termos do usuário → query FTS5: cada termo vira "token"* com AND implícito.
+    static func ftsQuery(_ text: String) -> String? {
+        let terms = text.split(whereSeparator: \.isWhitespace)
+            .map { $0.replacingOccurrences(of: "\"", with: "") }
+            .filter { !$0.isEmpty }
+        guard !terms.isEmpty else { return nil }
+        return terms.map { "\"\($0)\"*" }.joined(separator: " ")
+    }
+
+    /// Reconstrói o índice FTS a partir de items (+ edições quando existirem).
+    /// Barato nesse volume; roda a cada import.
+    public func rebuildFTS() throws {
+        try db.write { d in
+            try d.execute(sql: "DELETE FROM books_fts")
+            try d.execute(sql: """
+                INSERT INTO books_fts(rowid, title, author, publisher, isbn, series)
+                SELECT i.id,
+                       COALESCE(w.title, i.remote_name),
+                       (SELECT GROUP_CONCAT(a.name, '; ') FROM work_authors wa
+                          JOIN authors a ON a.id = wa.author_id
+                          WHERE wa.work_id = e.work_id),
+                       COALESCE(e.publisher, json_extract(i.extras,'$.payee')),
+                       COALESCE(e.isbn13, e.isbn10),
+                       (SELECT GROUP_CONCAT(s.name, '; ') FROM work_series ws
+                          JOIN series s ON s.id = ws.series_id
+                          WHERE ws.work_id = e.work_id)
+                FROM items i
+                LEFT JOIN editions e ON e.id = i.edition_id
+                LEFT JOIN works w ON w.id = e.work_id
+                """)
+        }
+    }
+
+    public func distinctFormats() throws -> [String] {
+        try db.read { d in
+            try String.fetchAll(d, sql: "SELECT DISTINCT format FROM downloads ORDER BY format")
+        }
+    }
+
+    public func distinctPublishers() throws -> [String] {
+        try db.read { d in
+            try String.fetchAll(d, sql: """
+                SELECT DISTINCT json_extract(extras,'$.payee') FROM items
+                WHERE json_extract(extras,'$.payee') IS NOT NULL ORDER BY 1
+                """)
+        }
+    }
+
+    public func distinctYears() throws -> [String] {
+        try db.read { d in
+            try String.fetchAll(d, sql: """
+                SELECT DISTINCT substr(purchased_at,1,4) FROM purchases
+                WHERE purchased_at IS NOT NULL ORDER BY 1 DESC
                 """)
         }
     }

@@ -6,9 +6,23 @@ final class LibraryModel {
     var db: LibraryDatabase?
     var purchases: [Purchase] = []
     var items: [ItemRow] = []
+    var formats: [String] = []
+    var publishers: [String] = []
+    var years: [String] = []
     var lastSync: String = ""
     var isBusy = false
     var alertMessage: String?
+
+    var searchText = ""
+    var formatFilter: String?
+    var publisherFilter: String?
+    var yearFilter: String?
+    var selectedPurchase: Int64 = 0
+
+    /// mudança nessa chave dispara reload via .task(id:)
+    var filterKey: String {
+        "\(selectedPurchase)|\(searchText)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")"
+    }
 
     func load() async {
         if db == nil {
@@ -17,12 +31,21 @@ final class LibraryModel {
             self.db = db
         }
         purchases = (try? await db?.purchases()) ?? []
+        formats = (try? await db?.distinctFormats()) ?? []
+        publishers = (try? await db?.distinctPublishers()) ?? []
+        years = (try? await db?.distinctYears()) ?? []
         await reloadItems()
         if let s = try? await db?.lastSync() { lastSync = s.finishedAt }
     }
 
-    func reloadItems(purchaseId: Int64? = nil) async {
-        items = (try? await db?.itemRows(purchaseId: purchaseId)) ?? []
+    func reloadItems() async {
+        do {
+            try await Task.sleep(for: .milliseconds(150)) // debounce
+            items = try await db?.itemRows(
+                purchaseId: selectedPurchase == 0 ? nil : selectedPurchase,
+                search: searchText, format: formatFilter,
+                publisher: publisherFilter, year: yearFilter) ?? []
+        } catch { /* cancelado por keystroke nova */ }
     }
 
     func importFile(_ url: URL) async {

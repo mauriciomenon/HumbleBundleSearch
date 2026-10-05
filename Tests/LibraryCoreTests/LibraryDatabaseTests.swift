@@ -83,4 +83,17 @@ import Testing
     #expect(downloads.map(\.format).sorted() == ["epub", "pdf"])
 
     #expect(try await lib.lastSync()?.purchasesSeen == 1)
+
+    // FTS + filtros
+    #expect(try await lib.itemRows(search: "Language").count == 1)
+    #expect(try await lib.itemRows(search: "O'Reilly").count == 1)
+    #expect(try await lib.itemRows(search: "zzzz").isEmpty)
+    #expect(try await lib.itemRows(format: "pdf").count == 1)
+    #expect(try await lib.itemRows(format: "mobi").isEmpty)
+    #expect(try await lib.itemRows(publisher: "O'Reilly Media").count == 1)
+    #expect(try await lib.itemRows(year: "2026").count == 1)
+    #expect(try await lib.itemRows(year: "1999").isEmpty)
+    #expect(try await lib.distinctFormats() == ["epub", "pdf"])
+    #expect(try await lib.distinctPublishers() == ["O'Reilly Media"])
+    #expect(try await lib.distinctYears() == ["2026"])
 }
