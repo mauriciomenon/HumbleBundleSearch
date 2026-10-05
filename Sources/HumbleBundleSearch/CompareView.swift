@@ -90,7 +90,10 @@ struct ReportRowView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
                 if row.ownedCopies > 0 {
-                    StatusChip(text: "TENHO ×\(row.ownedCopies)", color: .green)
+                    StatusChip(text: row.editionMismatch
+                                   ? "TENHO ed. antiga ×\(row.ownedCopies)"
+                                   : "TENHO ×\(row.ownedCopies)",
+                               color: row.editionMismatch ? .orange : .green)
                 } else if row.similarTitle != nil {
                     StatusChip(text: "PARECIDO", color: .orange)
                 } else {

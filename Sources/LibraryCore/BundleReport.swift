@@ -22,6 +22,8 @@ public struct BundleReportRow: Sendable, Identifiable {
     public var myPubDates: [String]
     /// melhor match fuzzy em outra obra (título, score) — só quando não tenho
     public var similarTitle: String?
+    /// match só via título-base (sem sufixo de edição) — tenho a obra, edição difere
+    public var editionMismatch = false
     /// obras com tokens de assunto em comum (não exatas, não fuzzy)
     public var relatedTitles: [String]
 }
@@ -178,19 +180,32 @@ extension LibraryDatabase {
 
         let allTitles = workRows.compactMap { $0["title"] as String? } + orphanNames
         return try entries.map { e in
-            let norm = Self.normalizeTitle(e.title)
+            let exact = Self.normalizeTitle(e.title)
+            // variantes sem sufixo de edição — "Handbook, 2nd Edition" casa
+            // com a obra "Handbook" que já tenho numa edição anterior
+            let norms = Set(Self.searchVariants(e.title).map(Self.normalizeTitle))
             var row = BundleReportRow(title: e.title, publisher: e.publisher,
                                       ownedCopies: 0, myPubDates: [],
                                       similarTitle: nil, relatedTitles: [])
+            var exactHit = false
 
-            for w in workRows where Self.normalizeTitle(w["title"] as String? ?? "") == norm {
+            for w in workRows {
+                let wnorm = Self.normalizeTitle(w["title"] as String? ?? "")
+                guard norms.contains(wnorm) else { continue }
+                exactHit = exactHit || wnorm == exact
                 let wid: Int64 = w["id"]
                 let (copies, dates) = try copiesAndDates(wid)
                 row.ownedCopies += copies
                 row.myPubDates += dates
             }
-            // item sem work ainda (não enriquecido), mesmo nome
-            row.ownedCopies += orphanNames.filter { Self.normalizeTitle($0) == norm }.count
+            // itens sem work ainda (não enriquecidos), mesmo nome
+            for o in orphanNames {
+                let onorm = Self.normalizeTitle(o)
+                guard norms.contains(onorm) else { continue }
+                exactHit = exactHit || onorm == exact
+                row.ownedCopies += 1
+            }
+            row.editionMismatch = row.ownedCopies > 0 && !exactHit
 
             if row.ownedCopies == 0 {
                 // fuzzy best-match

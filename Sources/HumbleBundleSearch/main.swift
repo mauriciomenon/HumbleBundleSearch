@@ -79,7 +79,8 @@ struct HumbleBundleSearchApp: App {
                         if row.ownedCopies > 0 {
                             let dates = row.myPubDates.isEmpty ? ""
                                 : " (suas edições: \(row.myPubDates.joined(separator: ", ")))"
-                            print("  TENHO ×\(row.ownedCopies)\(dates) — \(row.title)")
+                            let kind = row.editionMismatch ? "TENHO ed. antiga" : "TENHO"
+                            print("  \(kind) ×\(row.ownedCopies)\(dates) — \(row.title)")
                         } else if let sim = row.similarTitle {
                             print("  PARECIDO — \(row.title) ≈ \(sim)")
                         } else {

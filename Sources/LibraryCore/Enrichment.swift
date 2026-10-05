@@ -200,8 +200,9 @@ extension LibraryDatabase {
     /// Sufixos de edição ("Python Cookbook, 3E", "- Fourth Edition") afogam a
     /// busca — tenta o título original e depois a versão limpa.
     static func searchVariants(_ title: String) -> [String] {
+        // "Python Cookbook, 3E" | "- Fourth Edition" | " 1ed" | ", 2/e"
         let base = title.replacingOccurrences(
-            of: #"[,\-–—]\s*[^,\-–—]*(edition|\d+e)\s*$"#,
+            of: #"([,\-–—]\s*[^,\-–—]*(edition|\d+\s*/?\s*e(dition)?\.?)|\s+\d+\s*ed?\.?)\s*$"#,
             with: "", options: [.regularExpression, .caseInsensitive])
             .trimmingCharacters(in: .whitespaces)
         return base != title && base.count >= 4 ? [title, base] : [title]
