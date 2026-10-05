@@ -1,7 +1,9 @@
 #!/bin/bash
-# Instala launchd agent que roda `HumbleBundleSearch --sync` todo dia 09:00.
+# Instala launchd agent que roda `HumbleBundleSearch --sync` seguido de
+# `--enrich` todo dia 09:00 — sync traz compras novas, enrich aproveita a
+# quota diária do Google Books para cobrir itens sem edição.
 # Requer: ./Scripts/package_app.sh antes (precisa do binário do .app)
-#         e o cookie já salvo em Ajustes (⌘,) do app.
+#         e login no Safari (cookie lido do Cookies.binarycookies).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/HumbleBundleSearch.app/Contents/MacOS/HumbleBundleSearch"
@@ -16,7 +18,8 @@ cat > "$PLIST" <<EOF
 <plist version="1.0"><dict>
   <key>Label</key><string>com.menon.humblebundlesearch.sync</string>
   <key>ProgramArguments</key><array>
-    <string>$BIN</string><string>--sync</string>
+    <string>/bin/bash</string><string>-c</string>
+    <string>"$BIN" --sync &amp;&amp; "$BIN" --enrich</string>
   </array>
   <key>StartCalendarInterval</key><dict>
     <key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer>
@@ -28,5 +31,5 @@ EOF
 
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "instalado: sync diário 09:00 → $PLIST (log: $LOG)"
+echo "instalado: sync+enrich diário 09:00 → $PLIST (log: $LOG)"
 echo "remover:   launchctl bootout gui/$(id -u) '$PLIST'"

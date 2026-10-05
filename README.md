@@ -35,6 +35,8 @@ swift test                        # suíte de testes (in-memory)
 swift run HumbleBundleSearch --import ~/Downloads/humble-export.json
 swift run HumbleBundleSearch --enrich
 swift run HumbleBundleSearch --sync
+swift run HumbleBundleSearch --compare "https://www.humblebundle.com/books/…"
+swift run HumbleBundleSearch --shot    # PNGs da UI em /tmp/hbs-shots
 ```
 
 ## Importar do Humble
@@ -45,12 +47,13 @@ swift run HumbleBundleSearch --sync
 3. No app: **Importar…** → escolha o arquivo
 
 **Opção B — sync direto (M2/M3):**
-1. Safari → Web Inspector → Storage → Cookies → humblebundle.com →
-   copie o valor de `_simpleauth_sess`
-2. No app: **Ajustes (⌘,)** → cole o cookie → Salvar no Keychain
-3. Botão **Sincronizar** na toolbar (ou `--sync` no CLI)
+1. Faça login em humblebundle.com **no Safari** — pronto. O app lê o
+   `_simpleauth_sess` direto do `Cookies.binarycookies`, sem colar nada
+   (fallback: cole o cookie em Ajustes ⌘, se usa outro browser)
+2. Botão **Sincronizar** na toolbar (ou `--sync` no CLI)
 
-**Sync agendado** (M3 completo — diário às 09:00 via launchd):
+**Sync agendado** (M3 completo — diário às 09:00 via launchd, roda
+`--sync` + `--enrich`):
 
 ```bash
 ./Scripts/install_sync_agent.sh    # log em ~/Library/Logs/HumbleBundleSearch-sync.log
@@ -84,9 +87,10 @@ Sources/
     Stats.swift            # agregações p/ charts
     Fuzzy.swift            # matching por subsequência
     BundleReport.swift     # scraper + relatório "devo comprar?"
-    Keychain.swift         # cookie no Keychain
+    SafariCookies.swift    # lê _simpleauth_sess do Cookies.binarycookies
+    Keychain.swift         # cookie no Keychain (fallback p/ outros browsers)
   HumbleBundleSearch/   # SwiftUI (views, model, tema)
-Tests/LibraryCoreTests/ # 8 testes, DBs in-memory
+Tests/LibraryCoreTests/ # 10 testes, DBs in-memory
 ```
 
 Banco: `~/Library/Application Support/HumbleBundleSearch/library.sqlite`.
@@ -95,5 +99,7 @@ podem ser re-parseados sem re-fetch. Cada sync é auditado em `sync_runs`.
 
 ## Privacidade
 
-Tudo local. Cookie de sessão no Keychain, nunca no repo. `humble-export.json`
-e `*.sqlite` estão no `.gitignore` — nenhum dado real é versionado.
+Tudo local. O cookie de sessão é lido do arquivo de cookies do Safari
+(ou guardado no Keychain se colado à mão) — nunca no repo.
+`humble-export.json` e `*.sqlite` estão no `.gitignore` — nenhum dado
+real é versionado.
