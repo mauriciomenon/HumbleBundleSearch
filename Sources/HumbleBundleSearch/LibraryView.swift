@@ -358,11 +358,17 @@ struct ItemDetailContent: View {
                             MetaField(label: "ID remoto", value: row.machineName)
                         }
                     }
-                    if let link = extrasValue(row.extras, "url"), let url = URL(string: link) {
-                        Link(destination: url) {
-                            Label("Ver no Humble Bundle", systemImage: "link")
+                    if let link = extrasValue(row.extras, "url"),
+                       let url = URL(string: link), url.scheme?.hasPrefix("http") == true,
+                       let host = url.host?.replacingOccurrences(of: "www.", with: "") {
+                        Button {
+                            NSWorkspace.shared.open(url)
+                        } label: {
+                            Label("Ver em \(host)", systemImage: "arrow.up.right.square")
                                 .font(.callout)
                         }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Palette.accent)
                         .padding(.top, 4)
                     }
                 }
