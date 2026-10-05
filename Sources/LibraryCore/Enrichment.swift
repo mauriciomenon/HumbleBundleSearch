@@ -50,6 +50,10 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
     public var coverURL: URL? {
         (extrasDict?["cover"] as? String).flatMap(URL.init(string:))
     }
+    /// Edição mínima criada do payload da loja — pendente de enrich.
+    public var isSkeleton: Bool {
+        (extrasDict?["skeleton"] as? Int) == 1
+    }
     /// Sumário (table of contents) — populado pelo OpenLibrary.
     public var toc: [String] {
         (extrasDict?["toc"] as? [Any])?.compactMap {

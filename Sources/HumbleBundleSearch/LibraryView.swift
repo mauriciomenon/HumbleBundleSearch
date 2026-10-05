@@ -346,6 +346,11 @@ struct ItemDetailContent: View {
                     if edition == nil {
                         Text("Sem metadados — rode Enriquecer")
                             .font(.caption).foregroundStyle(.secondary)
+                    } else if edition?.isSkeleton == true {
+                        Label("Metadados pendentes — a sincronização diária "
+                              + "completa quando a fonte externa permitir",
+                              systemImage: "clock.arrow.circlepath")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
 
