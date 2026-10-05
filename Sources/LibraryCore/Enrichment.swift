@@ -299,9 +299,10 @@ extension LibraryDatabase {
     public func enrichAll() async throws -> (r: EnrichResult, covers: Int, openLibrary: Int) {
         let r = try await enrichMissing()
         _ = try createSkeletalEditions()
+        _ = try await backfillItemIcons()
         _ = try await backfillEditionISBNs()
         _ = try await upgradeSkeletalEditions()
-        let covers = try backfillCovers()
+        let covers = try backfillCovers() + (await prefetchCovers())
         let ol = try await enrichOpenLibrary()
         return (r, covers, ol)
     }
@@ -330,9 +331,13 @@ extension LibraryDatabase {
             let isbn = Self.isbnInExtras(first.extras)
             let workId = try upsertWork(title: first.remoteName, subtitle: nil,
                                         language: nil, description: nil)
-            let extras = (try? JSONSerialization.data(withJSONObject: [
-                "source": "humble_payload", "skeleton": 1,
-            ])).flatMap { String(data: $0, encoding: .utf8) }
+            var extrasDict: [String: Any] = ["source": "humble_payload",
+                                             "skeleton": 1]
+            if let icon = Self.iconInExtras(first.extras) {
+                extrasDict["cover"] = icon // capa oficial do payload Humble
+            }
+            let extras = (try? JSONSerialization.data(withJSONObject: extrasDict))
+                .flatMap { String(data: $0, encoding: .utf8) }
             let eid: Int64
             if let existing = try editionId(workId: workId, isbn13: isbn,
                                             isbn10: nil, publisher: payee,
@@ -352,6 +357,58 @@ extension LibraryDatabase {
             created += 1
         }
         return created
+    }
+
+    /// O payload Humble traz icon (capa no CDN hb.imgix.net) por subproduto —
+    /// propaga pros items e pra editions sem cover. Sem API externa.
+    @discardableResult
+    public func backfillItemIcons() async throws -> Int {
+        let payloads: [(Int64, String)] = try await db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT id, remote_payload FROM purchases
+                WHERE remote_payload IS NOT NULL
+                """).map { ($0["id"], $0["remote_payload"]) }
+        }
+        var updated = 0
+        for (pid, raw) in payloads {
+            guard let obj = try? JSONSerialization.jsonObject(
+                      with: Data(raw.utf8)) as? [String: Any],
+                  let subs = obj["subproducts"] as? [[String: Any]]
+            else { continue }
+            for sub in subs {
+                guard let machine = sub["machine_name"] as? String,
+                      let icon = sub["icon"] as? String, !icon.isEmpty
+                else { continue }
+                updated += try await db.write { d in
+                    try d.execute(sql: """
+                        UPDATE items SET extras =
+                          json_set(COALESCE(extras,'{}'),'$.icon',?)
+                        WHERE purchase_id=? AND machine_name=?
+                        """, arguments: [icon, pid, machine])
+                    try d.execute(sql: """
+                        UPDATE editions SET extras =
+                          json_set(COALESCE(extras,'{}'),'$.cover',?)
+                        WHERE id IN (
+                            SELECT edition_id FROM items
+                            WHERE purchase_id=? AND machine_name=?
+                              AND edition_id IS NOT NULL)
+                          AND COALESCE(json_extract(COALESCE(extras,'{}'),
+                                       '$.cover'),'') = ''
+                        """, arguments: [icon, pid, machine])
+                    return Int(d.changesCount)
+                }
+            }
+        }
+        return updated
+    }
+
+    /// Capa oficial (icon) do item nos extras do payload Humble.
+    static func iconInExtras(_ extras: String?) -> String? {
+        guard let extras,
+              let obj = try? JSONSerialization.jsonObject(with: Data(extras.utf8))
+                as? [String: Any],
+              let icon = obj["icon"] as? String, !icon.isEmpty else { return nil }
+        return icon
     }
 
     /// Editora do item nos extras do payload Humble.

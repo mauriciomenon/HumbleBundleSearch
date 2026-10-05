@@ -1,5 +1,5 @@
-import CryptoKit
 import SwiftUI
+import LibraryCore
 
 /// Design tokens + componentes visuais compartilhados.
 /// Nativo apenas — fonte rounded do sistema, gradientes e materials;
@@ -56,38 +56,21 @@ struct BookBadge: View {
     }
 }
 
-/// Cache em disco de capas — AsyncImage re-baixava a cada scroll.
-enum CoverCache {
-    private static var dir: URL {
-        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("HumbleBundleSearch/covers", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
-
-    private static func file(for url: URL) -> URL {
-        let name = Insecure.MD5.hash(data: Data(url.absoluteString.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        return dir.appendingPathComponent(name)
-    }
-
-    static func cached(_ url: URL) -> NSImage? {
-        guard let data = try? Data(contentsOf: file(for: url)) else { return nil }
-        return NSImage(data: data)
-    }
-
-    static func store(_ data: Data, for url: URL) {
-        try? data.write(to: file(for: url))
-    }
-}
-
-/// Capa real via URL (Google Books / OpenLibrary) com BookBadge de fallback.
-/// Baixa uma vez e cacheia em disco; `.task(id:)` lida com reuso de célula.
+/// Capa real via URL com BookBadge de fallback. O cache em disco
+/// (CoverStore, LibraryCore) é preenchido em massa pelo enrich; aqui só
+/// lemos — se faltar, baixa uma vez como fallback.
 struct CoverBadge: View {
     let cover: URL?
     let format: String
     var size: CGFloat = 34
     @State private var image: NSImage?
+
+    init(cover: URL?, format: String, size: CGFloat = 34) {
+        self.cover = cover; self.format = format; self.size = size
+        // cache hit é síncrono — sem flash de fallback nem no ImageRenderer
+        _image = State(wrappedValue: cover
+            .flatMap(CoverStore.cached).flatMap { NSImage(data: $0) })
+    }
 
     var body: some View {
         Group {
@@ -103,10 +86,13 @@ struct CoverBadge: View {
         .task(id: cover) {
             image = nil
             guard let cover else { return }
-            if let hit = CoverCache.cached(cover) { image = hit; return }
+            if let hit = CoverStore.cached(cover) {
+                image = NSImage(data: hit)
+                return
+            }
             guard let (data, _) = try? await URLSession.shared.data(from: cover),
                   let ni = NSImage(data: data) else { return }
-            CoverCache.store(data, for: cover)
+            CoverStore.store(data, for: cover)
             image = ni
         }
     }

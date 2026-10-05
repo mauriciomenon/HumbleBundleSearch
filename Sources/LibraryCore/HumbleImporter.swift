@@ -27,6 +27,7 @@ private struct HumbleOrder: Decodable {
         var machineName: String?
         var humanName: String?
         var url: String?
+        var icon: String?
         var payee: Payee?
         var downloads: [DownloadGroup]?
 
@@ -154,6 +155,7 @@ extension LibraryDatabase {
                 var extras: [String: String] = [:]
                 if let payee = sub.payee?.humanName { extras["payee"] = payee }
                 if let url = sub.url { extras["url"] = url }
+                if let icon = sub.icon { extras["icon"] = icon }
                 let extrasJSON = extras.isEmpty ? nil
                     : (try? JSONSerialization.data(withJSONObject: extras))
                         .flatMap { String(data: $0, encoding: .utf8) }
