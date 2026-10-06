@@ -64,6 +64,8 @@ final class LibraryModel {
     var authorFilter: String?
     var storeFilter: String?
     var sortMode: LibraryDatabase.ItemSort = .title
+    /// Ordenação da lista de bundles na sidebar (nome/data de compra).
+    var purchaseSort: LibraryDatabase.PurchaseSort = .recent
     var pendingOnly = false
     var dupOnly = false
     var selection: SidebarSel = .all
@@ -78,7 +80,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)"
+        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(purchaseSort.rawValue)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -101,7 +103,7 @@ final class LibraryModel {
                   let db = try? LibraryDatabase(path: url.path) else { return }
             self.db = db
         }
-        purchases = (try? await db?.purchaseRows()) ?? []
+        purchases = (try? await db?.purchaseRows(sort: purchaseSort)) ?? []
         works = (try? await db?.workRows()) ?? []
         formats = (try? await db?.distinctFormats()) ?? []
         publishers = (try? await db?.distinctPublishers()) ?? []
@@ -119,6 +121,7 @@ final class LibraryModel {
         do {
             try await Task.sleep(for: .milliseconds(150)) // debounce
             pendingCount = (try await db?.pendingCount()) ?? 0
+            purchases = (try? await db?.purchaseRows(sort: purchaseSort)) ?? purchases
             switch selection {
             case .works:
                 var rows = (try await db?.workRows(

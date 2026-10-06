@@ -25,26 +25,27 @@ func rounded(_ style: Font.TextStyle, weight: Font.Weight = .semibold) -> Font {
     .system(style, design: .rounded, weight: weight)
 }
 
-/// Badge colorido de formato de arquivo.
+/// Badge de formato — monocromático no accent do tema (laranja): a cor
+/// por formato competia com a identidade visual na lista da biblioteca.
 struct FormatChip: View {
     let format: String
     var body: some View {
         Text(format.uppercased())
             .font(rounded(.caption2, weight: .bold))
             .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Palette.format(format).opacity(0.16), in: .capsule)
-            .foregroundStyle(Palette.format(format))
+            .background(Palette.accent.opacity(0.16), in: .capsule)
+            .foregroundStyle(Palette.accent)
     }
 }
 
-/// "Capa" simbólica — retângulo com gradiente da cor do formato + glifo.
+/// "Capa" simbólica — retângulo com gradiente do accent + glifo.
 struct BookBadge: View {
     let format: String
     var size: CGFloat = 34
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.22)
-            .fill(LinearGradient(colors: [Palette.format(format),
-                                          Palette.format(format).opacity(0.55)],
+            .fill(LinearGradient(colors: [Palette.accent,
+                                          Palette.accent.opacity(0.55)],
                                  startPoint: .topLeading, endPoint: .bottomTrailing))
             .frame(width: size, height: size * 1.35)
             .overlay {
@@ -52,7 +53,34 @@ struct BookBadge: View {
                     .font(.system(size: size * 0.42))
                     .foregroundStyle(.white.opacity(0.95))
             }
-            .shadow(color: Palette.format(format).opacity(0.35), radius: 3, y: 2)
+            .shadow(color: Palette.accent.opacity(0.35), radius: 3, y: 2)
+    }
+}
+
+/// Passo de fonte da UI: 0 = tamanho padrão atual (.large), ±1/±2 sobe ou
+/// desce uma categoria de Dynamic Type — todas as fontes do app são
+/// estilos dinâmicos (.system(style)), então um só ambiente escala tudo.
+func uiSizeCategory(_ step: Int) -> ContentSizeCategory {
+    switch step {
+    case -2: .small
+    case -1: .medium
+    case 1: .extraLarge
+    case 2...: .extraExtraLarge
+    default: .large
+    }
+}
+
+/// Itens "Aumentar / Diminuir / Tamanho padrão" — encaixe nos menus "…"
+/// dos cards e no menu Filtros.
+struct FontSizeMenuItems: View {
+    @AppStorage("uiFontSize") var step = 0
+    var body: some View {
+        Button("Aumentar fonte") { step = min(2, step + 1) }
+            .disabled(step >= 2)
+        Button("Diminuir fonte") { step = max(-2, step - 1) }
+            .disabled(step <= -2)
+        Button("Tamanho padrão") { step = 0 }
+            .disabled(step == 0)
     }
 }
 

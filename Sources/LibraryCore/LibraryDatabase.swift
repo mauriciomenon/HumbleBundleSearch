@@ -273,15 +273,20 @@ public actor LibraryDatabase {
         try db.read { d in try Purchase.order(Column("purchased_at").desc).fetchAll(d) }
     }
 
-    public func purchaseRows() throws -> [PurchaseRow] {
-        try db.read { d in
+    public enum PurchaseSort: String, Sendable {
+        case recent, title
+    }
+
+    public func purchaseRows(sort: PurchaseSort = .recent) throws -> [PurchaseRow] {
+        let order = sort == .title ? "p.title" : "p.purchased_at DESC"
+        return try db.read { d in
             try PurchaseRow.fetchAll(d, sql: """
                 SELECT p.id, p.title, p.purchased_at, p.total_cents, p.currency,
                        s.name AS store,
                        (SELECT COUNT(*) FROM items i WHERE i.purchase_id = p.id) AS item_count
                 FROM purchases p
                 LEFT JOIN stores s ON s.id = p.store_id
-                ORDER BY p.purchased_at DESC
+                ORDER BY \(order)
                 """)
         }
     }
@@ -367,7 +372,7 @@ public actor LibraryDatabase {
     }
 
     public enum ItemSort: String, Sendable {
-        case title, recent, publisher, copies
+        case title, author, publisher, pubYear, recent, copies
     }
 
     /// Filtro de editora é pelo nome CANÔNICO — o picker e as barras de
@@ -462,6 +467,13 @@ public actor LibraryDatabase {
             switch sort {
             case .title:
                 sql += " ORDER BY display_title"
+            case .author:
+                sql += " ORDER BY authors IS NULL, authors, display_title"
+            case .pubYear:
+                sql += """
+                     ORDER BY substr(ed.pub_date,1,4) IS NULL,
+                         substr(ed.pub_date,1,4) DESC, display_title
+                    """
             case .recent:
                 sql += " ORDER BY p.purchased_at DESC, display_title"
             case .publisher:

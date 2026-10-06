@@ -9,6 +9,15 @@ private func extrasValue(_ extras: String?, _ key: String) -> String? {
     return dict[key]
 }
 
+/// Largura medida de cada coluna pra persistir entre sessões.
+private struct ColWidthKey: PreferenceKey {
+    static let defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat],
+                       nextValue: () -> [String: CGFloat]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 struct LibraryView: View {
     @Bindable var model: LibraryModel
     @State private var selectedItems: Set<Int64> = []
@@ -18,6 +27,12 @@ struct LibraryView: View {
     @State private var showImporter = false
     @State private var showAddBook = false
     @State private var deleteConfirm: PurchaseRow?
+    // 0 = padrão atual; ±1/±2 = um passo de Dynamic Type por vez
+    @AppStorage("uiFontSize") private var fontStep = 0
+    // proporção das colunas persistida; 0 = usar o ideal de fábrica
+    @AppStorage("colSidebarW") private var colSidebarW = 0.0
+    @AppStorage("colMiddleW") private var colMiddleW = 0.0
+    @State private var colResetID = 0 // remonta o split ao restaurar
 
     var body: some View {
         Group {
@@ -43,11 +58,20 @@ struct LibraryView: View {
                 } detail: {
                     // HSplitView NÃO persiste largura como a coluna content:
                     // do NavigationSplitView (que restaurava ~330px e ignorava
-                    // o ideal/min). Aqui o frame manda: meio nunca < 560.
+                    // o ideal/min). Aqui o frame manda: meio nunca < 480.
+                    // A largura medida vai pro AppStorage — ideal restaura
+                    // na próxima sessão sem travar o divisor.
                     HSplitView {
                         middleColumn
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .frame(minWidth: 480, idealWidth: 560, maxWidth: 760)
+                            .frame(minWidth: 480,
+                                   idealWidth: colMiddleW > 0 ? colMiddleW : 504,
+                                   maxWidth: 760)
+                            .background(GeometryReader { g in
+                                Color.clear.preference(
+                                    key: ColWidthKey.self,
+                                    value: ["middle": g.size.width])
+                            })
                         detailColumn
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minWidth: 380)
@@ -116,9 +140,17 @@ struct LibraryView: View {
                     Divider()
                     Picker("Ordenar por", selection: $model.sortMode) {
                         Text("Título").tag(LibraryDatabase.ItemSort.title)
-                        Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
+                        Text("Autor").tag(LibraryDatabase.ItemSort.author)
                         Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
+                        Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
+                        Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
                         Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
+                    }
+                    Divider()
+                    Menu("Tamanho da fonte") { FontSizeMenuItems() }
+                    Button("Restaurar proporção de colunas") {
+                        colSidebarW = 0; colMiddleW = 0
+                        colResetID += 1
                     }
                 } label: {
                     Label("Filtros", systemImage: "line.3.horizontal.decrease.circle")
@@ -206,6 +238,11 @@ struct LibraryView: View {
         } message: {
             Text(model.alertMessage ?? "")
         }
+        .environment(\.sizeCategory, uiSizeCategory(fontStep))
+        .onPreferenceChange(ColWidthKey.self) { widths in
+            if let w = widths["middle"], w > 0 { colMiddleW = w }
+            if let w = widths["sidebar"], w > 0 { colSidebarW = w }
+        }
     }
     /// Clique numa barra das estatísticas → aplica o filtro e volta pra lista.
     private func applyStatFilter(_ f: StatFilter) {
@@ -270,13 +307,46 @@ struct LibraryView: View {
                         }
                 }
             } header: {
-                Label("Bundles", systemImage: "shippingbox.fill")
-                    .font(rounded(.caption, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
+                // separador marcante + ordenação — o bloco de navegação
+                // (Biblioteca) fica separado das compras reais por uma
+                // régua no accent do tema
+                VStack(alignment: .leading, spacing: 6) {
+                    Rectangle()
+                        .fill(Palette.accent.opacity(0.35))
+                        .frame(height: 2)
+                        .frame(maxWidth: .infinity)
+                    HStack {
+                        Label("Bundles", systemImage: "shippingbox.fill")
+                            .font(rounded(.caption, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        Spacer()
+                        Menu {
+                            Picker("Ordenar bundles", selection: $model.purchaseSort) {
+                                Text("Compra recente")
+                                    .tag(LibraryDatabase.PurchaseSort.recent)
+                                Text("Nome")
+                                    .tag(LibraryDatabase.PurchaseSort.title)
+                            }
+                            .pickerStyle(.inline)
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+                }
+                .padding(.top, 8)
             }
         }
-        .navigationSplitViewColumnWidth(min: 270, ideal: 340, max: 460)
+        .navigationSplitViewColumnWidth(min: 270,
+            ideal: colSidebarW > 0 ? colSidebarW : 374, max: 460)
+        .background(GeometryReader { g in
+            Color.clear.preference(key: ColWidthKey.self,
+                                   value: ["sidebar": g.size.width])
+        })
+        .id(colResetID) // "Restaurar proporção" remonta e aplica o ideal
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 if model.sessionExpired {
@@ -395,24 +465,19 @@ struct LibraryView: View {
                     ContentUnavailableView.search(text: model.searchText)
                 }
             }
-        } else {
-            VStack(spacing: 0) {
-                // bundle selecionado → a lista do meio É o bundle
-                if case .purchase(let pid) = model.selection,
-                   let p = model.purchases.first(where: { $0.id == pid }) {
-                    HStack {
-                        Text(p.title)
-                            .font(rounded(.subheadline, weight: .semibold))
-                            .lineLimit(1)
-                        Spacer()
-                        Text("\(model.items.count) livros")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.bar)
-                    Divider()
+        } else if case .purchase(let pid) = model.selection,
+                  let p = model.purchases.first(where: { $0.id == pid }) {
+            // bundle selecionado → o meio mostra a ficha do bundle (capas,
+            // meta, formatos, livros); clicar num livro abre na direita
+            ScrollView {
+                PurchaseDetailContent(purchase: p, items: model.items) { id in
+                    selectedItems = [id]
                 }
-                List(model.items, selection: $selectedItems) { row in
+                .padding()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List(model.items, selection: $selectedItems) { row in
                 ItemRowView(row: row)
                     .tag(row.id)
                     .contextMenu {
@@ -439,7 +504,6 @@ struct LibraryView: View {
                                   systemImage: "trash")
                         }
                     }
-                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onKeyPress(.delete) {
@@ -459,6 +523,14 @@ struct LibraryView: View {
         }
     }
 
+    /// Item efetivo no detalhe: o clicado, ou — com bundle selecionado —
+    /// o primeiro livro da lista (o meio já mostra a ficha do bundle).
+    private var effectiveItemSelection: Int64? {
+        if let id = selectedItems.sorted().first { return id }
+        if case .purchase = model.selection { return model.items.first?.id }
+        return nil
+    }
+
     @ViewBuilder
     private var detailColumn: some View {
         if model.selection == .works {
@@ -474,7 +546,7 @@ struct LibraryView: View {
                 ContentUnavailableView("Selecione uma obra",
                                        systemImage: "square.on.square")
             }
-        } else if let id = selectedItems.sorted().first,
+        } else if let id = effectiveItemSelection,
                   let row = model.items.first(where: { $0.id == id }) {
             ItemDetailView(row: row, model: model,
                            onShowWork: { wid in
@@ -493,8 +565,6 @@ struct LibraryView: View {
         } else if case .purchase(let pid) = model.selection,
                   let p = model.purchases.first(where: { $0.id == pid }) {
             PurchaseDetailView(purchase: p, items: model.items) {
-                model.clearFilters()
-                model.selection = .all
                 selectedItems = [$0]
             }
         } else if (model.stats?.totalItems ?? 0) == 0 {
@@ -830,6 +900,8 @@ struct ItemDetailContent: View {
                                 Label("Editar metadados…",
                                       systemImage: "pencil")
                             }
+                            Divider()
+                            FontSizeMenuItems()
                         } label: {
                             Image(systemName: "ellipsis.circle")
                                 .foregroundStyle(.secondary)
@@ -981,6 +1053,8 @@ struct ItemDetailContent: View {
                                               systemImage: "folder.badge.gearshape")
                                     }
                                 }
+                                Divider()
+                                FontSizeMenuItems()
                             } label: {
                                 Image(systemName: "ellipsis.circle")
                                     .foregroundStyle(.secondary)

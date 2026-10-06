@@ -1073,3 +1073,54 @@ import Testing
     }
     #expect(again == 0)
 }
+
+@Test func sortModesCoverAuthorPubYearAndPurchases() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    // bundles com títulos/datas cruzados: Z é o mais antigo, A o mais novo
+    let pOld = try await lib.upsertPurchase(Purchase(
+        storeId: s, remoteKey: "old", title: "Zulu Bundle",
+        purchasedAt: "2020-01-01T00:00:00Z"))
+    let pNew = try await lib.upsertPurchase(Purchase(
+        storeId: s, remoteKey: "new", title: "Alpha Bundle",
+        purchasedAt: "2024-01-01T00:00:00Z"))
+
+    _ = try await lib.upsertItem(Item(purchaseId: pOld, remoteName: "AAA", machineName: "a"))
+    _ = try await lib.upsertItem(Item(purchaseId: pNew, remoteName: "ZZZ", machineName: "z"))
+
+    try await lib.enrichMissing { title in
+        var d = EditionDraft()
+        d.title = title
+        if title == "AAA" {
+            d.authors = ["Zoe Last"]; d.publisher = "Zed"; d.pubDate = "2024"
+        } else {
+            d.authors = ["Amy First"]; d.publisher = "Aye"; d.pubDate = "1999"
+        }
+        return d
+    }
+
+    // por autor: Amy antes de Zoe
+    let byAuthor = try await lib.itemRows(sort: .author)
+    #expect(byAuthor.map(\.remoteName) == ["ZZZ", "AAA"])
+    // por ano de publicação: 2024 antes de 1999 (mais recente primeiro)
+    let byYear = try await lib.itemRows(sort: .pubYear)
+    #expect(byYear.map(\.remoteName) == ["AAA", "ZZZ"])
+
+    // obras seguem as mesmas chaves
+    let wAuthor = try await lib.workRows(sort: .author)
+    #expect(wAuthor.map(\.title) == ["ZZZ", "AAA"])
+    let wYear = try await lib.workRows(sort: .pubYear)
+    #expect(wYear.map(\.title) == ["AAA", "ZZZ"])
+
+    // bundles: padrão é compra recente; "nome" ordena por título
+    let recent = try await lib.purchaseRows()
+    #expect(recent.map(\.title) == ["Alpha Bundle", "Zulu Bundle"])
+    let byTitle = try await lib.purchaseRows(sort: .title)
+    #expect(byTitle.map(\.title) == ["Alpha Bundle", "Zulu Bundle"])
+    // ...e com nomes invertidos ainda é ordem alfabética, não cronológica
+    _ = try await lib.upsertPurchase(Purchase(
+        storeId: s, remoteKey: "mid", title: "Beta Bundle",
+        purchasedAt: "2022-01-01T00:00:00Z"))
+    #expect(try await lib.purchaseRows(sort: .title).map(\.title)
+        == ["Alpha Bundle", "Beta Bundle", "Zulu Bundle"])
+}

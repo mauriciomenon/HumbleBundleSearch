@@ -111,6 +111,13 @@ extension LibraryDatabase {
             switch sort {
             case .title:
                 sql += " ORDER BY w.title"
+            case .author:
+                sql += " ORDER BY authors IS NULL, authors, w.title"
+            case .pubYear:
+                sql += """
+                     ORDER BY MIN(substr(e.pub_date,1,4)) IS NULL,
+                         MIN(substr(e.pub_date,1,4)) DESC, w.title
+                    """
             case .recent:
                 sql += " ORDER BY MAX(p.purchased_at) DESC, w.title"
             case .publisher:
