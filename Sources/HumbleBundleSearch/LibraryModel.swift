@@ -101,7 +101,7 @@ final class LibraryModel {
                     purchaseId: selectedPurchaseId,
                     search: fuzzy ? "" : searchText, format: formatFilter,
                     publisher: publisherFilter, year: yearFilter,
-                    store: storeFilter, unlinkedOnly: pendingOnly,
+                    store: storeFilter, pendingOnly: pendingOnly,
                     sort: sortMode) ?? []
                 if fuzzy {
                     rows = rows
@@ -233,6 +233,20 @@ final class LibraryModel {
             alertMessage = "Enriquecer falhou: \(error.localizedDescription)"
             return false
         }
+    }
+
+    /// Re-enriquece os itens selecionados que ainda são pendentes.
+    func enrichItems(_ ids: Set<Int64>) async {
+        isBusy = true
+        var ok = 0
+        for id in ids {
+            if (try? await db?.enrichItem(id)) == true { ok += 1 }
+        }
+        await load()
+        isBusy = false
+        alertMessage = ok == 0
+            ? "Sem resultados — as fontes externas não indexaram estes títulos."
+            : "Enriquecimento: \(ok)/\(ids.count) itens atualizados."
     }
 
     func setCover(_ editionId: Int64, imageData: Data) async {

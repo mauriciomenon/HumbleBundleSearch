@@ -93,6 +93,8 @@ public struct ItemRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var displayTitle: String?
     public var authors: String?
     public var store: String?
+    /// Sem edição ou edição esquelética — candidato a "Tentar de novo".
+    public var needsEnrich: Int
 }
 
 public struct Work: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
@@ -356,7 +358,7 @@ public actor LibraryDatabase {
     public func itemRows(purchaseId: Int64? = nil, search: String = "",
                          format: String? = nil, publisher: String? = nil,
                          year: String? = nil, store: String? = nil,
-                         unlinkedOnly: Bool = false,
+                         pendingOnly: Bool = false,
                          sort: ItemSort = .title) throws -> [ItemRow] {
         try db.read { d in
             var sql = """
@@ -367,7 +369,10 @@ public actor LibraryDatabase {
                        COALESCE(wk.title, i.remote_name) AS display_title,
                        (SELECT GROUP_CONCAT(a.name, '; ') FROM work_authors wa
                           JOIN authors a ON a.id = wa.author_id
-                          WHERE wa.work_id = ed.work_id) AS authors
+                          WHERE wa.work_id = ed.work_id) AS authors,
+                       CASE WHEN ed.id IS NULL
+                            OR json_extract(ed.extras,'$.skeleton') = 1
+                            THEN 1 ELSE 0 END AS needs_enrich
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
                 LEFT JOIN stores s ON s.id = p.store_id
@@ -398,8 +403,11 @@ public actor LibraryDatabase {
                 conds.append("s.name = ?")
                 args.append(store)
             }
-            if unlinkedOnly {
-                conds.append("i.edition_id IS NULL")
+            if pendingOnly {
+                conds.append("""
+                    (i.edition_id IS NULL
+                     OR json_extract(ed.extras,'$.skeleton') = 1)
+                    """)
             }
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
             sql += " GROUP BY i.id"

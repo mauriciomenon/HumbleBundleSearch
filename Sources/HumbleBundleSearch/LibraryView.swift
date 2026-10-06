@@ -327,12 +327,26 @@ struct LibraryView: View {
                 ItemRowView(row: row)
                     .tag(row.id)
                     .contextMenu {
+                        let effective = selectedItems.contains(row.id)
+                            ? selectedItems : [row.id]
+                        let retryable = model.items
+                            .filter { effective.contains($0.id) && $0.needsEnrich == 1 }
+                            .map(\.id)
+                        if !retryable.isEmpty {
+                            Button {
+                                Task { await model.enrichItems(Set(retryable)) }
+                            } label: {
+                                Label(retryable.count > 1
+                                      ? "Tentar enriquecer \(retryable.count) itens"
+                                      : "Tentar enriquecer",
+                                      systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
                         Button(role: .destructive) {
-                            deleteItemsConfirm = selectedItems.contains(row.id)
-                                ? selectedItems : [row.id]
+                            deleteItemsConfirm = effective
                         } label: {
-                            Label(selectedItems.contains(row.id) && selectedItems.count > 1
-                                  ? "Apagar \(selectedItems.count) itens" : "Apagar item",
+                            Label(effective.count > 1
+                                  ? "Apagar \(effective.count) itens" : "Apagar item",
                                   systemImage: "trash")
                         }
                     }
