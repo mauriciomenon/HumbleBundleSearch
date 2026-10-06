@@ -370,7 +370,7 @@ struct LibraryView: View {
             }
         } else if let id = selectedItems.sorted().first,
                   let row = model.items.first(where: { $0.id == id }) {
-            ItemDetailView(row: row, db: model.db,
+            ItemDetailView(row: row, model: model,
                            onShowWork: { wid in
                                model.selection = .works
                                selectedWorks = [wid]
@@ -581,6 +581,7 @@ struct ItemDetailContent: View {
     var siblings: [CopyRow] = []
     var onShowWork: ((Int64) -> Void)? = nil
     var onSelectItem: ((Int64) -> Void)? = nil
+    var onEditEdition: (() -> Void)? = nil
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -652,6 +653,16 @@ struct ItemDetailContent: View {
                               + "completa quando a fonte externa permitir",
                               systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if edition != nil, let onEditEdition {
+                        Button {
+                            onEditEdition()
+                        } label: {
+                            Label("Editar metadados…", systemImage: "pencil")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                        .padding(.top, 2)
                     }
                 }
 
@@ -765,21 +776,37 @@ struct ItemDetailContent: View {
 
 struct ItemDetailView: View {
     let row: ItemRow
-    let db: LibraryDatabase?
+    var model: LibraryModel
     var onShowWork: ((Int64) -> Void)? = nil
     var onSelectItem: ((Int64) -> Void)? = nil
     @State private var downloads: [Download] = []
     @State private var edition: EditionInfo?
     @State private var siblings: [CopyRow] = []
+    @State private var editEdition = false
 
     var body: some View {
         ScrollView {
             ItemDetailContent(row: row, downloads: downloads, edition: edition,
                               siblings: siblings,
-                              onShowWork: onShowWork, onSelectItem: onSelectItem)
+                              onShowWork: onShowWork, onSelectItem: onSelectItem,
+                              onEditEdition: { editEdition = true })
                 .padding()
         }
+        .sheet(isPresented: $editEdition) {
+            if let e = edition {
+                EditEditionSheet(edition: e) { pub, date, i13, i10, pg, pl, lang, kd in
+                    Task {
+                        await model.updateEdition(
+                            e.id ?? 0, publisher: pub, pubDate: date,
+                            isbn13: i13, isbn10: i10, pages: pg,
+                            place: pl, language: lang, kind: kd)
+                        edition = try? await model.db?.editionInfo(itemId: row.id)
+                    }
+                }
+            }
+        }
         .task(id: row.id) {
+            let db = model.db
             downloads = (try? await db?.downloads(itemId: row.id)) ?? []
             edition = try? await db?.editionInfo(itemId: row.id)
             if let wid = edition?.workId {
@@ -788,6 +815,97 @@ struct ItemDetailView: View {
             } else {
                 siblings = []
             }
+        }
+    }
+}
+
+/// Sheet de edição manual dos metadados da edição.
+struct EditEditionSheet: View {
+    let edition: EditionInfo
+    var onSave: (String, String, String, String, Int?, String, String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var publisher = ""
+    @State private var pubDate = ""
+    @State private var isbn13 = ""
+    @State private var isbn10 = ""
+    @State private var pages = ""
+    @State private var place = ""
+    @State private var language = ""
+    @State private var kind = "digital"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Editar edição")
+                .font(rounded(.title3, weight: .bold))
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    Text("Editora").foregroundStyle(.secondary)
+                    TextField("", text: $publisher).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Publicação").foregroundStyle(.secondary)
+                    TextField("2024 ou 2024-03", text: $pubDate)
+                        .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("ISBN-13").foregroundStyle(.secondary)
+                    TextField("", text: $isbn13).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("ISBN-10").foregroundStyle(.secondary)
+                    TextField("", text: $isbn10).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Páginas").foregroundStyle(.secondary)
+                    TextField("", text: $pages).textFieldStyle(.roundedBorder)
+                        .frame(width: 90)
+                }
+                GridRow {
+                    Text("Local").foregroundStyle(.secondary)
+                    TextField("Nova York…", text: $place)
+                        .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Idioma").foregroundStyle(.secondary)
+                    TextField("eng, por…", text: $language)
+                        .textFieldStyle(.roundedBorder).frame(width: 90)
+                }
+                GridRow {
+                    Text("Tipo").foregroundStyle(.secondary)
+                    Picker("", selection: $kind) {
+                        Text("Digital").tag("digital")
+                        Text("Físico").tag("print")
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            Text("Campos vazios viram em branco. Vale pra corrigir metadados "
+                 + "errados vindos da fonte externa.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Salvar") {
+                    onSave(publisher, pubDate, isbn13, isbn10,
+                           Int(pages), place, language, kind)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent).tint(Palette.accent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        .frame(width: 400)
+        .onAppear {
+            publisher = edition.publisher ?? ""
+            pubDate = edition.pubDate ?? ""
+            isbn13 = edition.isbn13 ?? ""
+            isbn10 = edition.isbn10 ?? ""
+            pages = edition.pages.map(String.init) ?? ""
+            place = edition.place ?? ""
+            language = edition.language ?? ""
+            kind = edition.kind == "print" ? "print" : "digital"
         }
     }
 }

@@ -30,6 +30,7 @@ public struct EnrichResult: Sendable {
 /// Linha para exibição no detalhe: edition + work + autores concatenados.
 public struct EditionInfo: Decodable, FetchableRecord, Sendable {
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public var id: Int64?
     public var workId: Int64?
     public var workTitle: String?
     public var subtitle: String?
@@ -698,7 +699,7 @@ extension LibraryDatabase {
     public func editionInfo(itemId: Int64) throws -> EditionInfo? {
         try db.read { d in
             try EditionInfo.fetchOne(d, sql: """
-                SELECT e.work_id, w.title AS work_title, w.subtitle,
+                SELECT e.id, e.work_id, w.title AS work_title, w.subtitle,
                        (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = w.id) AS authors,
@@ -710,6 +711,23 @@ extension LibraryDatabase {
                 WHERE i.id = ?
                 """, arguments: [itemId])
         }
+    }
+
+    /// Edição manual de metadados de uma edição; strings vazias viram NULL.
+    public func updateEdition(_ id: Int64, publisher: String, pubDate: String,
+                              isbn13: String, isbn10: String, pages: Int?,
+                              place: String, language: String, kind: String) throws {
+        func n(_ s: String) -> String? {
+            let t = s.trimmingCharacters(in: .whitespaces); return t.isEmpty ? nil : t
+        }
+        try db.write { d in
+            try d.execute(sql: """
+                UPDATE editions SET publisher=?, pub_date=?, isbn13=?, isbn10=?,
+                    pages=?, place=?, language=?, kind=? WHERE id=?
+                """, arguments: [n(publisher), n(pubDate), n(isbn13), n(isbn10),
+                                 pages, n(place), n(language), n(kind), id])
+        }
+        try rebuildFTS()
     }
 
     /// Mescla capa/toc/lugar numa edição existente — só preenche o que falta.

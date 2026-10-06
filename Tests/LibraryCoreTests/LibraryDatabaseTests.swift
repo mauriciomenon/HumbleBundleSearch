@@ -611,3 +611,28 @@ import Testing
     let dls = try await lib.downloads(itemId: iid2)
     #expect(dls.count == 1 && dls[0].format == "epub")
 }
+
+@Test func updateEditionRewritesMetadata() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+    var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft(); d.title = "Book"; d.publisher = "Wrong Pub"
+    try await lib.apply(d, to: item)
+    let ed = try await lib.editionInfo(itemId: try #require(item.id))!
+    #expect(ed.publisher == "Wrong Pub")
+
+    try await lib.updateEdition(try #require(ed.id), publisher: "Right Pub",
+                                pubDate: "2020", isbn13: "9780000000001",
+                                isbn10: "", pages: 300, place: "",
+                                language: "eng", kind: "print")
+
+    let ed2 = try await lib.editionInfo(itemId: try #require(item.id))!
+    #expect(ed2.publisher == "Right Pub")
+    #expect(ed2.pubDate == "2020")
+    #expect(ed2.isbn13 == "9780000000001")
+    #expect(ed2.pages == 300)
+    #expect(ed2.kind == "print")
+    #expect(ed2.isbn10 == nil && ed2.place == nil)
+}

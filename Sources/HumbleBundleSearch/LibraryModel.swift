@@ -222,6 +222,19 @@ final class LibraryModel {
         } catch { alertMessage = "Apagar falhou: \(error.localizedDescription)" }
     }
 
+    func updateEdition(_ id: Int64, publisher: String, pubDate: String,
+                       isbn13: String, isbn10: String, pages: Int?,
+                       place: String, language: String, kind: String) async {
+        do {
+            try await db?.updateEdition(
+                id, publisher: publisher, pubDate: pubDate, isbn13: isbn13,
+                isbn10: isbn10, pages: pages, place: place,
+                language: language, kind: kind)
+            dataVersion += 1
+            await load()
+        } catch { alertMessage = "Editar falhou: \(error.localizedDescription)" }
+    }
+
     func addManualBook(title: String, authors: [String], publisher: String?,
                        isbn13: String?, pubDate: String?, kind: String,
                        format: String?) async {
