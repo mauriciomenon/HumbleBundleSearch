@@ -9,6 +9,8 @@ struct WorkDetailView: View {
     @State private var seriesName = ""
     @State private var seriesVolume = ""
     @State private var mergeTarget: Int64 = 0
+    @State private var moveCopy: CopyRow?
+    @State private var moveSearch = ""
 
     /// Cópias agrupadas por edição, na ordem em que aparecem.
     private var groupedCopies: [(Int64, String, [CopyRow])] {
@@ -105,6 +107,12 @@ struct WorkDetailView: View {
                                     .controlSize(.small)
                                     .help("Abre esta cópia na lista de livros")
                                 }
+                                Button("Mover") {
+                                    moveSearch = ""
+                                    moveCopy = c
+                                }
+                                .controlSize(.small)
+                                .help("Religa esta cópia a outra obra")
                                 Button("Desvincular") {
                                     Task { await model.unlinkItem(c.id) }
                                 }
@@ -134,9 +142,64 @@ struct WorkDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+        .sheet(item: $moveCopy) { c in
+            MoveCopySheet(copy: c, currentWorkId: work.id,
+                          works: model.works, search: $moveSearch) { target in
+                Task { await model.moveItem(c.id, toWork: target) }
+            }
+        }
         .task(id: model.dataVersion) {
             copies = (try? await model.db?.copiesOfWork(work.id)) ?? []
             if seriesName.isEmpty { seriesName = work.series ?? "" }
         }
+    }
+}
+
+/// Sheet de "mover cópia": lista pesquisável de obras destino.
+struct MoveCopySheet: View {
+    let copy: CopyRow
+    let currentWorkId: Int64
+    let works: [WorkRow]
+    @Binding var search: String
+    var onPick: (Int64) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var candidates: [WorkRow] {
+        let base = works.filter { $0.id != currentWorkId }
+        guard !search.isEmpty else { return base }
+        let q = search.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                               locale: .current)
+        return base.filter {
+            ($0.title + " " + ($0.authors ?? ""))
+                .folding(options: [.diacriticInsensitive, .caseInsensitive],
+                         locale: .current)
+                .contains(q)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Mover \"\(copy.remoteName)\" para")
+                .font(.headline)
+            TextField("Buscar obra…", text: $search)
+                .textFieldStyle(.roundedBorder)
+            List(candidates) { w in
+                Button {
+                    onPick(w.id)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(w.title).font(.callout)
+                        if let a = w.authors {
+                            Text(a).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(minHeight: 220)
+        }
+        .padding()
+        .frame(width: 420)
     }
 }

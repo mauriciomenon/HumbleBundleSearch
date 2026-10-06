@@ -546,3 +546,27 @@ import Testing
     #expect(works.isEmpty)
     #expect(try await lib.items(purchaseId: p).isEmpty)
 }
+
+@Test func moveItemToWorkRelinksAndPrunes() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+
+    var wrong = Item(purchaseId: p, remoteName: "Livro X", machineName: "x")
+    wrong.id = try await lib.upsertItem(wrong)
+    var dWrong = EditionDraft(); dWrong.title = "Obra Errada"
+    try await lib.apply(dWrong, to: wrong)
+
+    var right = Item(purchaseId: p, remoteName: "Obra Certa", machineName: "y")
+    right.id = try await lib.upsertItem(right)
+    var dRight = EditionDraft(); dRight.title = "Obra Certa"
+    try await lib.apply(dRight, to: right)
+    let rightWork = try await lib.workRows().first { $0.title == "Obra Certa" }!.id
+
+    try await lib.moveItemToWork(try #require(wrong.id), workId: rightWork)
+
+    let works = try await lib.workRows()
+    #expect(works.count == 1)
+    #expect(works[0].title == "Obra Certa")
+    #expect(works[0].copies == 2)
+}

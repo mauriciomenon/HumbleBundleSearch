@@ -11,11 +11,11 @@ private func extrasValue(_ extras: String?, _ key: String) -> String? {
 
 struct LibraryView: View {
     @Bindable var model: LibraryModel
-    @State private var selectedItem: Int64?
+    @State private var selectedItems: Set<Int64> = []
+    @State private var deleteItemsConfirm: Set<Int64> = []
     @State private var selectedWork: Int64?
     @State private var showImporter = false
     @State private var deleteConfirm: PurchaseRow?
-    @State private var deleteItemConfirm: ItemRow?
 
     var body: some View {
         Group {
@@ -42,7 +42,7 @@ struct LibraryView: View {
             }
         }
         .onChange(of: model.selection) {
-            selectedItem = nil
+            selectedItems = []
             selectedWork = nil
         }
         .task(id: model.filterKey) {
@@ -231,21 +231,29 @@ struct LibraryView: View {
             Text("Remove a compra, seus itens e arquivos da biblioteca. "
                  + "Edições compartilhadas com outras compras são preservadas.")
         }
-        .confirmationDialog("Apagar \"\(deleteItemConfirm?.displayTitle ?? "")\"?",
+        .confirmationDialog(deleteItemsConfirm.count > 1
+                            ? "Apagar \(deleteItemsConfirm.count) itens?"
+                            : "Apagar este item?",
                             isPresented: Binding(
-                                get: { deleteItemConfirm != nil },
-                                set: { if !$0 { deleteItemConfirm = nil } }),
+                                get: { !deleteItemsConfirm.isEmpty },
+                                set: { if !$0 { deleteItemsConfirm = [] } }),
                             titleVisibility: .visible) {
-            Button("Apagar item", role: .destructive) {
-                if let r = deleteItemConfirm {
-                    if selectedItem == r.id { selectedItem = nil }
-                    Task { await model.deleteItem(r.id) }
+            Button(deleteItemsConfirm.count > 1
+                   ? "Apagar \(deleteItemsConfirm.count) itens" : "Apagar item",
+                   role: .destructive) {
+                let ids = deleteItemsConfirm
+                selectedItems.subtract(ids)
+                Task {
+                    for id in ids { await model.deleteItem(id) }
                 }
             }
-            Button("Cancelar", role: .cancel) { deleteItemConfirm = nil }
+            Button("Cancelar", role: .cancel) { deleteItemsConfirm = [] }
         } message: {
-            Text("Remove o item e seus arquivos da biblioteca. "
-                 + "A edição só some se nenhuma outra cópia a usar.")
+            Text(deleteItemsConfirm.count > 1
+                 ? "Remove \(deleteItemsConfirm.count) itens e seus arquivos. "
+                   + "Edições só somem se nenhuma outra cópia as usar."
+                 : "Remove o item e seus arquivos da biblioteca. "
+                   + "A edição só some se nenhuma outra cópia a usar.")
         }
     }
 
@@ -263,13 +271,17 @@ struct LibraryView: View {
                 }
             }
         } else {
-            List(model.items, selection: $selectedItem) { row in
+            List(model.items, selection: $selectedItems) { row in
                 ItemRowView(row: row)
+                    .tag(row.id)
                     .contextMenu {
                         Button(role: .destructive) {
-                            deleteItemConfirm = row
+                            deleteItemsConfirm = selectedItems.contains(row.id)
+                                ? selectedItems : [row.id]
                         } label: {
-                            Label("Apagar item", systemImage: "trash")
+                            Label(selectedItems.contains(row.id) && selectedItems.count > 1
+                                  ? "Apagar \(selectedItems.count) itens" : "Apagar item",
+                                  systemImage: "trash")
                         }
                     }
             }
@@ -292,23 +304,24 @@ struct LibraryView: View {
             if let wid = selectedWork, let w = model.works.first(where: { $0.id == wid }) {
                 WorkDetailView(work: w, model: model) { itemId in
                     model.selection = .all
-                    selectedItem = itemId
+                    selectedItems = [itemId]
                 }
             } else {
                 ContentUnavailableView("Selecione uma obra",
                                        systemImage: "square.on.square")
             }
-        } else if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
+        } else if let id = selectedItems.sorted().first,
+                  let row = model.items.first(where: { $0.id == id }) {
             ItemDetailView(row: row, db: model.db,
                            onShowWork: { wid in
                                model.selection = .works
                                selectedWork = wid
                            },
-                           onSelectItem: { selectedItem = $0 })
+                           onSelectItem: { selectedItems = [$0] })
         } else if case .purchase(let pid) = model.selection,
                   let p = model.purchases.first(where: { $0.id == pid }) {
             PurchaseDetailView(purchase: p, items: model.items) {
-                selectedItem = $0
+                selectedItems = [$0]
             }
         } else if (model.stats?.totalItems ?? 0) == 0 {
             ContentUnavailableView {

@@ -129,6 +129,21 @@ extension LibraryDatabase {
         try rebuildFTS()
     }
 
+    /// Religa a cópia a outra obra (primeira edição dela) — corrige
+    /// dedup errado sem mandar o item de volta pra fila de enriquecimento.
+    /// Edição/obra de origem órfãs são podadas.
+    public func moveItemToWork(_ itemId: Int64, workId: Int64) throws {
+        try db.write { d in
+            guard let eid = try Int64.fetchOne(d, sql: """
+                    SELECT id FROM editions WHERE work_id=? ORDER BY id LIMIT 1
+                    """, arguments: [workId]) else { return }
+            try d.execute(sql: "UPDATE items SET edition_id=? WHERE id=?",
+                          arguments: [eid, itemId])
+            try pruneOrphans(d)
+        }
+        try rebuildFTS()
+    }
+
     /// Tira o item da edição — volta para a fila de enriquecimento.
     public func unlinkItem(_ itemId: Int64) throws {
         try db.write { d in
