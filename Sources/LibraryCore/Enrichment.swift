@@ -30,6 +30,7 @@ public struct EnrichResult: Sendable {
 /// Linha para exibição no detalhe: edition + work + autores concatenados.
 public struct EditionInfo: Decodable, FetchableRecord, Sendable {
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
+    public var workId: Int64?
     public var workTitle: String?
     public var subtitle: String?
     public var authors: String?
@@ -39,6 +40,7 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
     public var isbn13: String?
     public var pages: Int?
     public var place: String?
+    public var kind: String?
     public var language: String?
     public var description: String?
     public var extras: String?
@@ -696,12 +698,12 @@ extension LibraryDatabase {
     public func editionInfo(itemId: Int64) throws -> EditionInfo? {
         try db.read { d in
             try EditionInfo.fetchOne(d, sql: """
-                SELECT w.title AS work_title, w.subtitle,
+                SELECT e.work_id, w.title AS work_title, w.subtitle,
                        (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = w.id) AS authors,
                        e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.place,
-                       e.language, w.description, e.extras
+                       e.kind, e.language, w.description, e.extras
                 FROM items i
                 JOIN editions e ON e.id = i.edition_id
                 JOIN works w ON w.id = e.work_id

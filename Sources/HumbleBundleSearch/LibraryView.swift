@@ -249,10 +249,15 @@ struct LibraryView: View {
                                        systemImage: "square.on.square")
             }
         } else if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
-            ItemDetailView(row: row, db: model.db)
+            ItemDetailView(row: row, db: model.db) { wid in
+                model.selection = .works
+                selectedWork = wid
+            }
         } else if case .purchase(let pid) = model.selection,
                   let p = model.purchases.first(where: { $0.id == pid }) {
-            PurchaseDetailView(purchase: p, items: model.items)
+            PurchaseDetailView(purchase: p, items: model.items) {
+                selectedItem = $0
+            }
         } else if (model.stats?.totalItems ?? 0) == 0 {
             ContentUnavailableView {
                 Label("Biblioteca vazia", systemImage: "books.vertical")
@@ -274,10 +279,12 @@ struct LibraryView: View {
 struct PurchaseDetailView: View {
     let purchase: PurchaseRow
     let items: [ItemRow]
+    var onSelectItem: ((Int64) -> Void)? = nil
 
     var body: some View {
         ScrollView {
-            PurchaseDetailContent(purchase: purchase, items: items).padding()
+            PurchaseDetailContent(purchase: purchase, items: items,
+                                  onSelectItem: onSelectItem).padding()
         }
     }
 }
@@ -286,6 +293,7 @@ struct PurchaseDetailView: View {
 struct PurchaseDetailContent: View {
     let purchase: PurchaseRow
     let items: [ItemRow]
+    var onSelectItem: ((Int64) -> Void)? = nil
 
     private var paid: String? {
         guard let cents = purchase.totalCents else { return nil }
@@ -311,8 +319,14 @@ struct PurchaseDetailContent: View {
             if !covered.isEmpty {
                 HStack(spacing: 10) {
                     ForEach(covered.prefix(8)) { it in
-                        CoverBadge(cover: it.cover.flatMap(URL.init(string:)),
-                                   format: "book", size: 52)
+                        Button {
+                            onSelectItem?(it.id)
+                        } label: {
+                            CoverBadge(cover: it.cover.flatMap(URL.init(string:)),
+                                       format: "book", size: 52)
+                        }
+                        .buttonStyle(.plain)
+                        .help(it.displayTitle ?? it.remoteName)
                     }
                 }
             }
@@ -372,23 +386,32 @@ struct PurchaseRowView: View {
 struct WorkRowView: View {
     let work: WorkRow
     var body: some View {
-        HStack(spacing: 10) {
+        // mesma capa/caixa da linha de item — as duas listas carregam
+        // a mesma informação, só mudam os chips de formato → badge ×N
+        HStack(alignment: .top, spacing: 10) {
             CoverBadge(cover: work.cover.flatMap(URL.init(string:)),
-                       format: "work", size: 30)
-            VStack(alignment: .leading, spacing: 2) {
+                       format: "work")
+            VStack(alignment: .leading, spacing: 3) {
                 Text(work.title).font(rounded(.callout, weight: .semibold))
                     .lineLimit(2)
                 Text(work.authors ?? work.publisher.map(canonicalPublisher)
                      ?? work.series ?? "")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(work.bundles ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                        .layoutPriority(-1)
+                    Spacer(minLength: 4)
+                    Text("×\(work.copies)")
+                        .font(rounded(.caption2, weight: .bold)).monospacedDigit()
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.indigo.opacity(0.15), in: .capsule)
+                        .foregroundStyle(.indigo)
+                }
             }
-            Spacer()
-            Text("×\(work.copies)")
-                .font(rounded(.caption, weight: .bold)).monospacedDigit()
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(.indigo.opacity(0.15), in: .capsule)
-                .foregroundStyle(.indigo)
         }
+        .padding(.vertical, 3)
     }
 }
 
@@ -432,6 +455,7 @@ struct ItemDetailContent: View {
     let row: ItemRow
     let downloads: [Download]
     let edition: EditionInfo?
+    var onShowWork: ((Int64) -> Void)? = nil
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -457,6 +481,16 @@ struct ItemDetailContent: View {
                                 .map { String($0) } ?? [], id: \.self) {
                                 FormatChip(format: $0)
                             }
+                            if let wid = edition?.workId, let onShowWork {
+                                Button {
+                                    onShowWork(wid)
+                                } label: {
+                                    Label("Ver obra", systemImage: "square.on.square")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.plain).foregroundStyle(.indigo)
+                                .help("Abre a obra deduplicada — mostra todas as cópias")
+                            }
                         }
                     }
                 }
@@ -474,6 +508,10 @@ struct ItemDetailContent: View {
                             if let i = e.isbn10 { MetaField(label: "ISBN-10", value: i) }
                             if let p = e.pages { MetaField(label: "Páginas", value: "\(p)") }
                             if let p = e.place { MetaField(label: "Local", value: p) }
+                            if let k = e.kind {
+                                MetaField(label: "Tipo",
+                                          value: k == "print" ? "Físico" : "Digital")
+                            }
                             if let l = e.language { MetaField(label: "Idioma", value: l) }
                         }
                         if let payee = extrasValue(row.extras, "payee"),
@@ -570,12 +608,14 @@ struct ItemDetailContent: View {
 struct ItemDetailView: View {
     let row: ItemRow
     let db: LibraryDatabase?
+    var onShowWork: ((Int64) -> Void)? = nil
     @State private var downloads: [Download] = []
     @State private var edition: EditionInfo?
 
     var body: some View {
         ScrollView {
-            ItemDetailContent(row: row, downloads: downloads, edition: edition)
+            ItemDetailContent(row: row, downloads: downloads, edition: edition,
+                              onShowWork: onShowWork)
                 .padding()
         }
         .task {

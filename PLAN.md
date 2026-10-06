@@ -92,15 +92,16 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 ## Ciclos XP (um "continue" = próximo ciclo)
 
 - [x] **S0** — plano + git init (`master`)
-- [ ] **C1** — scaffold SwiftPM app que compila e abre janela vazia
-- [ ] **C2** — schema + `LibraryDatabase` actor + migrações + teste de seed
-- [ ] **C3** — sync M1: snippet de export Safari + importer idempotente +
+- [x] **C1** — scaffold SwiftPM app que compila e abre janela vazia
+- [x] **C2** — schema + `LibraryDatabase` actor + migrações + teste de seed
+- [x] **C3** — sync M1: snippet de export Safari + importer idempotente +
   `sync_runs` (botão "Atualizar" já funciona reimportando)
-- [ ] **C4** — GUI: bundles, livros por bundle, lista geral, detalhe do livro
-- [ ] **C5** — busca FTS5 + filtros (editora, formato, ano, loja)
-- [ ] **C6** — enriquecimento OpenLibrary/Google Books (ISBN 10/13, autor,
+- [x] **C4** — GUI: bundles, livros por bundle, lista geral, detalhe do livro
+- [x] **C5** — busca FTS5 + filtros (editora, formato, ano, loja) + ordenação
+- [x] **C6** — enriquecimento OpenLibrary/Google Books (ISBN 10/13, autor,
   edição, data, páginas, local, coleção/série best-effort, sumário)
-- [ ] **C7** — dedup UI + merge manual de works/editions
+  + edições esqueléticas p/ itens sem match (upgrade automático)
+- [x] **C7** — dedup UI + merge manual de works/editions
 - [x] **C8** — estatísticas, gráficos por tipo de dado, busca fuzzy
 - [x] **C9** — sync via API c/ cookie no Keychain, import CSV de outras
   lojas, tema claro/escuro, contagem de itens por bundle
