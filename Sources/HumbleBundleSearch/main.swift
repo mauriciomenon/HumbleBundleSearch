@@ -198,7 +198,7 @@ struct HumbleBundleSearchApp: App {
     var body: some Scene {
         WindowGroup(id: "main") {
             LibraryView(model: model)
-                .frame(minWidth: 1180, minHeight: 640)
+                .frame(minWidth: 1300, minHeight: 640)
                 .task {
                     appDelegate.reopenMainWindow = { openWindow(id: "main") }
                     await model.load()

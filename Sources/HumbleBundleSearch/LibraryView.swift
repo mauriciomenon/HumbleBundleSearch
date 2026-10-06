@@ -195,7 +195,17 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var sidebar: some View {
-        List(selection: $model.selection) {
+        // Troca de seção/bundle limpa seleções do meio — senão um item
+        // selecionado antes continua ganhando do detalhe do bundle.
+        // Navegação programática seta selection ANTES do selectedItems,
+        // então a ordem aqui não atrapalha.
+        List(selection: Binding(
+            get: { model.selection },
+            set: { sel in
+                model.selection = sel
+                selectedItems = []
+                selectedWorks = []
+            })) {
             Section {
                 Label("Todos os livros", systemImage: "books.vertical.fill")
                     .foregroundStyle(.blue)
@@ -350,7 +360,7 @@ struct LibraryView: View {
                         }
                     }
             }
-            .navigationSplitViewColumnWidth(min: 400, ideal: 520, max: 700)
+            .navigationSplitViewColumnWidth(min: 440, ideal: 580, max: 780)
             .searchable(text: $model.searchText, prompt: "Título ou autor")
             .overlay {
                 if model.works.isEmpty && !model.searchText.isEmpty {
@@ -358,7 +368,23 @@ struct LibraryView: View {
                 }
             }
         } else {
-            List(model.items, selection: $selectedItems) { row in
+            VStack(spacing: 0) {
+                // bundle selecionado → a lista do meio É o bundle
+                if case .purchase(let pid) = model.selection,
+                   let p = model.purchases.first(where: { $0.id == pid }) {
+                    HStack {
+                        Text(p.title)
+                            .font(rounded(.subheadline, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(model.items.count) livros")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.bar)
+                    Divider()
+                }
+                List(model.items, selection: $selectedItems) { row in
                 ItemRowView(row: row)
                     .tag(row.id)
                     .contextMenu {
@@ -387,8 +413,9 @@ struct LibraryView: View {
                                   systemImage: "trash")
                         }
                     }
+                }
             }
-            .navigationSplitViewColumnWidth(min: 480, ideal: 620, max: 800)
+            .navigationSplitViewColumnWidth(min: 560, ideal: 680, max: 900)
             .onKeyPress(.delete) {
                 guard !selectedItems.isEmpty else { return .ignored }
                 deleteItemsConfirm = selectedItems
