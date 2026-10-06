@@ -88,6 +88,10 @@ enum Snapshot {
 
         // relatório de bundle com dados reais: alguns títulos meus + alguns fora
         var titles = model.items.prefix(4).map { $0.displayTitle ?? $0.remoteName }
+        // edições diferentes: minha anterior (ano maior no bundle) e posterior
+        if let t = titles.first {
+            titles += ["\(t) (2099)", "\(t) (1990)"]
+        }
         titles += ["Designing Data-Intensive Applications", "A Game of Thrones",
                    "livro inexistente xyz 123"]
         if let rows = try? await db.bundleReport(titles.map { BundleEntry(title: $0) }) {

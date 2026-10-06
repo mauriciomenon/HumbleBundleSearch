@@ -226,7 +226,7 @@ struct ReportRowView: View {
                 .font(uiStyle(.callout, weight: .semibold))
                 .foregroundStyle(statusColor)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(width: 185, alignment: .leading)
+                .frame(width: 195, alignment: .leading)
 
             // dados do livro: título, editora
             VStack(alignment: .leading, spacing: 2) {
