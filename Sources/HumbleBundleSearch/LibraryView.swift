@@ -29,7 +29,10 @@ struct LibraryView: View {
                     if model.selection == .stats {
                         StatsView(stats: model.stats) { applyStatFilter($0) }
                     } else {
-                        CompareView(model: model)
+                        CompareView(model: model) { wid in
+                            model.selection = .works
+                            selectedWorks = [wid]
+                        }
                     }
                 }
             } else {
@@ -719,6 +722,13 @@ struct ItemDetailContent: View {
                                     }
                                     .controlSize(.small)
                                     .buttonStyle(.borderless)
+                                    Button("Abrir") {
+                                        NSWorkspace.shared.open(
+                                            URL(fileURLWithPath: path))
+                                    }
+                                    .controlSize(.small)
+                                    .buttonStyle(.borderless)
+                                    .help("Abre no aplicativo padrão do formato")
                                 }
                                 Spacer()
                                 Text(dl.sizeBytes.map {

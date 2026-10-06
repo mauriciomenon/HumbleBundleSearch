@@ -26,6 +26,8 @@ public struct BundleReportRow: Sendable, Identifiable {
     public var editionMismatch = false
     /// obras com tokens de assunto em comum (não exatas, não fuzzy)
     public var relatedTitles: [String]
+    /// ids das obras que já possuo — navegação "abrir minha cópia"
+    public var ownedWorkIds: [Int64] = []
 }
 
 /// Extrai títulos de páginas de bundle/loja.
@@ -217,6 +219,7 @@ extension LibraryDatabase {
                 let (copies, dates) = try copiesAndDates(wid)
                 row.ownedCopies += copies
                 row.myPubDates += dates
+                row.ownedWorkIds.append(wid)
             }
             // itens sem work ainda (não enriquecidos), mesmo nome
             for o in orphanNames {

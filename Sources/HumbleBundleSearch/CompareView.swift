@@ -4,6 +4,7 @@ import LibraryCore
 /// "Devo comprar este bundle?" — cola URL ou títulos, cruza com a biblioteca.
 struct CompareView: View {
     @Bindable var model: LibraryModel
+    var onOpenWork: ((Int64) -> Void)? = nil
 
     var body: some View {
         ScrollView {
@@ -52,7 +53,7 @@ struct CompareView: View {
                     }
 
                     ForEach(rows) { r in
-                        ReportRowView(row: r)
+                        ReportRowView(row: r, onOpenWork: onOpenWork)
                     }
                 }
             }
@@ -81,6 +82,7 @@ struct StatusChip: View {
 /// Uma linha do relatório "devo comprar?".
 struct ReportRowView: View {
     let row: BundleReportRow
+    var onOpenWork: ((Int64) -> Void)? = nil
 
     private var statusColor: Color {
         row.ownedCopies > 0 ? .green : (row.similarTitle != nil ? .orange : .blue)
@@ -112,6 +114,16 @@ struct ReportRowView: View {
                 Text("Suas edições: "
                      + row.myPubDates.map { String($0.prefix(4)) }.joined(separator: ", "))
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if let wid = row.ownedWorkIds.first, let onOpenWork {
+                Button {
+                    onOpenWork(wid)
+                } label: {
+                    Label("Abrir minha cópia", systemImage: "arrow.right.circle")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.plain).foregroundStyle(.indigo)
+                .help("Abre a obra na lista deduplicada")
             }
             if let s = row.similarTitle, row.ownedCopies == 0 {
                 Label("Parecido com: \(s)", systemImage: "sparkle.magnifyingglass")

@@ -82,7 +82,7 @@ enum Snapshot {
                    "livro inexistente xyz 123"]
         if let rows = try? await db.bundleReport(titles.map { BundleEntry(title: $0) }) {
             save(VStack(spacing: 8) {
-                ForEach(rows) { ReportRowView(row: $0) }
+                ForEach(rows) { ReportRowView(row: $0, onOpenWork: { _ in }) }
             }.padding().frame(width: 560), "\(dir)/compare.png")
         }
 
