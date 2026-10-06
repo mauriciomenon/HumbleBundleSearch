@@ -44,9 +44,13 @@ struct SettingsView: View {
                     .disabled(cookie.isEmpty)
                     if saved { Text("salvo").foregroundStyle(.secondary) }
                     Spacer()
-                    if SessionStore.load() != nil {
+                    // sessão vive no arquivo E no Keychain — apagar um só
+                    // e o resolveCookie ressuscita do outro
+                    if SessionStore.load() != nil
+                        || Keychain.get(account: "humble_session") != nil {
                         Button("Apagar sessão", role: .destructive) {
                             SessionStore.clear()
+                            Keychain.delete(account: "humble_session")
                         }
                     }
                 }

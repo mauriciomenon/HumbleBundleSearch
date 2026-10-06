@@ -1371,12 +1371,17 @@ struct EditEditionSheet: View {
                  + "o valor atual. Vale pra corrigir metadados errados "
                  + "vindos da fonte externa.")
                 .font(uiStyle(.caption)).foregroundStyle(.secondary)
-            if !isbn13.isEmpty, LibraryDatabase.normalizeISBN(isbn13) == nil {
+            // mesma regra do updateEdition: o campo só aceita o
+            // comprimento dele — ISBN-10 válido no campo do 13 também
+            // é ignorado, então o aviso cobre os dois casos
+            if !isbn13.isEmpty,
+               LibraryDatabase.normalizeISBN(isbn13)?.count != 13 {
                 Label("ISBN-13 inválido — será ignorado ao salvar",
                       systemImage: "exclamationmark.triangle")
                     .font(uiStyle(.caption)).foregroundStyle(.orange)
             }
-            if !isbn10.isEmpty, LibraryDatabase.normalizeISBN(isbn10) == nil {
+            if !isbn10.isEmpty,
+               LibraryDatabase.normalizeISBN(isbn10)?.count != 10 {
                 Label("ISBN-10 inválido — será ignorado ao salvar",
                       systemImage: "exclamationmark.triangle")
                     .font(uiStyle(.caption)).foregroundStyle(.orange)
@@ -1472,7 +1477,8 @@ struct AddBookSheet: View {
                         .textFieldStyle(.roundedBorder)
                 }
                 GridRow {
-                    Text("ISBN-13").foregroundStyle(.secondary)
+                    // aceita 10 ou 13 — o apply() roteia pelo tamanho
+                    Text("ISBN").foregroundStyle(.secondary)
                     TextField("", text: $isbn13)
                         .textFieldStyle(.roundedBorder)
                 }
@@ -1510,6 +1516,15 @@ struct AddBookSheet: View {
                       systemImage: "exclamationmark.triangle")
                     .font(uiStyle(.caption)).foregroundStyle(.orange)
             }
+            // mesma regra do EditEditionSheet — texto solto grava cru e
+            // some do filtro/ordenação por ano sem aviso
+            if !pubDate.isEmpty,
+               pubDate.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
+                             options: .regularExpression) == nil {
+                Label("Data inválida — use 2024, 2024-03 ou 2024-03-15",
+                      systemImage: "exclamationmark.triangle")
+                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+            }
             HStack {
                 Spacer()
                 Button("Cancelar") { dismiss() }
@@ -1532,7 +1547,10 @@ struct AddBookSheet: View {
                 .buttonStyle(.borderedProminent)
                 .tint(Palette.accent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty
+                          || (!pubDate.isEmpty
+                              && pubDate.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
+                                               options: .regularExpression) == nil))
             }
         }
         .padding()

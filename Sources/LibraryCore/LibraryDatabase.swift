@@ -199,7 +199,9 @@ public actor LibraryDatabase {
         try db.write { d in
             try d.execute(sql: """
                 INSERT INTO stores(name,url,country) VALUES(?,?,?)
-                ON CONFLICT(name) DO UPDATE SET url=excluded.url, country=excluded.country
+                ON CONFLICT(name) DO UPDATE SET
+                  url=COALESCE(excluded.url, stores.url),
+                  country=COALESCE(excluded.country, stores.country)
                 """, arguments: [name, url, country])
             return try Int64.fetchOne(d, sql: "SELECT id FROM stores WHERE name=?", arguments: [name])!
         }

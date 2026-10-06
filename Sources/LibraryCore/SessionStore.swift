@@ -32,13 +32,18 @@ public enum SessionStore {
     }
 
     /// Ordem de resolução: sessão salva → Safari (re-captura + salva) →
-    /// Keychain manual (fallback pra quem não usa Safari).
+    /// Keychain manual (fallback pra quem não usa Safari — promove pro
+    /// arquivo também, senão o agente bate no Keychain a cada run).
     public static func resolveCookie() -> String? {
         if let c = load() { return c }
         if let c = SafariCookies.humbleSession() {
             try? save(c)
             return c
         }
-        return Keychain.get(account: "humble_session")
+        if let c = Keychain.get(account: "humble_session"), !c.isEmpty {
+            try? save(c)
+            return c
+        }
+        return nil
     }
 }

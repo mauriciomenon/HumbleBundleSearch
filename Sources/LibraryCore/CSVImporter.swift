@@ -15,7 +15,10 @@ extension LibraryDatabase {
         // BOM do Excel ("\u{FEFF}title") reprovava o header inteiro
         if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
         let rows = Self.parseCSV(text)
-        guard let header = rows.first, header.contains("title") else {
+        // header case-insensitive — Excel exporta "Title"/"ISBN13"
+        guard let rawHeader = rows.first else { throw ImportError.invalidExport }
+        let header = rawHeader.map { $0.lowercased() }
+        guard header.contains("title") else {
             throw ImportError.invalidExport
         }
         // Dictionary(uniqueKeysWithValues:) faz TRAP em cabeçalho
@@ -32,10 +35,16 @@ extension LibraryDatabase {
 
         var result = ImportResult()
         var purchaseIds: [String: Int64] = [:]
+        // dois títulos que normalizam igual no mesmo bundle ("Java" e
+        // "Java!") colidem no (purchase_id, machine_name) e fundiam num
+        // item só — sufixo por ocorrência mantém distintos e idempotente
+        var machineSeen: [String: Int] = [:]
 
         for row in rows.dropFirst() {
             guard let title = v(row, "title") else { continue }
-            let store = v(row, "store") ?? "manual"
+            // loja canônica minúscula — "Amazon" e "amazon" em CSVs
+            // diferentes viravam duas lojas e o filtro perdia metade
+            let store = (v(row, "store") ?? "manual").lowercased()
             let bundle = v(row, "bundle") ?? "Importado"
             let date = v(row, "date")
             let remoteKey = "\(store)|\(bundle)|\(date ?? "")"
@@ -57,8 +66,13 @@ extension LibraryDatabase {
                 result.ordersSeen += 1
             }
 
+            var machine = Self.normalizeTitle(title)
+            let seenKey = remoteKey + "|" + machine
+            let nth = machineSeen[seenKey, default: 0] + 1
+            machineSeen[seenKey] = nth
+            if nth > 1 { machine += "-\(nth)" }
             let item = Item(purchaseId: purchaseId, remoteName: title,
-                            machineName: Self.normalizeTitle(title))
+                            machineName: machine)
             let itemId = try upsertItem(item)
             result.itemsUpserted += 1
 
@@ -108,13 +122,16 @@ extension LibraryDatabase {
         return result
     }
 
-    /// Exporta a biblioteca: uma linha por item, mesmas colunas que o
-    /// importer aceita — round-trip export→import preserva os dados.
+    /// Exporta a biblioteca: uma linha por item, nas colunas que o
+    /// importer aceita — round-trip preserva título, autores, editora,
+    /// data de edição, ISBNs, páginas, idioma, loja, bundle, data de
+    /// compra, total, moeda e formatos. Campos por-download (url, size,
+    /// md5) não vão — um item com vários formatos viraria ambíguo.
     public func exportCSV() throws -> String {
         struct R: Decodable, FetchableRecord {
             var title, authors, publisher, pubDate, isbn10, isbn13, language,
-                store, bundle, date, formats: String?
-            var pages: Int?
+                store, bundle, date, formats, currency: String?
+            var pages, totalCents: Int?
             static let databaseColumnDecodingStrategy =
                 DatabaseColumnDecodingStrategy.convertFromSnakeCase
         }
@@ -127,6 +144,7 @@ extension LibraryDatabase {
                   e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.language,
                   s.name AS store, p.title AS bundle,
                   substr(p.purchased_at,1,10) AS date,
+                  p.total_cents, p.currency,
                   (SELECT GROUP_CONCAT(dl.format) FROM downloads dl
                      WHERE dl.item_id = i.id) AS formats
                 FROM items i
@@ -143,12 +161,14 @@ extension LibraryDatabase {
                 ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
         }
         var out = "title,author,publisher,pubdate,isbn10,isbn13,pages,"
-            + "language,store,bundle,date,format\n"
+            + "language,store,bundle,date,total,currency,format\n"
         for r in rows {
             // format multi-valor: coluna única com todos separados por ;
             let fields: [String?] = [r.title, r.authors, r.publisher, r.pubDate,
                 r.isbn10, r.isbn13, r.pages.map { String($0) }, r.language,
                 r.store, r.bundle, r.date,
+                r.totalCents.map { String(format: "%.2f", Double($0) / 100) },
+                r.currency,
                 r.formats?.replacingOccurrences(of: ",", with: ";")]
             out += fields.map { esc($0) }.joined(separator: ",") + "\n"
         }

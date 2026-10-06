@@ -79,7 +79,7 @@ author, language`.
 
 ```csv
 title,store,bundle,date,format,isbn13,author
-Dom Casmurro,amazon,Promo,2022-01-10,epub,9788500608696,Machado de Assis
+Dom Casmurro,amazon,Promo,2022-01-10,epub,9788500608698,Machado de Assis
 ```
 
 Linhas com mesmo `store|bundle|date` viram uma compra só. Com ISBN, o item
