@@ -40,10 +40,19 @@ struct LibraryView: View {
             } else {
                 NavigationSplitView {
                     sidebar
-                } content: {
-                    middleColumn
                 } detail: {
-                    detailColumn
+                    // HSplitView NÃO persiste largura como a coluna content:
+                    // do NavigationSplitView (que restaurava ~330px e ignorava
+                    // o ideal/min). Aqui o frame manda: meio nunca < 560.
+                    HSplitView {
+                        middleColumn
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: 560, idealWidth: 700, maxWidth: 960)
+                        detailColumn
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: 380)
+                            .layoutPriority(1)
+                    }
                 }
             }
         }
@@ -360,7 +369,7 @@ struct LibraryView: View {
                         }
                     }
             }
-            .navigationSplitViewColumnWidth(min: 440, ideal: 580, max: 780)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .searchable(text: $model.searchText, prompt: "Título ou autor")
             .overlay {
                 if model.works.isEmpty && !model.searchText.isEmpty {
@@ -415,7 +424,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 560, ideal: 680, max: 900)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onKeyPress(.delete) {
                 guard !selectedItems.isEmpty else { return .ignored }
                 deleteItemsConfirm = selectedItems

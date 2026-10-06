@@ -212,6 +212,17 @@ struct HumbleBundleSearchApp: App {
                 .tint(Palette.accent)
         }
         .defaultSize(width: 1500, height: 880)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("Sobre o HumbleBundleSearch") {
+                    openWindow(id: "about")
+                }
+            }
+        }
+        Window("Sobre o HumbleBundleSearch", id: "about") {
+            AboutView()
+        }
+        .windowResizability(.contentSize)
         Settings {
             SettingsView { url in
                 await model.linkLocalFolder(url)
