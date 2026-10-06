@@ -61,6 +61,15 @@ final class LibraryModel {
         if case .purchase(let id) = selection { id } else { nil }
     }
 
+    /// Navegacao programatica (Ver obra, Abrir minha copia, outras copias)
+    /// limpa filtros — senao o alvo pode nao estar na lista filtrada e o
+    /// detalhe abre em placeholder vazio.
+    func clearFilters() {
+        searchText = ""; fuzzyMode = false
+        formatFilter = nil; publisherFilter = nil; yearFilter = nil
+        storeFilter = nil; pendingOnly = false; dupOnly = false
+    }
+
     func load() async {
         if db == nil {
             guard let url = try? LibraryDatabase.defaultURL(),

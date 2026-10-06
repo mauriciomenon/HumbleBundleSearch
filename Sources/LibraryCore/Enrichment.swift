@@ -719,8 +719,10 @@ extension LibraryDatabase {
         try db.read { d in
             if isbn13 != nil || isbn10 != nil {
                 return try Int64.fetchOne(d, sql: """
-                    SELECT id FROM editions WHERE isbn13=? OR isbn10=? LIMIT 1
-                    """, arguments: [isbn13, isbn10])
+                    SELECT id FROM editions WHERE (isbn13=? OR isbn10=?)
+                      AND (? != 'print' OR COALESCE(kind,'') = 'print')
+                    LIMIT 1
+                    """, arguments: [isbn13, isbn10, kind])
             }
             return try Int64.fetchOne(d, sql: """
                 SELECT id FROM editions WHERE work_id=?

@@ -395,7 +395,9 @@ public actor LibraryDatabase {
                 args.append(format)
             }
             if let publisher {
-                conds.append("json_extract(i.extras,'$.payee') = ?")
+                // mesmo COALESCE da exibicao — barra de stats com editora
+                // corrigida/manual nao pode levar a lista vazia
+                conds.append("COALESCE(ed.publisher, json_extract(i.extras,'$.payee')) = ?")
                 args.append(publisher)
             }
             if let year {

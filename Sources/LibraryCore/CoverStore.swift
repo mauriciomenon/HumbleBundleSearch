@@ -4,6 +4,8 @@ import GRDB
 
 /// Cache em disco de capas — ~/Library/Caches/HumbleBundleSearch/covers.
 /// Nome do arquivo = md5 da URL (estável entre execuções).
+/// Capas `custom://` (escolhidas pelo usuário) vão pra Application Support:
+/// não são regeneráveis e Caches pode ser purgado pelo macOS.
 public enum CoverStore {
     public static var dir: URL {
         let url = FileManager.default.urls(for: .cachesDirectory,
@@ -14,13 +16,24 @@ public enum CoverStore {
         return url
     }
 
+    static var customDir: URL {
+        let url = FileManager.default.urls(for: .applicationSupportDirectory,
+                                           in: .userDomainMask)[0]
+            .appendingPathComponent("HumbleBundleSearch/covers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url,
+                                                 withIntermediateDirectories: true)
+        return url
+    }
+
     public static func file(for url: URL) -> URL {
         let name = Insecure.MD5.hash(data: Data(url.absoluteString.utf8))
             .map { String(format: "%02x", $0) }.joined()
-        return dir.appendingPathComponent(name)
+        return (url.scheme == "custom" ? customDir : dir)
+            .appendingPathComponent(name)
     }
 
     public static func cached(_ url: URL) -> Data? {
+        if url.scheme == "custom" { return try? Data(contentsOf: file(for: url)) }
         guard let d = try? Data(contentsOf: file(for: url)),
               d.count > 500 else { return nil } // placeholder em branco do OL
         return d
@@ -30,11 +43,11 @@ public enum CoverStore {
         guard let a = try? FileManager.default
                 .attributesOfItem(atPath: file(for: url).path),
               let size = a[.size] as? Int else { return false }
-        return size > 500
+        return url.scheme == "custom" || size > 500
     }
 
-    public static func store(_ data: Data, for url: URL) {
-        try? data.write(to: file(for: url))
+    public static func store(_ data: Data, for url: URL) throws {
+        try data.write(to: file(for: url))
     }
 }
 
@@ -57,19 +70,20 @@ extension LibraryDatabase {
                   // OL /b/isbn/ devolve JPEG em branco de 43B quando o ISBN
                   // não tem capa — abaixo de ~500B não é capa de verdade
                   data.count > 500 else { continue }
-            CoverStore.store(data, for: url)
+            try? CoverStore.store(data, for: url)
             fetched += 1
         }
         return fetched
     }
 
-    /// Capa escolhida pelo usuário: bytes vão pro cache sob um pseudo-URL
-    /// `custom://cover/<md5>` — exibe offline e o prefetch ignora (não é http).
+    /// Capa escolhida pelo usuário: bytes vão pro Application Support sob um
+    /// pseudo-URL `custom://cover/<md5>` — exibe offline e o prefetch ignora
+    /// (não é http). Se a escrita falhar, o banco não é tocado.
     public func setEditionCover(_ editionId: Int64, imageData: Data) throws {
         let hash = Insecure.MD5.hash(data: imageData)
             .map { String(format: "%02x", $0) }.joined()
         let url = URL(string: "custom://cover/\(hash)")! // md5 hex = path sempre valido
-        CoverStore.store(imageData, for: url)
+        try CoverStore.store(imageData, for: url)
         try db.write { d in
             try d.execute(sql: """
                 UPDATE editions SET extras =

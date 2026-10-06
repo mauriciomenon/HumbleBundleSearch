@@ -160,6 +160,7 @@ extension LibraryDatabase {
     /// Autores vazios na lista limpam os vínculos; título vazio é ignorado.
     public func updateWork(_ id: Int64, title: String, authors: [String]) throws {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // uma transacao so — falha no meio nao deixa a obra sem autores
         try db.write { d in
             if !t.isEmpty {
                 try d.execute(sql: "UPDATE works SET title=? WHERE id=?",
@@ -168,13 +169,20 @@ extension LibraryDatabase {
             try d.execute(sql: """
                 DELETE FROM work_authors WHERE work_id=? AND role='author'
                 """, arguments: [id])
-        }
-        for (i, name) in authors
-            .map({ $0.trimmingCharacters(in: .whitespaces) })
-            .filter({ !$0.isEmpty }).enumerated() {
-            try linkWorkAuthor(workId: id,
-                               authorId: try upsertAuthor(name: name),
-                               position: i)
+            for (i, name) in authors
+                .map({ $0.trimmingCharacters(in: .whitespaces) })
+                .filter({ !$0.isEmpty }).enumerated() {
+                try d.execute(sql: "INSERT OR IGNORE INTO authors(name) VALUES(?)",
+                              arguments: [name])
+                let aid = try Int64.fetchOne(d, sql:
+                    "SELECT id FROM authors WHERE name=?", arguments: [name])!
+                try d.execute(sql: """
+                    INSERT INTO work_authors(work_id,author_id,role,position)
+                    VALUES(?,?,'author',?)
+                    ON CONFLICT(work_id,author_id,role)
+                    DO UPDATE SET position=excluded.position
+                    """, arguments: [id, aid, i])
+            }
         }
         try rebuildFTS()
     }

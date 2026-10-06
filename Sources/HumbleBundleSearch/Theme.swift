@@ -92,7 +92,7 @@ struct CoverBadge: View {
             }
             guard let (data, _) = try? await URLSession.shared.data(from: cover),
                   let ni = NSImage(data: data) else { return }
-            CoverStore.store(data, for: cover)
+            try? CoverStore.store(data, for: cover)
             image = ni
         }
     }

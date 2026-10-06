@@ -31,6 +31,7 @@ struct LibraryView: View {
                         StatsView(stats: model.stats) { applyStatFilter($0) }
                     } else {
                         CompareView(model: model) { wid in
+                            model.clearFilters()
                             model.selection = .works
                             selectedWorks = [wid]
                         }
@@ -371,6 +372,7 @@ struct LibraryView: View {
             if let wid = selectedWorks.sorted().first,
                let w = model.works.first(where: { $0.id == wid }) {
                 WorkDetailView(work: w, model: model) { itemId in
+                    model.clearFilters()
                     model.selection = .all
                     selectedItems = [itemId]
                 }
@@ -383,13 +385,18 @@ struct LibraryView: View {
                   let row = model.items.first(where: { $0.id == id }) {
             ItemDetailView(row: row, model: model,
                            onShowWork: { wid in
+                               model.clearFilters()
                                model.selection = .works
                                selectedWorks = [wid]
                            },
-                           onSelectItem: { selectedItems = [$0] })
+                           onSelectItem: {
+                               model.clearFilters()
+                               selectedItems = [$0]
+                           })
         } else if case .purchase(let pid) = model.selection,
                   let p = model.purchases.first(where: { $0.id == pid }) {
             PurchaseDetailView(purchase: p, items: model.items) {
+                model.clearFilters()
                 selectedItems = [$0]
             }
         } else if (model.stats?.totalItems ?? 0) == 0 {
