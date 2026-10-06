@@ -222,6 +222,14 @@ final class LibraryModel {
         } catch { alertMessage = "Apagar falhou: \(error.localizedDescription)" }
     }
 
+    func setCover(_ editionId: Int64, imageData: Data) async {
+        do {
+            try await db?.setEditionCover(editionId, imageData: imageData)
+            dataVersion += 1
+            await load()
+        } catch { alertMessage = "Capa falhou: \(error.localizedDescription)" }
+    }
+
     func updateEdition(_ id: Int64, publisher: String, pubDate: String,
                        isbn13: String, isbn10: String, pages: Int?,
                        place: String, language: String, kind: String) async {

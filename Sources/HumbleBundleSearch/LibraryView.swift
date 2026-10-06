@@ -582,6 +582,7 @@ struct ItemDetailContent: View {
     var onShowWork: ((Int64) -> Void)? = nil
     var onSelectItem: ((Int64) -> Void)? = nil
     var onEditEdition: (() -> Void)? = nil
+    var onChangeCover: (() -> Void)? = nil
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -654,14 +655,27 @@ struct ItemDetailContent: View {
                               systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    if edition != nil, let onEditEdition {
-                        Button {
-                            onEditEdition()
-                        } label: {
-                            Label("Editar metadados…", systemImage: "pencil")
-                                .font(.caption.weight(.semibold))
+                    if edition != nil {
+                        HStack(spacing: 14) {
+                            if let onEditEdition {
+                                Button {
+                                    onEditEdition()
+                                } label: {
+                                    Label("Editar metadados…", systemImage: "pencil")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                            }
+                            if let onChangeCover {
+                                Button {
+                                    onChangeCover()
+                                } label: {
+                                    Label("Trocar capa…", systemImage: "photo")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                            }
                         }
-                        .buttonStyle(.plain).foregroundStyle(Palette.accent)
                         .padding(.top, 2)
                     }
                 }
@@ -783,14 +797,26 @@ struct ItemDetailView: View {
     @State private var edition: EditionInfo?
     @State private var siblings: [CopyRow] = []
     @State private var editEdition = false
+    @State private var pickCover = false
 
     var body: some View {
         ScrollView {
             ItemDetailContent(row: row, downloads: downloads, edition: edition,
                               siblings: siblings,
                               onShowWork: onShowWork, onSelectItem: onSelectItem,
-                              onEditEdition: { editEdition = true })
+                              onEditEdition: { editEdition = true },
+                              onChangeCover: { pickCover = true })
                 .padding()
+        }
+        .fileImporter(isPresented: $pickCover, allowedContentTypes: [.image]) { result in
+            if case .success(let url) = result,
+               let eid = edition?.id,
+               let data = try? Data(contentsOf: url) {
+                Task {
+                    await model.setCover(eid, imageData: data)
+                    edition = try? await model.db?.editionInfo(itemId: row.id)
+                }
+            }
         }
         .sheet(isPresented: $editEdition) {
             if let e = edition {

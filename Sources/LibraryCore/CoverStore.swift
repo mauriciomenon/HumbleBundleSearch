@@ -50,7 +50,8 @@ extension LibraryDatabase {
                 """).compactMap { URL(string: $0["c"] as String) }
         }) ?? []
         var fetched = 0
-        for url in urls where !CoverStore.isCached(url) {
+        for url in urls where url.scheme?.hasPrefix("http") == true
+            && !CoverStore.isCached(url) {
             guard let (data, resp) = try? await URLSession.shared.data(from: url),
                   (resp as? HTTPURLResponse)?.statusCode == 200,
                   // OL /b/isbn/ devolve JPEG em branco de 43B quando o ISBN
@@ -60,5 +61,21 @@ extension LibraryDatabase {
             fetched += 1
         }
         return fetched
+    }
+
+    /// Capa escolhida pelo usuário: bytes vão pro cache sob um pseudo-URL
+    /// `custom://cover/<md5>` — exibe offline e o prefetch ignora (não é http).
+    public func setEditionCover(_ editionId: Int64, imageData: Data) throws {
+        let hash = Insecure.MD5.hash(data: imageData)
+            .map { String(format: "%02x", $0) }.joined()
+        guard let url = URL(string: "custom://cover/\(hash)") else { return }
+        CoverStore.store(imageData, for: url)
+        try db.write { d in
+            try d.execute(sql: """
+                UPDATE editions SET extras =
+                    json_set(COALESCE(extras,'{}'),'$.cover',?)
+                WHERE id=?
+                """, arguments: [url.absoluteString, editionId])
+        }
     }
 }

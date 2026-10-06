@@ -636,3 +636,21 @@ import Testing
     #expect(ed2.kind == "print")
     #expect(ed2.isbn10 == nil && ed2.place == nil)
 }
+
+@Test func setEditionCoverStoresCustomImage() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+    var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft(); d.title = "Book"
+    try await lib.apply(d, to: item)
+    let eid = try await lib.editionInfo(itemId: try #require(item.id))!.id!
+
+    let img = Data(repeating: 0xAB, count: 2000)
+    try await lib.setEditionCover(eid, imageData: img)
+
+    let ed = try await lib.editionInfo(itemId: try #require(item.id))!
+    #expect(ed.coverURL?.scheme == "custom")
+    #expect(CoverStore.cached(ed.coverURL!) == img)
+}
