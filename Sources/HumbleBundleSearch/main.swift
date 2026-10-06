@@ -255,9 +255,11 @@ struct HumbleBundleSearchApp: App {
         }
         .windowResizability(.contentSize)
         Settings {
-            SettingsView {
+            SettingsView(onLinkAll: {
                 await model.linkConfiguredFolders()
-            }
+            }, onSessionSaved: {
+                model.sessionExpired = false
+            })
         }
     }
 

@@ -30,6 +30,7 @@ extension LibraryDatabase {
         }
         // NSEnumerator não itera em contexto async — coleta antes
         for case let url as URL in e.allObjects {
+            if Task.isCancelled { break }
             let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             guard v?.isRegularFile == true, let size = v?.fileSize, size > 0,
                   sizes.contains(Int64(size))

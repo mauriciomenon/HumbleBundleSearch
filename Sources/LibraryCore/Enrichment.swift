@@ -253,9 +253,11 @@ extension LibraryDatabase {
         var r = EnrichResult()
         var cursor: Int64 = 0
         while true {
+            if Task.isCancelled { break }
             let batch = try itemsMissingEdition(limit: limit, after: cursor)
             if batch.isEmpty { break }
             for item in batch {
+                if Task.isCancelled { break }
                 cursor = max(cursor, item.id ?? 0)
                 r.checked += 1
                 do {
@@ -670,19 +672,30 @@ extension LibraryDatabase {
     /// Pipeline completo: GB→OL por item, edições esqueléticas pro resto,
     /// ISBNs retroativos, upgrade de esqueléticas, metadados por ISBN
     /// (descrição + lugar + sumário num fetch só por edição), capas.
-    public func enrichAll() async throws -> (r: EnrichResult, covers: Int,
-                                             openLibrary: Int,
-                                             descriptions: Int) {
+    /// `progress` (opcional) anuncia cada fase — a status bar mostra em
+    /// que pé o pipeline está em vez de um spinner mudo por minutos.
+    public func enrichAll(
+        progress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> (r: EnrichResult, covers: Int,
+                       openLibrary: Int,
+                       descriptions: Int) {
+        progress?("Buscando metadados (GB/OpenLibrary)…")
         let r = try await enrichMissing()
+        progress?("Criando edições esqueléticas…")
         _ = try createSkeletalEditions()
         _ = try await backfillItemIcons()
+        progress?("ISBNs retroativos…")
         _ = try await backfillEditionISBNs()
+        progress?("Atualizando edições esqueléticas…")
         _ = try await upgradeSkeletalEditions()
+        progress?("Sinopses e sumários por ISBN…")
         let meta = try await metaPass(.combined, isbnFetch: { isbn in
             if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
             return try await OpenLibrary.searchISBN(isbn)
         }, olFetch: OpenLibrary.fetch)
+        progress?("Páginas das editoras…")
         _ = try await publisherPass()
+        progress?("Baixando capas…")
         let covers = try backfillCovers() + (await prefetchCovers())
         return (r, covers, meta.ol, meta.descriptions)
     }
@@ -849,6 +862,7 @@ extension LibraryDatabase {
         }
         var updated = 0
         for (pid, raw) in payloads {
+            if Task.isCancelled { break }
             guard let obj = try? JSONSerialization.jsonObject(
                       with: Data(raw.utf8)) as? [String: Any],
                   let subs = obj["subproducts"] as? [[String: Any]]
@@ -937,6 +951,7 @@ extension LibraryDatabase {
             }
             if eds.isEmpty { break }
             for e in eds {
+                if Task.isCancelled { break }
                 cursor = max(cursor, e.id)
                 var draft: EditionDraft?
                 if let isbn = e.isbn, !isbn.isEmpty {
@@ -1041,6 +1056,7 @@ extension LibraryDatabase {
             }
             if eds.isEmpty { break }
             for e in eds {
+                if Task.isCancelled { break }
                 cursor = max(cursor, e.id)
                 if var normDraft = try? await fetch(e.title) {
                     // idem upgradeSkeletalEditions: grava direto via SQL,
@@ -1531,6 +1547,7 @@ extension LibraryDatabase {
             }
             if eds.isEmpty { break }
             for e in eds {
+                if Task.isCancelled { break }
                 cursor = max(cursor, e.id)
                 let r = try await enrichOneEdition(
                     id: e.id, workId: e.workId, isbn: e.isbn,

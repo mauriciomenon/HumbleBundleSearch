@@ -65,6 +65,7 @@ extension LibraryDatabase {
         var fetched = 0
         for url in urls where url.scheme?.hasPrefix("http") == true
             && !CoverStore.isCached(url) {
+            if Task.isCancelled { break }
             guard let (data, resp) = try? await URLSession.shared.data(from: url),
                   (resp as? HTTPURLResponse)?.statusCode == 200,
                   // OL /b/isbn/ devolve JPEG em branco de 43B quando o ISBN

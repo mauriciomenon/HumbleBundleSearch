@@ -63,13 +63,27 @@ final class LibraryModel {
     // quando a PRIMEIRA acabava (remove() tirava o token compartilhado)
     private var busyOps = 0
     var isBusy: Bool { busyOps > 0 }
+    /// O que está rodando agora ("Importando…", "Sincronizando…") — o
+    /// spinner sozinho não dizia qual operação ocupava a app.
+    var busyLabel: String?
     /// Serializa TODAS as formas de enriquecimento (all/pending/selecao).
     private var enrichRunning = false
+    /// Enrich em andamento em qualquer forma — isBusy sobe DEPOIS do
+    /// guard num caminho e deixava uma janela com o retry clicavel.
+    var enrichBusy: Bool { enrichRunning || enrichTask != nil }
     private func withBusy<R>(_ op: String,
                              _ work: () async -> R) async -> R {
-        _ = op // nome mantido na assinatura p/ logs futuros; o flag e global
+        let labels: [String: String] = [
+            "import": "Importando…", "sync": "Sincronizando…",
+            "link": "Vinculando arquivos…", "report": "Gerando relatório…",
+            "export": "Exportando…", "enrich": "Enriquecendo…",
+        ]
         busyOps += 1
-        defer { busyOps -= 1 }
+        if busyLabel == nil { busyLabel = labels[op] }
+        defer {
+            busyOps -= 1
+            if busyOps == 0 { busyLabel = nil }
+        }
         return await work()
     }
     var alertMessage: String?
@@ -131,6 +145,15 @@ final class LibraryModel {
         formatFilter = nil; publisherFilter = nil; yearFilter = nil
         pubYearFilter = nil; authorFilter = nil
         storeFilter = nil; pendingOnly = false; dupOnly = false
+    }
+
+    /// Status de sync/pendência sem reload pesado — o AGENTE diário
+    /// escreve no banco por fora; com o app aberto, lastSync/syncRuns/
+    /// pendingCount ficavam velhos até alguém mexer num filtro.
+    func refreshSyncStatus() async {
+        syncRuns = (try? await db?.syncRuns()) ?? syncRuns
+        if let s = try? await db?.lastSync() { lastSync = s.finishedAt }
+        pendingCount = (try? await db?.pendingCount()) ?? pendingCount
     }
 
     func load() async {
@@ -288,17 +311,37 @@ final class LibraryModel {
         }
     }
 
-    func enrich() async {
-        // mesmo guard do enrichPending — um lote selecionado rodando
-        // mais um enrichAll concorrente duplicava a fila na API.
-        // enrichRunning cobre tambem o caminho inverso: a toolbar nao
-        // cria enrichTask, entao sem o bool um segundo enrich() entrava.
-        guard let db, enrichTask == nil, !enrichRunning else { return }
+    /// Enrich global da toolbar — virou enrichTask pra poder CANCELAR:
+    /// antes rodava solto (spinner mudo, botao Cancelar nao aparecia e
+    /// os loops internos nem checavam isCancelled).
+    func enrich() {
+        guard db != nil, enrichTask == nil, !enrichRunning else { return }
         enrichRunning = true
-        defer { enrichRunning = false }
+        enrichTask = Task {
+            defer { enrichTask = nil; enrichRunning = false
+                    enrichProgress = nil }
+            await runEnrichAll()
+        }
+    }
+
+    private func runEnrichAll() async {
+        guard let db else { return }
         await withBusy("enrich") {
             do {
-                let (r, covers, ol, descs) = try await db.enrichAll()
+                enrichProgress = "Iniciando…"
+                let (r, covers, ol, descs) = try await db.enrichAll { phase in
+                    Task { @MainActor [weak self] in
+                        self?.enrichProgress = phase
+                    }
+                }
+                if Task.isCancelled {
+                    enrichProgress = nil
+                    alertTitle = "Enriquecimento"
+                    alertMessage = "Cancelado — o que já foi gravado continua na biblioteca."
+                    await load()
+                    return
+                }
+                enrichProgress = nil
                 Log.write("enrich",
                           "\(r.matched)/\(r.checked) matched, \(r.failed) falhas, "
                           + "\(r.netErrors) rede, \(covers) capas, "
@@ -419,8 +462,14 @@ final class LibraryModel {
     @discardableResult
     func enrichItem(_ id: Int64) async -> Bool? {
         // mesmo guard dos lotes: o retry solto rodava em paralelo com
-        // enrichAll e nao marcava isBusy (botao seguia clicavel)
-        guard !enrichRunning else { return nil }
+        // enrichAll e nao marcava isBusy (botao seguia clicavel).
+        // Sem alerta aqui era no-op mudo — o chamador trata nil como
+        // "alerta ja exibido" e nao mostraria nada.
+        guard !enrichRunning else {
+            alertTitle = "Enriquecimento"
+            alertMessage = "Já existe um enriquecimento em andamento."
+            return nil
+        }
         enrichRunning = true
         defer { enrichRunning = false }
         return await withBusy("enrich") {
@@ -471,6 +520,13 @@ final class LibraryModel {
     /// Re-enriquece os itens selecionados que ainda são pendentes.
     /// FTS e capas são refeitos uma vez no fim — não a cada item.
     func enrichItems(_ ids: Set<Int64>) async {
+        // fila vazia não é "sem resultado" — a pendência pode ter sido
+        // resolvida entre a contagem e o clique
+        guard !ids.isEmpty else {
+            alertTitle = "Enriquecimento"
+            alertMessage = "Nenhum item pendente no momento."
+            return
+        }
         await withBusy("enrich") {
             var ok = 0, n = 0, errs = 0
             for id in ids.sorted() {

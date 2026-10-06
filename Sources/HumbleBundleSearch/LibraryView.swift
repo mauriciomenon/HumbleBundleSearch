@@ -88,6 +88,14 @@ struct LibraryView: View {
         .task(id: model.filterKey) {
             await model.reloadItems()
         }
+        .task {
+            // o agente diário grava no banco por fora — sem poll, o app
+            // aberto exibia "sync parado"/pendências de ontem pra sempre
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(300))
+                await model.refreshSyncStatus()
+            }
+        }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             for p in providers {
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
@@ -199,7 +207,7 @@ struct LibraryView: View {
                 .help("Exporta a biblioteca inteira em CSV (re-importável)")
             }
             ToolbarItem {
-                Button { Task { await model.enrich() } } label: {
+                Button { model.enrich() } label: {
                     Label("Enriquecer", systemImage: "wand.and.stars")
                 }
                 .disabled(model.isBusy)
@@ -230,8 +238,14 @@ struct LibraryView: View {
                 if model.isBusy {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
-                        if let p = model.enrichProgress {
-                            Text(p).font(uiStyle(.caption)).foregroundStyle(.secondary)
+                        // progresso do enrich (fase/item) ou o nome da
+                        // operação — spinner mudo não dizia nada
+                        let label = model.enrichProgress ?? model.busyLabel
+                        if let label {
+                            Text(label).font(uiStyle(.caption))
+                                .foregroundStyle(.secondary)
+                        }
+                        if model.enrichTask != nil {
                             Button("Cancelar") { model.enrichTask?.cancel() }
                                 .buttonStyle(.plain).font(uiStyle(.caption))
                                 .foregroundStyle(.secondary)
@@ -1245,7 +1259,7 @@ struct ItemDetailView: View {
                                       }
                                   }
                               },
-                              retryDisabled: model.isBusy,
+                              retryDisabled: model.enrichBusy,
                               onLinkItem: { pickAndLink(onlyItem: true) },
                               onLinkAll: {
                                   Task {

@@ -6,6 +6,9 @@ struct SettingsView: View {
     @AppStorage("appearance") var appearance = 0
     @AppStorage("localFolder") var localFolder = ""
     var onLinkAll: (() async -> Void)?
+    /// Avisa o model que uma sessão nova foi salva — o banner
+    /// "Sem sessão" some na hora em vez de esperar o próximo sync.
+    var onSessionSaved: (() -> Void)?
     @State private var folders: [String] = []
     @State private var cookie = ""
     @State private var saved = false
@@ -40,6 +43,7 @@ struct SettingsView: View {
                         // se o Keychain confirmou
                         saved = Keychain.set(cookie, account: "humble_session")
                         try? SessionStore.save(cookie)
+                        onSessionSaved?()
                     }
                     .disabled(cookie.isEmpty)
                     if saved { Text("salvo").foregroundStyle(.secondary) }
