@@ -328,10 +328,11 @@ public actor LibraryDatabase {
         let iid = try upsertItem(item)
         item.id = iid
         var d = EditionDraft()
+        d.source = "manual"
         d.title = t
         d.authors = authors
         d.publisher = publisher
-        d.isbn13 = isbn13
+        d.isbn13 = isbn13.flatMap(Self.normalizeISBN)
         d.pubDate = pubDate
         try apply(d, to: item, kind: kind == "print" ? "print" : "digital")
         if let format, !format.isEmpty {
@@ -343,8 +344,17 @@ public actor LibraryDatabase {
 
     /// Apaga um item: downloads caem em cascata; depois poda órfãos.
     public func deleteItem(_ id: Int64) throws {
+        try deleteItems([id])
+    }
+
+    /// Apaga vários itens numa transação só — FTS refeito UMA vez no fim
+    /// (apagar 50 itens um a um reconstruía o índice 50 vezes).
+    public func deleteItems(_ ids: [Int64]) throws {
+        guard !ids.isEmpty else { return }
         try db.write { d in
-            try d.execute(sql: "DELETE FROM items WHERE id=?", arguments: [id])
+            for id in ids {
+                try d.execute(sql: "DELETE FROM items WHERE id=?", arguments: [id])
+            }
             try Self.pruneOrphans(d)
         }
         try rebuildFTS()
@@ -360,12 +370,19 @@ public actor LibraryDatabase {
         case title, recent, publisher, copies
     }
 
+    /// Filtro de editora é pelo nome CANÔNICO — o picker e as barras de
+    /// stats mostram "O'Reilly" mas os dados têm "O'Reilly Media, Inc.".
+    /// Variantes cruas são resolvidas antes do read (não dá pra aninhar).
     public func itemRows(purchaseId: Int64? = nil, search: String = "",
                          format: String? = nil, publisher: String? = nil,
-                         year: String? = nil, store: String? = nil,
+                         year: String? = nil, pubYear: String? = nil,
+                         author: String? = nil, store: String? = nil,
                          pendingOnly: Bool = false,
                          sort: ItemSort = .title) throws -> [ItemRow] {
-        try db.read { d in
+        let publisherIsNull = publisher == Self.noPublisherLabel
+        let publisherVals = publisherIsNull ? nil
+            : try publisher.map { try publisherVariants($0) }
+        return try db.read { d in
             var sql = """
                 SELECT i.id, i.remote_name, i.machine_name, i.extras,
                        p.title AS bundle, p.purchased_at, s.name AS store,
@@ -398,15 +415,33 @@ public actor LibraryDatabase {
                 conds.append("EXISTS (SELECT 1 FROM downloads d2 WHERE d2.item_id = i.id AND d2.format = ?)")
                 args.append(format)
             }
-            if let publisher {
-                // mesmo COALESCE da exibicao — barra de stats com editora
-                // corrigida/manual nao pode levar a lista vazia
-                conds.append("COALESCE(ed.publisher, json_extract(i.extras,'$.payee')) = ?")
-                args.append(publisher)
+            if publisherIsNull {
+                conds.append("""
+                    COALESCE(ed.publisher,
+                             json_extract(i.extras,'$.payee')) IS NULL
+                    """)
+            } else if let publisherVals, !publisherVals.isEmpty {
+                // nome canônico cobre todas as variantes cruas da editora
+                conds.append("""
+                    COALESCE(ed.publisher,
+                        json_extract(i.extras,'$.payee'))
+                        IN (\(publisherVals.map { _ in "?" }.joined(separator: ",")))
+                    """)
+                args.append(contentsOf: publisherVals.map { $0 as (any DatabaseValueConvertible)? })
             }
             if let year {
                 conds.append("substr(p.purchased_at,1,4) = ?")
                 args.append(year)
+            }
+            if let pubYear {
+                conds.append("substr(ed.pub_date,1,4) = ?")
+                args.append(pubYear)
+            }
+            if let author {
+                conds.append("""
+                    i.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)
+                    """)
+                args.append("{author} : \"\(author.replacingOccurrences(of: "\"", with: ""))\"")
             }
             if let store {
                 conds.append("s.name = ?")
@@ -415,7 +450,11 @@ public actor LibraryDatabase {
             if pendingOnly {
                 conds.append("""
                     (i.edition_id IS NULL
-                     OR json_extract(ed.extras,'$.skeleton') = 1)
+                     OR json_extract(ed.extras,'$.skeleton') = 1
+                     OR (COALESCE(wk.description,'') = ''
+                         AND COALESCE(json_extract(ed.extras,'$.desc'),0) = 0
+                         AND COALESCE(NULLIF(ed.isbn13,''),
+                             NULLIF(ed.isbn10,'')) IS NOT NULL))
                     """)
             }
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
@@ -431,21 +470,33 @@ public actor LibraryDatabase {
                          json_extract(i.extras,'$.payee'), ''), display_title
                     """
             case .copies:
-                // para itens: mais formatos primeiro
-                sql += " ORDER BY COUNT(dl.format) DESC, display_title"
+                // itens cujo work tem mais cópias primeiro — o rótulo
+                // "Cópias" ordenava por nº de formatos (nada a ver)
+                sql += """
+                     ORDER BY (SELECT COUNT(*) FROM items i2
+                               JOIN editions e2 ON e2.id = i2.edition_id
+                               WHERE e2.work_id = ed.work_id) DESC, display_title
+                    """
             }
             return try ItemRow.fetchAll(d, sql: sql, arguments: StatementArguments(args))
         }
     }
 
-    /// Ids dos itens pendentes de metadados (sem edição ou esquelética).
+    /// Ids dos itens pendentes de metadados: sem edição, esquelética, ou
+    /// edição com ISBN cuja obra ainda não tem sinopse nem flag `desc`
+    /// (fila que a passada de metadados processaria).
     public func pendingItemIds() throws -> [Int64] {
         try db.read { d in
             try Int64.fetchAll(d, sql: """
                 SELECT i.id FROM items i
                 LEFT JOIN editions e ON e.id = i.edition_id
+                LEFT JOIN works w ON w.id = e.work_id
                 WHERE i.edition_id IS NULL
                    OR json_extract(e.extras,'$.skeleton') = 1
+                   OR (COALESCE(w.description,'') = ''
+                       AND COALESCE(json_extract(e.extras,'$.desc'),0) = 0
+                       AND COALESCE(NULLIF(e.isbn13,''),
+                           NULLIF(e.isbn10,'')) IS NOT NULL)
                 ORDER BY i.id
                 """)
         }
@@ -485,14 +536,20 @@ public actor LibraryDatabase {
         return bad.map { ($0.id, $0.remoteName, $0.workTitle) }
     }
 
-    /// Quantos itens ainda faltam metadados (sem edição ou esquelética).
+    /// Quantos itens ainda faltam metadados — mesmo critério do
+    /// `pendingItemIds` (sem edição, esquelética ou sem sinopse buscável).
     public func pendingCount() throws -> Int {
         try db.read { d in
             try Int.fetchOne(d, sql: """
                 SELECT COUNT(*) FROM items i
                 LEFT JOIN editions e ON e.id = i.edition_id
+                LEFT JOIN works w ON w.id = e.work_id
                 WHERE i.edition_id IS NULL
                    OR json_extract(e.extras,'$.skeleton') = 1
+                   OR (COALESCE(w.description,'') = ''
+                       AND COALESCE(json_extract(e.extras,'$.desc'),0) = 0
+                       AND COALESCE(NULLIF(e.isbn13,''),
+                           NULLIF(e.isbn10,'')) IS NOT NULL)
                 """) ?? 0
         }
     }
@@ -536,11 +593,50 @@ public actor LibraryDatabase {
         }
     }
 
+    /// Rótulo da barra/filtro pra itens sem editora nenhuma.
+    public static let noPublisherLabel = "(sem editora)"
+
+    /// Picker de editoras nos nomes CANÔNICOS — o filtro aceita canônico e
+    /// casa todas as variantes cruas (payee do payload ou publisher da
+    /// edição enriquecida/manual). Quem não tem editora entra como
+    /// "(sem editora)".
     public func distinctPublishers() throws -> [String] {
         try db.read { d in
+            let vals = try String?.fetchAll(d, sql: """
+                SELECT DISTINCT COALESCE(e.publisher,
+                    json_extract(i.extras,'$.payee'))
+                FROM items i LEFT JOIN editions e ON e.id = i.edition_id
+                """)
+            var set = Set<String>()
+            for v in vals {
+                set.insert(v.map(canonicalPublisher) ?? Self.noPublisherLabel)
+            }
+            return set.sorted()
+        }
+    }
+
+    /// Variantes cruas (payee/publisher) cobertas por um nome canônico —
+    /// o filtro compara com o conjunto inteiro, não uma forma só.
+    func publisherVariants(_ canonical: String) throws -> [String] {
+        try db.read { d in
+            let vals = try String?.fetchAll(d, sql: """
+                SELECT DISTINCT COALESCE(e.publisher,
+                    json_extract(i.extras,'$.payee'))
+                FROM items i LEFT JOIN editions e ON e.id = i.edition_id
+                """)
+            return vals.compactMap { $0 }
+                .filter { canonicalPublisher($0) == canonical }
+        }
+    }
+
+    /// Anos de publicação distintos das edições — picker do filtro
+    /// "Ano de publicação" (diferente do ano de compra).
+    public func distinctPubYears() throws -> [String] {
+        try db.read { d in
             try String.fetchAll(d, sql: """
-                SELECT DISTINCT json_extract(extras,'$.payee') FROM items
-                WHERE json_extract(extras,'$.payee') IS NOT NULL ORDER BY 1
+                SELECT DISTINCT substr(pub_date,1,4) FROM editions
+                WHERE pub_date IS NOT NULL AND length(pub_date) >= 4
+                ORDER BY 1 DESC
                 """)
         }
     }

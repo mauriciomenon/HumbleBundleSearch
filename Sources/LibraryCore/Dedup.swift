@@ -32,9 +32,13 @@ public struct CopyRow: Decodable, FetchableRecord, Sendable, Identifiable {
 extension LibraryDatabase {
     public func workRows(search: String = "", format: String? = nil,
                          publisher: String? = nil, year: String? = nil,
+                         pubYear: String? = nil, author: String? = nil,
                          store: String? = nil,
                          sort: ItemSort = .title) throws -> [WorkRow] {
-        try db.read { d in
+        let publisherIsNull = publisher == Self.noPublisherLabel
+        let publisherVals = publisherIsNull ? nil
+            : try publisher.map { try publisherVariants($0) }
+        return try db.read { d in
             var sql = """
                 SELECT w.id, w.title,
                   (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
@@ -71,14 +75,32 @@ extension LibraryDatabase {
                     """)
                 args.append(format)
             }
-            if let publisher {
-                // mesmo COALESCE do SELECT — senao editora corrigida "some" do filtro
-                conds.append("COALESCE(e.publisher, json_extract(i.extras,'$.payee')) = ?")
-                args.append(publisher)
+            if publisherIsNull {
+                conds.append("""
+                    COALESCE(e.publisher,
+                             json_extract(i.extras,'$.payee')) IS NULL
+                    """)
+            } else if let publisherVals, !publisherVals.isEmpty {
+                conds.append("""
+                    COALESCE(e.publisher,
+                        json_extract(i.extras,'$.payee'))
+                        IN (\(publisherVals.map { _ in "?" }.joined(separator: ",")))
+                    """)
+                args.append(contentsOf: publisherVals.map { $0 as (any DatabaseValueConvertible)? })
             }
             if let year {
                 conds.append("substr(p.purchased_at,1,4) = ?")
                 args.append(year)
+            }
+            if let pubYear {
+                conds.append("substr(e.pub_date,1,4) = ?")
+                args.append(pubYear)
+            }
+            if let author {
+                conds.append("""
+                    i.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)
+                    """)
+                args.append("{author} : \"\(author.replacingOccurrences(of: "\"", with: ""))\"")
             }
             if let store {
                 conds.append("s.name = ?")
@@ -116,8 +138,22 @@ extension LibraryDatabase {
     }
 
     /// Absorve `from` em `into`: edições, autores e séries migram; work origem some.
+    /// Campos que só a origem tinha (descrição, subtítulo, idioma, extras)
+    /// migram ANTES do delete — mesclar não pode perder metadados.
     public func mergeWork(from: Int64, into: Int64) throws {
         try db.write { d in
+            try d.execute(sql: """
+                UPDATE works SET
+                  subtitle = COALESCE(NULLIF(subtitle,''),
+                        (SELECT subtitle FROM works WHERE id=?)),
+                  language = COALESCE(NULLIF(language,''),
+                        (SELECT language FROM works WHERE id=?)),
+                  description = COALESCE(NULLIF(description,''),
+                        (SELECT description FROM works WHERE id=?)),
+                  extras = COALESCE(extras,
+                        (SELECT extras FROM works WHERE id=?))
+                WHERE id = ?
+                """, arguments: [from, from, from, from, into])
             try d.execute(sql: "UPDATE editions SET work_id=? WHERE work_id=?",
                           arguments: [into, from])
             try d.execute(sql: """
@@ -135,26 +171,41 @@ extension LibraryDatabase {
         try rebuildFTS()
     }
 
-    /// Religa a cópia a outra obra (primeira edição dela) — corrige
-    /// dedup errado sem mandar o item de volta pra fila de enriquecimento.
-    /// Edição/obra de origem órfãs são podadas.
+    /// Religa a cópia a outra obra — corrige dedup errado sem mandar o
+    /// item de volta pra fila de enriquecimento. Quando a edição só tem
+    /// esta cópia, ela migra INTEIRA (metadados preservados); compartilhada,
+    /// a cópia aponta pra primeira edição do destino. Órfãos são podados.
     public func moveItemToWork(_ itemId: Int64, workId: Int64) throws {
         try db.write { d in
-            guard let eid = try Int64.fetchOne(d, sql: """
-                    SELECT id FROM editions WHERE work_id=? ORDER BY id LIMIT 1
-                    """, arguments: [workId]) else { return }
-            try d.execute(sql: "UPDATE items SET edition_id=? WHERE id=?",
-                          arguments: [eid, itemId])
+            let eid = try Int64.fetchOne(d, sql:
+                "SELECT edition_id FROM items WHERE id=?", arguments: [itemId])
+            let users = eid.flatMap {
+                try? Int.fetchOne(d, sql:
+                    "SELECT COUNT(*) FROM items WHERE edition_id=?",
+                    arguments: [$0])
+            } ?? 0
+            if let eid, users <= 1 {
+                try d.execute(sql: "UPDATE editions SET work_id=? WHERE id=?",
+                              arguments: [workId, eid])
+            } else {
+                guard let target = try Int64.fetchOne(d, sql: """
+                        SELECT id FROM editions WHERE work_id=? ORDER BY id LIMIT 1
+                        """, arguments: [workId]) else { return }
+                try d.execute(sql: "UPDATE items SET edition_id=? WHERE id=?",
+                              arguments: [target, itemId])
+            }
             try Self.pruneOrphans(d)
         }
         try rebuildFTS()
     }
 
     /// Tira o item da edição — volta para a fila de enriquecimento.
+    /// Edição/obra que ficarem sem nenhum item são podadas.
     public func unlinkItem(_ itemId: Int64) throws {
         try db.write { d in
             try d.execute(sql: "UPDATE items SET edition_id=NULL WHERE id=?",
                           arguments: [itemId])
+            try Self.pruneOrphans(d)
         }
         try rebuildFTS()
     }
@@ -208,6 +259,18 @@ extension LibraryDatabase {
             }
         }
         try rebuildFTS()
+    }
+
+    /// Nome e volume das séries da obra — o GROUP_CONCAT da listagem não
+    /// carrega o volume; sem isso salvar a série apagava o volume guardado.
+    public func workSeries(_ workId: Int64) throws -> [(name: String, volume: String?)] {
+        try db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT s.name, ws.volume FROM work_series ws
+                JOIN series s ON s.id = ws.series_id WHERE ws.work_id=?
+                """, arguments: [workId])
+            .map { ($0["name"] as String, $0["volume"] as String?) }
+        }
     }
 
     public func allSeries() throws -> [String] {

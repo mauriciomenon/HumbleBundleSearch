@@ -16,6 +16,11 @@ extension LibraryDatabase {
         guard let header = rows.first, header.contains("title") else {
             throw ImportError.invalidExport
         }
+        // Dictionary(uniqueKeysWithValues:) faz TRAP em cabeçalho
+        // duplicado — valida antes pra virar erro recuperável
+        guard Set(header).count == header.count else {
+            throw ImportError.duplicateHeader
+        }
         let col = Dictionary(uniqueKeysWithValues: header.enumerated().map { ($1, $0) })
         func v(_ row: [String], _ name: String) -> String? {
             guard let i = col[name], i < row.count else { return nil }
@@ -52,9 +57,14 @@ extension LibraryDatabase {
             let itemId = try upsertItem(item)
             result.itemsUpserted += 1
 
-            if let format = v(row, "format") {
+            // exportCSV escreve "pdf;epub" numa coluna — reimportar sem
+            // separar criava um formato literal "pdf;epub" que quebrava
+            // filtros e contagens
+            for f in (v(row, "format") ?? "")
+                .split(separator: ";").map({ $0.trimmingCharacters(in: .whitespaces) })
+                .filter({ !$0.isEmpty }) {
                 _ = try upsertDownload(Download(
-                    itemId: itemId, format: format.lowercased(),
+                    itemId: itemId, format: f.lowercased(),
                     sizeBytes: v(row, "size").flatMap { Int64($0) },
                     url: v(row, "url")))
                 result.downloadsUpserted += 1
@@ -63,9 +73,10 @@ extension LibraryDatabase {
             // colunas bibliográficas → edição real + dedup por ISBN
             if v(row, "isbn13") != nil || v(row, "isbn10") != nil || v(row, "publisher") != nil {
                 var d = EditionDraft()
+                d.source = "csv"
                 d.title = title
-                d.isbn10 = v(row, "isbn10")
-                d.isbn13 = v(row, "isbn13")
+                d.isbn10 = v(row, "isbn10").flatMap(Self.normalizeISBN)
+                d.isbn13 = v(row, "isbn13").flatMap(Self.normalizeISBN)
                 d.publisher = v(row, "publisher")
                 d.pubDate = v(row, "pubdate")
                 d.pages = v(row, "pages").flatMap { Int($0) }

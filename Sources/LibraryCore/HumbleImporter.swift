@@ -4,10 +4,14 @@ public struct ImportResult: Sendable {
     public var ordersSeen = 0
     public var itemsUpserted = 0
     public var downloadsUpserted = 0
+    /// Orders que a API não devolveu (HTTP != 200) — sync parcial não
+    /// pode fingir sucesso completo.
+    public var ordersFailed = 0
 }
 
 public enum ImportError: Error {
     case invalidExport
+    case duplicateHeader
     case http(Int)
 }
 
@@ -51,7 +55,9 @@ private struct HumbleOrder: Decodable {
 
 /// Sync M2/M3: fetch autenticado da API do Humble com o cookie _simpleauth_sess.
 public enum HumbleSync {
-    public static func fetchOrders(cookie: String) async throws -> [Any] {
+    /// `failed` conta orders que a API não devolveu — o chamador reporta
+    /// sync parcial em vez de fingir sucesso completo.
+    public static func fetchOrders(cookie: String) async throws -> (orders: [Any], failed: Int) {
         func get(_ url: String) async throws -> (Data, HTTPURLResponse) {
             var req = URLRequest(url: URL(string: url)!)
             req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
@@ -68,19 +74,20 @@ public enum HumbleSync {
         }
 
         var orders: [Any] = []
+        var failed = 0
         for entry in list {
             guard let dict = entry as? [String: Any],
                   let key = dict["gamekey"] as? String else { continue }
             let (odata, oresp) = try await get(
                 "https://www.humblebundle.com/api/v1/order/\(key)?all_tpkds=true")
-            guard oresp.statusCode == 200 else { continue }
-            if var obj = try JSONSerialization.jsonObject(with: odata) as? [String: Any] {
-                obj["gamekey"] = key // order detail nem sempre traz o gamekey
-                orders.append(obj)
-            }
+            guard oresp.statusCode == 200,
+                  var obj = try JSONSerialization.jsonObject(with: odata) as? [String: Any]
+            else { failed += 1; continue }
+            obj["gamekey"] = key // order detail nem sempre traz o gamekey
+            orders.append(obj)
             try await Task.sleep(for: .milliseconds(250)) // educado com a API
         }
-        return orders
+        return (orders, failed)
     }
 }
 
@@ -97,7 +104,12 @@ extension LibraryDatabase {
     /// Sync ao vivo — M2/M3: busca orders e passa pelo mesmo pipeline idempotente.
     @discardableResult
     public func syncHumble(cookie: String) async throws -> ImportResult {
-        try importOrders(await HumbleSync.fetchOrders(cookie: cookie), source: "humble-sync")
+        let (orders, failed) = try await HumbleSync.fetchOrders(cookie: cookie)
+        var r = try importOrders(orders, source: "humble-sync",
+                                 notes: failed > 0
+                                    ? "\(failed) orders falharam na API" : nil)
+        r.ordersFailed = failed
+        return r
     }
 
     public enum SyncAuthError: Error { case noSession }
@@ -125,8 +137,10 @@ extension LibraryDatabase {
 
     /// Pipeline compartilhado. Idempotente: upsert por gamekey/machine_name;
     /// raw payload de cada order fica em purchases.remote_payload.
+    /// `notes` vai pra auditoria em sync_runs (ex.: "N orders falharam").
     @discardableResult
-    public func importOrders(_ rawOrders: [Any], source: String) throws -> ImportResult {
+    public func importOrders(_ rawOrders: [Any], source: String,
+                             notes: String? = nil) throws -> ImportResult {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let storeId = try upsertStore(name: "humble", url: "https://www.humblebundle.com", country: "us")
@@ -178,7 +192,8 @@ extension LibraryDatabase {
             }
         }
         try rebuildFTS()
-        try recordSync(source: source, purchasesSeen: result.ordersSeen)
+        try recordSync(source: source, purchasesSeen: result.ordersSeen,
+                       notes: notes)
         return result
     }
 }

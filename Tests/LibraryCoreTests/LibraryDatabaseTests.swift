@@ -95,7 +95,10 @@ import Testing
     #expect(try await lib.itemRows(year: "2026").count == 1)
     #expect(try await lib.itemRows(year: "1999").isEmpty)
     #expect(try await lib.distinctFormats() == ["epub", "pdf"])
-    #expect(try await lib.distinctPublishers() == ["O'Reilly Media"])
+    // picker fala o nome canônico ("O'Reilly"), não a variante crua do payee
+    #expect(try await lib.distinctPublishers() == ["O'Reilly"])
+    // filtro canônico casa o payee cru no extras
+    #expect(try await lib.itemRows(publisher: "O'Reilly").count == 1)
     #expect(try await lib.distinctYears() == ["2026"])
 }
 
@@ -167,9 +170,232 @@ import Testing
     #expect(works[0].copies == 2)
     #expect(works[0].series == "Penguin Classics")
 
-    // desvincular volta para a fila de enriquecimento
+    // desvincular volta para a fila de enriquecimento — e a edição
+    // esvaziada é podada (antes sobrava edição/obra morta)
     try await lib.unlinkItem(i1)
     #expect(try await lib.itemsMissingEdition().count == 1)
+    works = try await lib.workRows()
+    #expect(works.count == 1 && works[0].copies == 1)
+}
+
+@Test func mergeWorkPreservesSourceFields() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    var i1 = Item(purchaseId: p, remoteName: "Book A", machineName: "a")
+    var i2 = Item(purchaseId: p, remoteName: "Book B", machineName: "b")
+    i1.id = try await lib.upsertItem(i1)
+    i2.id = try await lib.upsertItem(i2)
+    var dA = EditionDraft(); dA.title = "Obra Rica"
+    dA.description = "Sinopse que só existe na obra absorvida."
+    dA.subtitle = "Sub da origem"
+    var dB = EditionDraft(); dB.title = "Obra Pelada"
+    try await lib.apply(dA, to: i1)
+    try await lib.apply(dB, to: i2)
+    let rich = try await lib.workRows().first { $0.title == "Obra Rica" }!
+    let bare = try await lib.workRows().first { $0.title == "Obra Pelada" }!
+
+    try await lib.mergeWork(from: rich.id, into: bare.id)
+
+    // descrição/subtítulo da origem migram — merge não perde metadados
+    let info = try await lib.editionInfo(itemId: i2.id!)
+    #expect(info?.description == "Sinopse que só existe na obra absorvida.")
+    #expect(info?.subtitle == "Sub da origem")
+}
+
+@Test func upsertWorkSeparatesHomonymsByAuthor() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    var i1 = Item(purchaseId: p, remoteName: "Democracy", machineName: "a")
+    var i2 = Item(purchaseId: p, remoteName: "Democracy", machineName: "b")
+    i1.id = try await lib.upsertItem(i1)
+    i2.id = try await lib.upsertItem(i2)
+    var d1 = EditionDraft(); d1.title = "Democracy"; d1.authors = ["Achille Mbembe"]
+    var d2 = EditionDraft(); d2.title = "Democracy"; d2.authors = ["David Held"]
+    try await lib.apply(d1, to: i1)
+    try await lib.apply(d2, to: i2)
+
+    // mesmo título + autores disjuntos → livros diferentes, não funde
+    #expect(try await lib.workRows().count == 2)
+    // um dos lados sem autor → homônimo continua separado do outro
+    var i3 = Item(purchaseId: p, remoteName: "Democracy", machineName: "c")
+    i3.id = try await lib.upsertItem(i3)
+    var d3 = EditionDraft(); d3.title = "Democracy"; d3.authors = ["Achille Mbembe"]
+    d3.isbn13 = "9781234567890"
+    try await lib.apply(d3, to: i3)
+    #expect(try await lib.workRows().count == 2) // Mbembe funde com i1
+    #expect(try await lib.workRows().map(\.copies).sorted() == [1, 2])
+}
+
+@Test func publisherPickerIsCanonical() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    // uma com payee cru, uma com editora enriquecida, uma sem nada
+    var i1 = Item(purchaseId: p, remoteName: "Book A", machineName: "a",
+                  extras: #"{"payee":"O'Reilly Media, Inc."}"#)
+    i1.id = try await lib.upsertItem(i1)
+    var i2 = Item(purchaseId: p, remoteName: "Book B", machineName: "b")
+    i2.id = try await lib.upsertItem(i2)
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Book C",
+                                      machineName: "c"))
+    var dB = EditionDraft(); dB.title = "Book B"; dB.publisher = "O'Reilly Media"
+    try await lib.apply(dB, to: i2)
+
+    // picker mostra o nome canônico, não cada variante crua
+    let pubs = try await lib.distinctPublishers()
+    #expect(pubs.contains("O'Reilly"))
+    #expect(!pubs.contains("O'Reilly Media, Inc."))
+    #expect(pubs.contains(LibraryDatabase.noPublisherLabel))
+    // filtro canônico casa as duas variantes (payee cru + publisher da edição)
+    #expect(try await lib.itemRows(publisher: "O'Reilly").count == 2)
+    // sentinel pega só quem não tem editora
+    #expect(try await lib.itemRows(
+        publisher: LibraryDatabase.noPublisherLabel).count == 1)
+}
+
+@Test func csvRejectsDuplicateHeaderAndSplitsFormats() async throws {
+    let lib = try LibraryDatabase()
+    // cabeçalho duplicado virava crash em Dictionary(uniqueKeysWithValues:)
+    let bad = "title,title\nA,B".data(using: .utf8)!
+    await #expect(throws: ImportError.self) {
+        try await lib.importCSV(bad)
+    }
+    // "pdf;epub" exportado numa coluna reimporta como DOIS formatos
+    let csv = """
+        title,format
+        Meu Livro,pdf;epub
+        """.data(using: .utf8)!
+    let r = try await lib.importCSV(csv)
+    #expect(r.downloadsUpserted == 2)
+    let item = try await lib.itemRows().first!
+    let dls = try await lib.downloads(itemId: item.id)
+    #expect(dls.map(\.format).sorted() == ["epub", "pdf"])
+}
+
+@Test func pendingIncludesEditionsWithoutDescription() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567890"
+    try await lib.apply(d, to: item)
+
+    // edição completa mas sem sinopse e sem flag desc → conta como pendente
+    #expect(try await lib.pendingItemIds() == [item.id!])
+    #expect(try await lib.pendingCount() == 1)
+    // edição sem isbn + sem desc → não tem como buscar → não pende
+    var i2 = Item(purchaseId: p, remoteName: "No ISBN Book", machineName: "y")
+    i2.id = try await lib.upsertItem(i2)
+    var d2 = EditionDraft(); d2.title = "No ISBN Book"
+    try await lib.apply(d2, to: i2)
+    #expect(try await lib.pendingItemIds() == [item.id!])
+}
+
+@Test func updateEditionNormalizesAndRejectsISBN() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+    var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
+    item.id = try await lib.upsertItem(item)
+    try await lib.apply(EditionDraft(), to: item)
+    let ed = try await lib.editionInfo(itemId: item.id!)!
+
+    try await lib.updateEdition(ed.id!, publisher: "", pubDate: "",
+                                isbn13: "978-85-359-2000-0", isbn10: "lixo",
+                                pages: nil, place: "", language: "", kind: "")
+    let ed2 = try await lib.editionInfo(itemId: item.id!)!
+    // hífens saem; entrada inválida não vira "lixo" no banco
+    #expect(ed2.isbn13 == "9788535920000")
+    #expect(ed2.isbn10 == nil)
+}
+
+@Test func moveItemToWorkPreservesSoleEdition() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+    var wrong = Item(purchaseId: p, remoteName: "Livro X", machineName: "x")
+    wrong.id = try await lib.upsertItem(wrong)
+    var dW = EditionDraft(); dW.title = "Obra Errada"
+    dW.publisher = "Editora Rica"; dW.isbn13 = "9781234567890"; dW.pages = 300
+    try await lib.apply(dW, to: wrong)
+    var right = Item(purchaseId: p, remoteName: "Obra Certa", machineName: "y")
+    right.id = try await lib.upsertItem(right)
+    var dR = EditionDraft(); dR.title = "Obra Certa"
+    try await lib.apply(dR, to: right)
+    let rightWork = try await lib.workRows().first { $0.title == "Obra Certa" }!.id
+
+    try await lib.moveItemToWork(wrong.id!, workId: rightWork)
+
+    // edição de uso exclusivo migra INTEIRA — metadados não se perdem
+    let info = try await lib.editionInfo(itemId: wrong.id!)
+    #expect(info?.publisher == "Editora Rica")
+    #expect(info?.isbn13 == "9781234567890")
+    #expect(info?.pages == 300)
+}
+
+@Test func applyStoresRealSourceNotAlwaysGoogle() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+    var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft()
+    d.title = "Book"; d.source = "openlibrary"; d.sourceId = "/works/OL999W"
+    try await lib.apply(d, to: item)
+
+    let info = try await lib.editionInfo(itemId: item.id!)!
+    // proveniência real — antes gravava "google_books" pra tudo
+    #expect(info.sourceName == "Open Library")
+    #expect(info.sourceURL?.absoluteString
+        == "https://openlibrary.org/works/OL999W")
+}
+
+@Test func olFlagOnlyMarkedWhenDataArrives() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+    var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567890"
+    try await lib.apply(d, to: item)
+
+    // falha transitória (sem registro/rede) → nada gravado, retenta depois
+    #expect(try await lib.enrichOpenLibrary { _ in nil } == 0)
+    final class Counter: @unchecked Sendable { var n = 0 }
+    let calls = Counter()
+    _ = try await lib.enrichOpenLibrary { _ in
+        calls.n += 1 // não estava marcada → chama de novo
+        var o = OpenLibraryData(); o.place = "Lisboa"
+        return o
+    }
+    #expect(calls.n == 1)
+    let info = try await lib.editionInfo(itemId: item.id!)
+    #expect(info?.place == "Lisboa")
+    // marcada com dado → não re-busca
+    _ = try await lib.enrichOpenLibrary { _ in
+        Issue.record("edição já coberta não deve re-buscar")
+        return nil
+    }
+}
+
+@Test func spendPerYearSplitsCurrencies() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    _ = try await lib.upsertPurchase(Purchase(
+        storeId: s, remoteKey: "a", title: "A", purchasedAt: "2024-01-01",
+        totalCents: 2000, currency: "USD"))
+    _ = try await lib.upsertPurchase(Purchase(
+        storeId: s, remoteKey: "b", title: "B", purchasedAt: "2024-02-01",
+        totalCents: 10000, currency: "BRL"))
+
+    let spend = try await lib.stats().spendPerYear
+    // moedas não somam como se fossem USD — um ponto por moeda
+    #expect(spend.count == 2)
+    #expect(spend.first { $0.label.contains("USD") }?.value == 20.0)
+    #expect(spend.first { $0.label.contains("BRL") }?.value == 100.0)
 }
 
 @Test func fuzzyScoreAndStats() async throws {
@@ -337,14 +563,16 @@ import Testing
         return d
     }
 
-    let n = try await lib.enrichDescriptions { isbn in
-        #expect(isbn == "9781234567890")
-        var d = EditionDraft()
-        d.description = "Um livro sobre coisas."
-        d.categories = ["Computers", "Programming"]
-        d.sourceId = "gbVol123"
-        return d
-    }
+    let n = try await lib.enrichDescriptions(
+        isbnFetch: { isbn in
+            #expect(isbn == "9781234567890")
+            var d = EditionDraft()
+            d.description = "Um livro sobre coisas."
+            d.categories = ["Computers", "Programming"]
+            d.sourceId = "gbVol123"
+            return d
+        },
+        olFetch: { _ in nil })
     #expect(n == 1)
     let info = try await lib.editionInfo(itemId: i1)
     #expect(info?.description == "Um livro sobre coisas.")
@@ -353,10 +581,12 @@ import Testing
         == "https://books.google.com/books?id=gbVol123")
 
     // edição marcada (desc=1) não re-busca na segunda passada
-    let again = try await lib.enrichDescriptions { _ -> EditionDraft? in
-        Issue.record("edição marcada não deve re-buscar")
-        return nil
-    }
+    let again = try await lib.enrichDescriptions(
+        isbnFetch: { _ -> EditionDraft? in
+            Issue.record("edição marcada não deve re-buscar")
+            return nil
+        },
+        olFetch: { _ in nil })
     #expect(again == 0)
 
     // draft sem descrição (GB sem quota / OL search) → o registro de edição

@@ -20,6 +20,9 @@ public struct LibraryStats: Sendable {
     public var totalWorks = 0
     public var totalDownloads = 0
     public var totalBytes: Int64 = 0
+    /// Obras ainda sem sinopse — cobertura de metadados, não só a fila
+    /// de pendência (que conta só sem-edição/esqueléticas).
+    public var worksWithoutDescription = 0
 }
 
 extension LibraryDatabase {
@@ -31,14 +34,25 @@ extension LibraryDatabase {
                 FROM purchases WHERE purchased_at IS NOT NULL
                 GROUP BY label ORDER BY label
                 """)
+            // gasto por ano POR moeda — somar BRL+USD como se fosse USD
+            // inflava o gráfico. Sufixo " BRL" só aparece quando o ano
+            // tem mais de uma moeda; o filtro usa os 4 primeiros chars.
             s.spendPerYear = try StatPoint.fetchAll(d, sql: """
-                SELECT substr(purchased_at,1,4) AS label,
-                       COALESCE(SUM(total_cents),0)/100.0 AS value
+                SELECT substr(purchased_at,1,4) ||
+                    CASE WHEN (SELECT COUNT(DISTINCT currency) FROM purchases p2
+                               WHERE substr(p2.purchased_at,1,4)
+                                   = substr(purchases.purchased_at,1,4)) > 1
+                          AND currency IS NOT NULL
+                         THEN ' ' || currency ELSE '' END AS label,
+                    COALESCE(SUM(total_cents),0)/100.0 AS value
                 FROM purchases WHERE purchased_at IS NOT NULL
-                GROUP BY label ORDER BY label
+                GROUP BY substr(purchased_at,1,4), currency
+                ORDER BY label
                 """)
+            // sentinel compartilhado com o picker de editoras — um lugar só
             let rawPublishers = try StatPoint.fetchAll(d, sql: """
-                SELECT COALESCE(e.publisher, json_extract(i.extras,'$.payee'), '(sem editora)') AS label,
+                SELECT COALESCE(e.publisher, json_extract(i.extras,'$.payee'),
+                       '\(LibraryDatabase.noPublisherLabel)') AS label,
                        COUNT(*) AS value
                 FROM items i LEFT JOIN editions e ON e.id = i.edition_id
                 GROUP BY label
@@ -81,6 +95,9 @@ extension LibraryDatabase {
             s.totalDownloads = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM downloads") ?? 0
             s.totalBytes = try Int64.fetchOne(d,
                 sql: "SELECT COALESCE(SUM(size_bytes),0) FROM downloads") ?? 0
+            s.worksWithoutDescription = try Int.fetchOne(d, sql: """
+                SELECT COUNT(*) FROM works WHERE COALESCE(description,'') = ''
+                """) ?? 0
             return s
         }
     }
