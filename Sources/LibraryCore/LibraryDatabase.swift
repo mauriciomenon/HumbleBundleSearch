@@ -434,6 +434,18 @@ public actor LibraryDatabase {
         }
     }
 
+    /// Quantos itens ainda faltam metadados (sem edição ou esquelética).
+    public func pendingCount() throws -> Int {
+        try db.read { d in
+            try Int.fetchOne(d, sql: """
+                SELECT COUNT(*) FROM items i
+                LEFT JOIN editions e ON e.id = i.edition_id
+                WHERE i.edition_id IS NULL
+                   OR json_extract(e.extras,'$.skeleton') = 1
+                """) ?? 0
+        }
+    }
+
     /// Termos do usuário → query FTS5: cada termo vira "token"* com AND implícito.
     static func ftsQuery(_ text: String) -> String? {
         let terms = text.split(whereSeparator: \.isWhitespace)

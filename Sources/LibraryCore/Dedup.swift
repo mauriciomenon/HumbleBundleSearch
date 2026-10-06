@@ -12,6 +12,8 @@ public struct WorkRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var copies: Int
     public var bundles: String?
     public var cover: String?
+    /// Alguma edicao esqueletica — candidata a "Tentar de novo".
+    public var pending: Bool
 }
 
 /// Uma cópia (item de compra) de uma obra.
@@ -44,6 +46,7 @@ extension LibraryDatabase {
                   MIN(COALESCE(e.publisher,
                      json_extract(i.extras,'$.payee'))) AS publisher,
                   COUNT(DISTINCT i.id) AS copies,
+                  COALESCE(MAX(json_extract(e.extras,'$.skeleton')),0) AS pending,
                   GROUP_CONCAT(DISTINCT p.title) AS bundles,
                   (SELECT json_extract(e2.extras,'$.cover') FROM editions e2
                      WHERE e2.work_id = w.id

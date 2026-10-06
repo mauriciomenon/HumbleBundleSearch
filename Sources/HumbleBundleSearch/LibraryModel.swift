@@ -47,6 +47,9 @@ final class LibraryModel {
     var dupOnly = false
     var selection: SidebarSel = .all
 
+    var pendingCount = 0
+    var enrichProgress: String?
+
     var reportURL = ""
     var reportPaste = ""
     var reportRows: [BundleReportRow]?
@@ -92,6 +95,7 @@ final class LibraryModel {
     func reloadItems() async {
         do {
             try await Task.sleep(for: .milliseconds(150)) // debounce
+            pendingCount = (try await db?.pendingCount()) ?? 0
             switch selection {
             case .works:
                 var rows = (try await db?.workRows(
@@ -247,10 +251,13 @@ final class LibraryModel {
     /// Re-enriquece os itens selecionados que ainda são pendentes.
     func enrichItems(_ ids: Set<Int64>) async {
         isBusy = true
-        var ok = 0
+        var ok = 0, n = 0
         for id in ids {
+            n += 1
+            enrichProgress = "Enriquecendo \(n)/\(ids.count)…"
             if (try? await db?.enrichItem(id)) == true { ok += 1 }
         }
+        enrichProgress = nil
         await load()
         isBusy = false
         alertMessage = ok == 0

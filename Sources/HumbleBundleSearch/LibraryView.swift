@@ -62,7 +62,10 @@ struct LibraryView: View {
             ToolbarItem {
                 Menu {
                     Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
-                    Toggle("Só pendentes de metadados", isOn: $model.pendingOnly)
+                    Toggle("Só pendentes de metadados"
+                           + (model.pendingCount > 0
+                              ? " (\(model.pendingCount))" : ""),
+                           isOn: $model.pendingOnly)
                     Toggle("Só obras duplicadas", isOn: $model.dupOnly)
                     Divider()
                     Picker("Formato", selection: $model.formatFilter) {
@@ -139,7 +142,14 @@ struct LibraryView: View {
                 .keyboardShortcut("i", modifiers: .command)
             }
             ToolbarItem(placement: .status) {
-                if model.isBusy { ProgressView().controlSize(.small) }
+                if model.isBusy {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        if let p = model.enrichProgress {
+                            Text(p).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
         }
         .sheet(isPresented: $showAddBook) {
@@ -523,6 +533,23 @@ struct PurchaseRowView: View {
     }
 }
 
+/// Ponto laranja no canto da capa = metadados pendentes (esquelético/sem edição).
+extension View {
+    @ViewBuilder
+    func pendingDot(_ show: Bool) -> some View {
+        overlay(alignment: .bottomTrailing) {
+            if show {
+                Circle()
+                    .fill(.orange)
+                    .frame(width: 8, height: 8)
+                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor),
+                                             lineWidth: 1.5))
+                    .offset(x: 2, y: 2)
+            }
+        }
+    }
+}
+
 /// Linha de obra (dedup) na coluna do meio.
 struct WorkRowView: View {
     let work: WorkRow
@@ -532,6 +559,7 @@ struct WorkRowView: View {
         HStack(alignment: .top, spacing: 10) {
             CoverBadge(cover: work.cover.flatMap(URL.init(string:)),
                        format: "work")
+                .pendingDot(work.pending)
             VStack(alignment: .leading, spacing: 3) {
                 Text(work.title).font(rounded(.callout, weight: .semibold))
                     .lineLimit(2)
@@ -564,6 +592,7 @@ struct ItemRowView: View {
             CoverBadge(cover: row.cover.flatMap(URL.init(string:)),
                        format: row.formats?.split(separator: ",").first
                         .map(String.init) ?? "book")
+                .pendingDot(row.needsEnrich)
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.displayTitle ?? row.remoteName)
                     .font(rounded(.callout, weight: .semibold))
