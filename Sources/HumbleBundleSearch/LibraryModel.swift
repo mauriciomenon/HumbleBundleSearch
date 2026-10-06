@@ -571,6 +571,47 @@ final class LibraryModel {
         }
     }
 
+    /// Versões de capa registradas na edição — seletor do sheet.
+    func coverVersions(_ editionId: Int64) async -> [EditionCover] {
+        (try? await db?.editionCovers(editionId)) ?? []
+    }
+
+    /// Escolhe uma versão registrada como a capa exibida.
+    func selectCover(_ editionId: Int64, url: String) async {
+        do {
+            try await db?.selectEditionCover(editionId, url: url)
+            dataVersion += 1
+            await load()
+        } catch {
+            alertTitle = "Capa"
+            alertMessage = "Não foi possível trocar a capa: "
+                + error.localizedDescription
+        }
+    }
+
+    /// Extrai a capa embutida do arquivo local vinculado (EPUB/PDF/CBZ)
+    /// e registra como versão "Arquivo". Retorna se extraiu algo.
+    @discardableResult
+    func extractCover(_ editionId: Int64) async -> Bool {
+        do {
+            guard let url = try await db?.extractEditionCover(
+                      editionId: editionId) else {
+                alertTitle = "Capa"
+                alertMessage = "Nenhum arquivo vinculado com capa extraível "
+                    + "(EPUB, PDF ou CBZ)."
+                return false
+            }
+            _ = url
+            dataVersion += 1
+            await load()
+            return true
+        } catch {
+            alertTitle = "Capa"
+            alertMessage = "Extração falhou: \(error.localizedDescription)"
+            return false
+        }
+    }
+
     func updateEdition(_ id: Int64, publisher: String, pubDate: String,
                        isbn13: String, isbn10: String, pages: Int?,
                        place: String, language: String, kind: String) async {

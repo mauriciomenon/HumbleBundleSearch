@@ -1218,6 +1218,7 @@ struct ItemDetailView: View {
     @State private var siblings: [CopyRow] = []
     @State private var loaded = false
     @State private var editEdition = false
+    @State private var coverVersions: [EditionCover] = []
 
     /// Escolhe pasta e vincula os arquivos deste livro (onlyItem) — o
     /// refresh do card Arquivos vem depois da varredura terminar.
@@ -1279,10 +1280,28 @@ struct ItemDetailView: View {
                     onChangeCover: { data in
                         Task {
                             await model.setCover(eid, imageData: data)
+                            coverVersions = await model.coverVersions(eid)
                             edition = try? await model.db?
                                 .editionInfo(itemId: row.id)
                         }
-                    }) { pub, date, i13, i10, pg, pl, lang, kd in
+                    },
+                    coverVersions: coverVersions,
+                    onSelectCover: { url in
+                        await model.selectCover(eid, url: url)
+                        let vs = await model.coverVersions(eid)
+                        edition = try? await model.db?
+                            .editionInfo(itemId: row.id)
+                        return vs
+                    },
+                    // botao "Do arquivo…" so aparece com arquivo vinculado
+                    onExtractCover: downloads.contains(where: {
+                        $0.localPath != nil }) ? {
+                            _ = await model.extractCover(eid)
+                            let vs = await model.coverVersions(eid)
+                            edition = try? await model.db?
+                                .editionInfo(itemId: row.id)
+                            return vs
+                        } : nil) { pub, date, i13, i10, pg, pl, lang, kd in
                     Task {
                         await model.updateEdition(
                             eid, publisher: pub, pubDate: date,
@@ -1304,6 +1323,12 @@ struct ItemDetailView: View {
             let ed = try? await db?.editionInfo(itemId: row.id)
             guard !Task.isCancelled else { return }
             edition = ed
+            if let eid = edition?.id {
+                coverVersions = (try? await db?.editionCovers(eid)) ?? []
+                guard !Task.isCancelled else { return }
+            } else {
+                coverVersions = []
+            }
             if let wid = edition?.workId {
                 let sibs = ((try? await db?.copiesOfWork(wid)) ?? [])
                     .filter { $0.id != row.id }
@@ -1322,9 +1347,15 @@ struct EditEditionSheet: View {
     let edition: EditionInfo
     /// Troca de capa mora aqui dentro — era um botão solto no card.
     var onChangeCover: ((Data) -> Void)? = nil
+    /// Versões registradas da capa (google/OL/editora/arquivo/manual) —
+    /// callbacks devolvem a lista atualizada pra refletir a seleção.
+    var coverVersions: [EditionCover] = []
+    var onSelectCover: ((String) async -> [EditionCover])? = nil
+    var onExtractCover: (() async -> [EditionCover])? = nil
     var onSave: (String, String, String, String, Int?, String, String, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var pickCover = false
+    @State private var versions: [EditionCover] = []
 
     @State private var publisher = ""
     @State private var pubDate = ""
@@ -1410,12 +1441,66 @@ struct EditEditionSheet: View {
                     .font(uiStyle(.caption)).foregroundStyle(.orange)
             }
             if onChangeCover != nil {
-                HStack(spacing: 10) {
-                    CoverBadge(cover: edition.coverURL,
-                               format: "book", size: 44)
-                    Button("Trocar capa…") { pickCover = true }
-                        .controlSize(.small)
-                    Spacer()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        CoverBadge(cover: edition.coverURL,
+                                   format: "book", size: 44)
+                        Button("Trocar capa…") { pickCover = true }
+                            .controlSize(.small)
+                        if let onExtractCover {
+                            Button("Do arquivo…") {
+                                Task {
+                                    versions = await onExtractCover()
+                                }
+                            }
+                            .controlSize(.small)
+                            .help("Extrai a capa embutida no EPUB/PDF "
+                                  + "vinculado")
+                        }
+                        Spacer()
+                    }
+                    // todas as fontes ficam — escolher outra nao apaga
+                    // a anterior; voltar e um clique
+                    if !versions.isEmpty {
+                        Text("Versões da capa")
+                            .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 10) {
+                                ForEach(versions) { v in
+                                    Button {
+                                        guard !v.selected else { return }
+                                        Task {
+                                            if let vs = await onSelectCover?(v.url) {
+                                                versions = vs
+                                            }
+                                        }
+                                    } label: {
+                                        VStack(spacing: 3) {
+                                            CoverBadge(cover: URL(string: v.url),
+                                                       format: "book", size: 40)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 9)
+                                                        .stroke(v.selected
+                                                                ? Palette.accent
+                                                                : .clear,
+                                                                lineWidth: 2))
+                                            Text(v.sourceLabel)
+                                                .font(uiStyle(.caption2))
+                                                .foregroundStyle(.secondary)
+                                            if v.selected {
+                                                Text("atual")
+                                                    .font(uiStyle(.caption2))
+                                                    .foregroundStyle(Palette.accent)
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(v.cached ? v.url
+                                          : v.url + " (não baixada)")
+                                }
+                            }
+                        }
+                    }
                 }
             }
             HStack {
@@ -1451,6 +1536,7 @@ struct EditEditionSheet: View {
             place = edition.place ?? ""
             language = edition.language ?? ""
             kind = edition.kind == "print" ? "print" : "digital"
+            versions = coverVersions
         }
     }
 }

@@ -1,0 +1,177 @@
+import Foundation
+import CryptoKit
+import GRDB
+#if canImport(PDFKit)
+import PDFKit
+#endif
+
+/// Extrai a capa embutida do arquivo local do livro — ultima fonte do
+/// pipeline quando nenhum backend externo tem capa decente.
+/// EPUB/CBZ: container zip resolvido com o `unzip` do sistema (sempre
+/// presente no macOS; o app nao e sandboxed, entao /usr/bin e alcancavel).
+/// PDF: primeira pagina renderizada via PDFKit.
+public enum BookCoverExtractor {
+
+    /// Capa do arquivo local. `format` vem de downloads.format
+    /// ("EPUB","PDF","CBZ"...). Retorna nil se nao extrair — o chamador
+    /// mostra a opcao so quando ha arquivo vinculado.
+    public static func extract(from path: String, format: String) -> Data? {
+        switch format.uppercased() {
+        case "EPUB": return epubCover(path)
+        case "CBZ": return cbzCover(path)
+        case "PDF": return pdfCover(path)
+        default: return nil
+        }
+    }
+
+    // MARK: - EPUB
+
+    /// META-INF/container.xml -> OPF -> item de capa (EPUB3
+    /// `properties="cover-image"` ou EPUB2 `<meta name="cover">`).
+    static func epubCover(_ path: String) -> Data? {
+        guard let container = unzipRead(path, "META-INF/container.xml"),
+              let opf = rootfilePath(from: container) else { return nil }
+        guard let opfData = unzipRead(path, opf),
+              let coverRel = coverHref(from: opfData) else { return nil }
+        // href do manifest e relativo ao diretorio do OPF
+        let dir = (opf as NSString).deletingLastPathComponent
+        let entry = dir.isEmpty ? coverRel : dir + "/" + coverRel
+        return unzipRead(path, entry)
+    }
+
+    /// CBZ = zip com imagens em ordem — a primeira imagem e a capa.
+    static func cbzCover(_ path: String) -> Data? {
+        guard let list = unzipList(path) else { return nil }
+        let imgs = list.filter {
+            let ext = ($0 as NSString).pathExtension.lowercased()
+            return ["jpg", "jpeg", "png", "webp"].contains(ext)
+        }.sorted()
+        guard let first = imgs.first else { return nil }
+        return unzipRead(path, first)
+    }
+
+    /// `unzip -Z1` lista entradas; `unzip -p` extrai pro stdout.
+    private static func unzipList(_ path: String) -> [String]? {
+        guard let out = runUnzip(["-Z1", path]) else { return nil }
+        return String(data: out, encoding: .utf8)?
+            .components(separatedBy: "\n").filter { !$0.isEmpty }
+    }
+
+    private static func unzipRead(_ path: String, _ entry: String) -> Data? {
+        let d = runUnzip(["-p", path, entry])
+        return (d?.isEmpty == false) ? d : nil
+    }
+
+    private static func runUnzip(_ args: [String]) -> Data? {
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = URL(filePath: "/usr/bin/unzip")
+        p.arguments = args
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return p.terminationStatus == 0 ? data : nil
+    }
+
+    // MARK: - XML
+
+    /// Extrai `full-path` do `<rootfile>` no container.xml.
+    private static func rootfilePath(from xml: Data) -> String? {
+        var found: String?
+        let d = AttrParser { name, attrs in
+            if name == "rootfile", found == nil {
+                found = attrs["full-path"]
+            }
+        }
+        let p = XMLParser(data: xml); p.delegate = d; p.parse()
+        return found
+    }
+
+    /// OPF: EPUB3 `<item properties="cover-image" href=...>` tem
+    /// prioridade; EPUB2 guarda o id em `<meta name="cover" content=id>`
+    /// e o item de mesmo id tem o href.
+    private static func coverHref(from opf: Data) -> String? {
+        var coverId: String?
+        var byId: [String: String] = [:]
+        var epub3: String?
+        let d = AttrParser { name, attrs in
+            if name == "meta", attrs["name"] == "cover" {
+                coverId = attrs["content"]
+            }
+            if name == "item", let id = attrs["id"], let href = attrs["href"] {
+                byId[id] = href
+                if (attrs["properties"] ?? "").contains("cover-image") {
+                    epub3 = href
+                }
+            }
+        }
+        let p = XMLParser(data: opf); p.delegate = d; p.parse()
+        if let epub3 { return epub3 }
+        return coverId.flatMap { byId[$0] }
+    }
+
+    /// Coleta atributos de tags por nome — basta pra container/OPF.
+    private final class AttrParser: NSObject, XMLParserDelegate {
+        let onElement: (String, [String: String]) -> Void
+        init(_ onElement: @escaping (String, [String: String]) -> Void) {
+            self.onElement = onElement
+        }
+        func parser(_ p: XMLParser, didStartElement name: String,
+                    namespaceURI: String?, qualifiedName: String?,
+                    attributes: [String: String]) {
+            onElement(name, attributes)
+        }
+    }
+
+    // MARK: - PDF
+
+    /// Primeira pagina em ~900px de largura — capa do PDF.
+    static func pdfCover(_ path: String) -> Data? {
+        #if canImport(PDFKit)
+        guard let doc = PDFDocument(url: URL(filePath: path)),
+              let page = doc.page(at: 0) else { return nil }
+        let bounds = page.bounds(for: .mediaBox)
+        let w: CGFloat = 900
+        let img = page.thumbnail(of: CGSize(
+            width: w, height: w * bounds.height / bounds.width), for: .mediaBox)
+        return img.tiffRepresentation
+            .flatMap { NSBitmapImageRep(data: $0) }?
+            .representation(using: .png, properties: [:])
+        #else
+        return nil
+        #endif
+    }
+}
+
+extension LibraryDatabase {
+    /// Extrai a capa do arquivo vinculado e registra como versao `book`
+    /// na edicao — selecionada automaticamente so se nao houver outra.
+    /// Retorna a URL `book://` registrada, ou nil quando nao extrai.
+    @discardableResult
+    public func extractEditionCover(editionId: Int64) throws -> String? {
+        struct Row: FetchableRecord, Decodable {
+            var localPath: String; var format: String
+        }
+        let rows: [Row] = try db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT d.local_path AS localPath, d.format
+                FROM downloads d JOIN items i ON i.id = d.item_id
+                WHERE i.edition_id = ? AND d.local_path IS NOT NULL
+                """, arguments: [editionId])
+        }
+        for r in rows {
+            guard FileManager.default.fileExists(atPath: r.localPath),
+                  let data = BookCoverExtractor.extract(
+                      from: r.localPath, format: r.format) else { continue }
+            let hash = Insecure.MD5.hash(data: data)
+                .map { String(format: "%02x", $0) }.joined()
+            let url = "book://cover/\(hash)"
+            try CoverStore.store(data, for: URL(string: url)!)
+            try addCoverCandidate(editionId, url: url, source: "book")
+            return url
+        }
+        return nil
+    }
+}

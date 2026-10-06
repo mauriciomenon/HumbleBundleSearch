@@ -2,38 +2,74 @@ import Foundation
 import CryptoKit
 import GRDB
 
-/// Cache em disco de capas — ~/Library/Caches/HumbleBundleSearch/covers.
+/// Capas em disco — ~/Library/Application Support/HumbleBundleSearch/covers.
 /// Nome do arquivo = md5 da URL (estável entre execuções).
-/// Capas `custom://` (escolhidas pelo usuário) vão pra Application Support:
-/// não são regeneráveis e Caches pode ser purgado pelo macOS.
+/// ANTES ficava em ~/Library/Caches — o macOS purga Caches quando falta
+/// espaço e ~700 capas iam embora: re-download, quota de API e trabalho
+/// perdido. Application Support sobrevive a update e ate a remocao do app.
+/// Na primeira execucao migra os arquivos do diretorio antigo.
 public enum CoverStore {
     public static var dir: URL {
-        let url = FileManager.default.urls(for: .cachesDirectory,
-                                           in: .userDomainMask)[0]
-            .appendingPathComponent("HumbleBundleSearch/covers", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url,
-                                                 withIntermediateDirectories: true)
-        return url
-    }
-
-    static var customDir: URL {
         let url = FileManager.default.urls(for: .applicationSupportDirectory,
                                            in: .userDomainMask)[0]
             .appendingPathComponent("HumbleBundleSearch/covers", isDirectory: true)
         try? FileManager.default.createDirectory(at: url,
                                                  withIntermediateDirectories: true)
+        migrateFromCaches(to: url)
         return url
+    }
+
+    /// Diretorio antigo (purgavel). Mantido so pra migração.
+    private static var legacyDir: URL {
+        FileManager.default.urls(for: .cachesDirectory,
+                                 in: .userDomainMask)[0]
+            .appendingPathComponent("HumbleBundleSearch/covers", isDirectory: true)
+    }
+
+    /// Move as capas do Caches pro Application Support uma vez (marcador
+    /// evita re-varrer a cada acesso). Best-effort: arquivo que falhar e
+    /// re-baixado pelo prefetch.
+    private static func migrateFromCaches(to dir: URL) {
+        let marker = dir.appendingPathComponent(".migrated")
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: marker.path),
+              fm.fileExists(atPath: legacyDir.path),
+              let files = try? fm.contentsOfDirectory(atPath: legacyDir.path)
+        else { return }
+        for f in files where !f.hasPrefix(".") {
+            try? fm.moveItem(at: legacyDir.appendingPathComponent(f),
+                             to: dir.appendingPathComponent(f))
+        }
+        fm.createFile(atPath: marker.path, contents: nil)
+        Log.write("covers", "migradas do Caches: \(files.count) arquivo(s)")
+    }
+
+    /// Fonte da capa a partir do URL — rotulo da versao no seletor.
+    public static func source(for url: URL) -> String {
+        if url.scheme == "custom" { return "custom" }
+        if url.scheme == "book" { return "book" }
+        switch url.host {
+        case "books.google.com", "books.googleusercontent.com",
+             "encrypted-tbn0.gstatic.com": return "google"
+        case "covers.openlibrary.org": return "openlibrary"
+        default:
+            // icones do payload Humble vem do imgix da loja
+            guard let h = url.host else { return "publisher" }
+            return h.contains("humble") || h.contains("imgix")
+                ? "humble" : "publisher"
+        }
     }
 
     public static func file(for url: URL) -> URL {
         let name = Insecure.MD5.hash(data: Data(url.absoluteString.utf8))
             .map { String(format: "%02x", $0) }.joined()
-        return (url.scheme == "custom" ? customDir : dir)
-            .appendingPathComponent(name)
+        return dir.appendingPathComponent(name)
     }
 
     public static func cached(_ url: URL) -> Data? {
-        if url.scheme == "custom" { return try? Data(contentsOf: file(for: url)) }
+        if url.scheme == "custom" || url.scheme == "book" {
+            return try? Data(contentsOf: file(for: url))
+        }
         guard let d = try? Data(contentsOf: file(for: url)),
               d.count > 500 else { return nil } // placeholder em branco do OL
         return d
@@ -43,7 +79,7 @@ public enum CoverStore {
         guard let a = try? FileManager.default
                 .attributesOfItem(atPath: file(for: url).path),
               let size = a[.size] as? Int else { return false }
-        return url.scheme == "custom" || size > 500
+        return url.scheme == "custom" || url.scheme == "book" || size > 500
     }
 
     public static func store(_ data: Data, for url: URL) throws {
@@ -51,7 +87,92 @@ public enum CoverStore {
     }
 }
 
+/// Uma versao de capa conhecida da edicao — seletor no sheet de edicao.
+public struct EditionCover: Sendable, Identifiable {
+    public let id: Int64
+    public let source: String   // google | openlibrary | publisher | book | custom | humble
+    public let url: String
+    public let selected: Bool
+    public let cached: Bool
+
+    /// Rotulo curto da fonte na UI.
+    public var sourceLabel: String {
+        switch source {
+        case "google": return "Google"
+        case "openlibrary": return "OpenLibrary"
+        case "publisher": return "Editora"
+        case "book": return "Arquivo"
+        case "custom": return "Manual"
+        case "humble": return "Humble"
+        default: return source
+        }
+    }
+}
+
 extension LibraryDatabase {
+    /// Registra uma capa candidata na edicao. Se a edicao ainda nao tem
+    /// capa selecionada, esta vira a selecionada; caso contrario fica como
+    /// alternativa no seletor — nada e sobrescrito nem perdido.
+    /// `select: true` (escolha do usuario) forca a selecao.
+    @discardableResult
+    public func addCoverCandidate(_ editionId: Int64, url: String,
+                                  source: String? = nil,
+                                  select: Bool = false) throws -> Bool {
+        guard let u = URL(string: url), !url.isEmpty else { return false }
+        let src = source ?? CoverStore.source(for: u)
+        return try db.write { d in
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO edition_covers(edition_id,source,url,selected)
+                VALUES(?,?,?,0)
+                """, arguments: [editionId, src, url])
+            let hasCover = (try String.fetchOne(d, sql: """
+                SELECT COALESCE(json_extract(extras,'$.cover'),'')
+                FROM editions WHERE id=?
+                """, arguments: [editionId])) ?? ""
+            // selecionada quando: escolha explicita, edicao sem capa,
+            // ou o candidato E a capa atual (apply grava extras.cover
+            // antes de registrar a versao)
+            let becomesSelected = select || hasCover.isEmpty || hasCover == url
+            if becomesSelected {
+                try d.execute(sql: """
+                    UPDATE editions SET extras =
+                        json_set(COALESCE(extras,'{}'),'$.cover',?)
+                    WHERE id=?
+                    """, arguments: [url, editionId])
+                try d.execute(sql: """
+                    UPDATE edition_covers SET selected = (url = ?)
+                    WHERE edition_id=?
+                    """, arguments: [url, editionId])
+            }
+            return becomesSelected
+        }
+    }
+
+    /// Versões de capa registradas na edicao — seletor no sheet de edicao.
+    /// `cached` diz se os bytes ja estao em disco (exibicao offline).
+    public func editionCovers(_ editionId: Int64) throws -> [EditionCover] {
+        try db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT id, source, url, selected FROM edition_covers
+                WHERE edition_id=? ORDER BY selected DESC, id
+                """, arguments: [editionId])
+        }.compactMap { r in
+            guard let id = r["id"] as Int64?,
+                  let url = r["url"] as String?,
+                  let u = URL(string: url) else { return nil }
+            return EditionCover(id: id, source: r["source"] as String,
+                                url: url,
+                                selected: r["selected"] as Bool,
+                                cached: CoverStore.isCached(u))
+        }
+    }
+
+    /// Escolhe uma das versoes registradas (seletor) — mesma regra de
+    /// addCoverCandidate(select:) mas sem inserir URL nova.
+    public func selectEditionCover(_ editionId: Int64, url: String) throws {
+        _ = try addCoverCandidate(editionId, url: url, select: true)
+    }
+
     /// Baixa em massa as capas faltantes (editions.extras.cover) pro cache —
     /// a view não depende de rede pra exibir. Re-rodável.
     @discardableResult
@@ -90,6 +211,16 @@ extension LibraryDatabase {
                 UPDATE editions SET extras =
                     json_set(COALESCE(extras,'{}'),'$.cover',?)
                 WHERE id=?
+                """, arguments: [url.absoluteString, editionId])
+            // escolha do usuario sempre vira a versao selecionada
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO
+                    edition_covers(edition_id,source,url,selected)
+                VALUES(?, 'custom', ?, 1)
+                """, arguments: [editionId, url.absoluteString])
+            try d.execute(sql: """
+                UPDATE edition_covers SET selected = (url = ?)
+                WHERE edition_id=?
                 """, arguments: [url.absoluteString, editionId])
         }
     }

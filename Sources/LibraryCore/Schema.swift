@@ -108,6 +108,43 @@ enum Schema {
                 t.column("series")
             }
         }
+        // versoes de capa por edicao: toda capa candidata (google, OL,
+        // editora, extraida do arquivo, escolha manual) fica registrada
+        // — a selecionada e o extras.cover; as demais viram alternativas
+        // no seletor em vez de serem sobrescritas e perdidas
+        m.registerMigration("v2-edition-covers") { db in
+            try db.create(table: "edition_covers") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("edition_id", .integer).notNull()
+                    .references("editions", onDelete: .cascade)
+                t.column("source", .text).notNull()
+                t.column("url", .text).notNull()
+                t.column("selected", .boolean).notNull().defaults(to: false)
+                t.uniqueKey(["edition_id", "url"])
+            }
+            try db.create(index: "idx_edition_covers",
+                          on: "edition_covers", columns: ["edition_id"])
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO edition_covers(edition_id,source,url,selected)
+                SELECT id,
+                    CASE WHEN json_extract(extras,'$.cover')
+                              LIKE '%books.google%' THEN 'google'
+                         WHEN json_extract(extras,'$.cover')
+                              LIKE '%covers.openlibrary.org%' THEN 'openlibrary'
+                         WHEN json_extract(extras,'$.cover')
+                              LIKE 'custom://%' THEN 'custom'
+                         WHEN json_extract(extras,'$.cover')
+                              LIKE 'book://%' THEN 'book'
+                         WHEN json_extract(extras,'$.cover')
+                              LIKE '%imgix%'
+                           OR json_extract(extras,'$.cover')
+                              LIKE '%humble%' THEN 'humble'
+                         ELSE 'publisher' END,
+                    json_extract(extras,'$.cover'), 1
+                FROM editions
+                WHERE COALESCE(json_extract(extras,'$.cover'),'') != ''
+                """)
+        }
         return m
     }()
 }

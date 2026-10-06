@@ -762,6 +762,12 @@ extension LibraryDatabase {
                 WHERE id=?
                   AND COALESCE(json_extract(extras,'$.cover'),'') = ''
                 """, arguments: [cover, eid])
+            // candidata registrada sempre — selecionada so quando a
+            // edicao nao tinha capa (o UPDATE acima decidiu)
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO edition_covers(edition_id,source,url,selected)
+                VALUES(?,?,?,?)
+                """, arguments: [eid, "publisher", cover, d.changesCount > 0])
         }
         if let desc = m.description, !desc.isEmpty {
             try d.execute(sql: """
@@ -893,7 +899,18 @@ extension LibraryDatabase {
                                OR json_extract(extras,'$.cover')
                                   LIKE '%covers.openlibrary.org/b/isbn/%')
                         """, arguments: [icon, pid, machine])
-                    return Int(d.changesCount)
+                    let changed = Int(d.changesCount)
+                    // onde o icon venceu, vira a versao selecionada
+                    try d.execute(sql: """
+                        INSERT OR IGNORE INTO
+                            edition_covers(edition_id,source,url,selected)
+                        SELECT edition_id, 'humble', ?, 1 FROM items
+                        WHERE purchase_id=? AND machine_name=?
+                          AND edition_id IS NOT NULL
+                          AND edition_id IN (SELECT id FROM editions WHERE
+                            COALESCE(json_extract(extras,'$.cover'),'') = ?)
+                        """, arguments: [icon, pid, machine, icon])
+                    return changed
                 }
             }
         }
@@ -1142,6 +1159,10 @@ extension LibraryDatabase {
                                      place: d.place, kind: kind,
                                      language: d.language, extras: extras))
         }
+        // capa do draft vira versao registrada (selecionada se nao tinha)
+        if let cov = d.cover, !cov.isEmpty {
+            _ = try? addCoverCandidate(eid, url: cov, source: d.source)
+        }
         guard let itemId = item.id else { return }
         try linkItem(itemId, toEdition: eid)
     }
@@ -1347,6 +1368,16 @@ extension LibraryDatabase {
                 try d.execute(sql: "UPDATE editions SET extras=? WHERE id=?",
                               arguments: [String(data: data, encoding: .utf8), id])
             }
+            // toda capa oferecida vira versao registrada — selecionada so
+            // quando entrou em extras.cover (edicao nao tinha)
+            if let cover, let u = URL(string: cover) {
+                try d.execute(sql: """
+                    INSERT OR IGNORE INTO
+                        edition_covers(edition_id,source,url,selected)
+                    VALUES(?,?,?,?)
+                    """, arguments: [id, CoverStore.source(for: u), cover,
+                                   (dict["cover"] as? String) == cover])
+            }
             if let place {
                 try d.execute(sql: "UPDATE editions SET place=COALESCE(place,?) WHERE id=?",
                               arguments: [place, id])
@@ -1371,6 +1402,19 @@ extension LibraryDatabase {
             try d.execute(sql: """
                 UPDATE editions SET extras = replace(extras,'-M.jpg','-L.jpg')
                 WHERE extras LIKE '%covers.openlibrary.org%-M.jpg%'
+                """)
+            try d.execute(sql: """
+                UPDATE edition_covers SET url = replace(url,'-M.jpg','-L.jpg')
+                WHERE url LIKE '%covers.openlibrary.org%-M.jpg%'
+                """)
+            // capas derivadas do ISBN entram no registro como selecionadas
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO
+                    edition_covers(edition_id,source,url,selected)
+                SELECT id, 'openlibrary', json_extract(extras,'$.cover'), 1
+                FROM editions
+                WHERE COALESCE(json_extract(extras,'$.cover'),'')
+                      LIKE 'https://covers.openlibrary.org/b/isbn/%'
                 """)
             return n
         }

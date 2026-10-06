@@ -102,7 +102,8 @@ Sources/
     SafariCookies.swift    # lê _simpleauth_sess do Cookies.binarycookies
     Keychain.swift         # cookie/chave GB no Keychain
     Log.swift              # log circular ~1 MB (flock, corte por linha)
-    CoverStore.swift       # cache de capas em ~/Library/Caches
+    CoverStore.swift       # capas persistentes + versoes por edicao
+    BookCoverExtractor.swift # capa embutida de EPUB/CBZ/PDF
     LocalFiles.swift       # pastas de busca (máx 3) + link por md5
   HumbleBundleSearch/   # SwiftUI (views, model, tema)
 Tests/LibraryCoreTests/ # 10 testes, DBs in-memory
@@ -111,6 +112,17 @@ Tests/LibraryCoreTests/ # 10 testes, DBs in-memory
 Banco: `~/Library/Application Support/HumbleBundleSearch/library.sqlite`.
 Raw JSON de cada order fica em `purchases.remote_payload` — campos novos
 podem ser re-parseados sem re-fetch. Cada sync é auditado em `sync_runs`.
+
+**Durabilidade** — tudo que importa vive em Application Support e sobrevive
+a update e a remoção do .app: banco, capas baixadas (antes em Caches,
+que o macOS purga — migradas na primeira execução) e sessão. Backup
+automático `library.sqlite.bak-<ts>` antes de cada migração de schema.
+
+**Versões de capa** — cada fonte (Google, OpenLibrary, editora, Humble,
+extraída do arquivo, escolha manual) fica registrada em `edition_covers`
+como alternativa. O sheet de edição mostra todas e troca com um clique,
+sem perder a anterior. "Do arquivo…" extrai a capa embutida de EPUB/CBZ
+(via unzip+OPF) ou a primeira página de PDF (PDFKit).
 
 ## Privacidade
 

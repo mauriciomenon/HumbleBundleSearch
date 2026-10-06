@@ -182,6 +182,19 @@ public actor LibraryDatabase {
 
     public init(path: String? = nil) throws {
         db = try path.map { try DatabaseQueue(path: $0) } ?? DatabaseQueue()
+        // backup antes de migrar: o db e o trabalho do usuario — uma
+        // migracao ruim nao pode destruir o que ja foi enriquecido
+        if let p = path,
+           try db.read({ d in
+               try !Schema.migrator.hasCompletedMigrations(d) }) {
+            let f = DateFormatter()
+            f.dateFormat = "yyyyMMdd-HHmmss"
+            f.locale = Locale(identifier: "en_US_POSIX")
+            let bak = URL(fileURLWithPath: p + ".bak-" + f.string(from: Date()))
+            try? FileManager.default.copyItem(at: URL(fileURLWithPath: p),
+                                              to: bak)
+            Log.write("db", "backup pre-migracao: \(bak.lastPathComponent)")
+        }
         try Schema.migrator.migrate(db)
     }
 

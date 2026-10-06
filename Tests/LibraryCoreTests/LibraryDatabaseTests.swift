@@ -1193,3 +1193,83 @@ import Testing
     #expect(try await lib.purchaseRows(sort: .title).map(\.title)
         == ["Alpha Bundle", "Beta Bundle", "Zulu Bundle"])
 }
+
+/// Versões de capa: toda fonte fica registrada como alternativa —
+/// trocar a selecionada nunca perde a anterior.
+@Test func coverVersionsAreTracked() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(
+        Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    var i1 = Item(purchaseId: p, remoteName: "Book")
+    i1.id = try await lib.upsertItem(i1)
+    var d = EditionDraft()
+    d.title = "Book"; d.isbn13 = "9781234567897"
+    d.cover = "https://books.google.com/thumb.jpg"; d.source = "google"
+    try await lib.apply(d, to: i1)
+    let eid = try #require(try await lib.editionInfo(itemId: i1.id!)?.id)
+
+    // capa do apply entra como versao selecionada
+    var vs = try await lib.editionCovers(eid)
+    #expect(vs.count == 1)
+    #expect(vs[0].selected && vs[0].source == "google")
+
+    // oferta da editora nao rouba a selecao — vira alternativa
+    _ = try await lib.addCoverCandidate(eid, url: "https://packt.com/c.png")
+    vs = try await lib.editionCovers(eid)
+    #expect(vs.count == 2)
+    #expect(vs.filter(\.selected).count == 1)
+    #expect(vs.first { $0.source == "publisher" }?.selected == false)
+
+    // escolher a alternativa troca extras.cover e os flags
+    try await lib.selectEditionCover(eid, url: "https://packt.com/c.png")
+    let info = try await lib.editionInfo(itemId: i1.id!)
+    #expect(info?.coverURL?.absoluteString == "https://packt.com/c.png")
+    vs = try await lib.editionCovers(eid)
+    #expect(vs.first { $0.source == "publisher" }?.selected == true)
+    #expect(vs.first { $0.source == "google" }?.selected == false)
+
+    // capa extraida do arquivo entra como mais uma versao
+    _ = try await lib.addCoverCandidate(eid, url: "book://cover/abc",
+                                      source: "book")
+    vs = try await lib.editionCovers(eid)
+    #expect(vs.count == 3)
+    #expect(vs.filter(\.selected).count == 1)
+}
+
+/// Extrator de capa: monta um EPUB mínimo de verdade (zip com
+/// container.xml + OPF EPUB3 + png) e verifica que sai o arquivo certo.
+@Test func epubCoverExtraction() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: dir.appendingPathComponent("META-INF"),
+                           withIntermediateDirectories: true)
+    try fm.createDirectory(at: dir.appendingPathComponent("OEBPS"),
+                           withIntermediateDirectories: true)
+    try """
+    <?xml version="1.0"?>
+    <container><rootfiles>
+      <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+    </rootfiles></container>
+    """.write(to: dir.appendingPathComponent("META-INF/container.xml"),
+              atomically: true, encoding: .utf8)
+    try """
+    <?xml version="1.0"?>
+    <package><manifest>
+      <item id="c" href="cover.png" media-type="image/png" properties="cover-image"/>
+    </manifest></package>
+    """.write(to: dir.appendingPathComponent("OEBPS/content.opf"),
+              atomically: true, encoding: .utf8)
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    try png.write(to: dir.appendingPathComponent("OEBPS/cover.png"))
+    let epub = dir.appendingPathComponent("t.epub")
+    let p = Process()
+    p.executableURL = URL(filePath: "/usr/bin/zip")
+    p.arguments = ["-qr", epub.path, "."]
+    p.currentDirectoryURL = dir
+    try p.run(); p.waitUntilExit()
+    #expect(p.terminationStatus == 0)
+    #expect(BookCoverExtractor.epubCover(epub.path) == png)
+    try? fm.removeItem(at: dir)
+}
