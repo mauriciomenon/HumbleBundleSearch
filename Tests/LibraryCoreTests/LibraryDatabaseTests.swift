@@ -549,6 +549,16 @@ import Testing
         d.pubDate = "2021"
         return d
     }
+    // segunda obra com ordinal no título — direção "anterior" por edição
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Another Book",
+                                      machineName: "another"))
+    _ = try await lib.enrichMissing { _ in
+        var d = EditionDraft()
+        d.title = "Another Book, Second Edition"
+        d.isbn13 = "9781234567804"
+        d.pubDate = "2019"
+        return d
+    }
     // item órfão (não enriquecido) — machine_name distinto pra não colidir no upsert
     _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Orphan Title Book",
                                       machineName: "orphan"))
@@ -569,6 +579,44 @@ import Testing
     #expect(rows.first { $0.title == "Orphan Title Book" }!.ownedCopies == 1)
     let novo = rows.first { $0.title == "Totally Unrelated Thing" }!
     #expect(novo.ownedCopies == 0 && novo.similarTitle == nil)
+
+    let works = try await lib.workRows()
+    let wSome = works.first { $0.title == "Some Great Book" }!.id
+
+    // mesma edição → ano clicável aponta pra obra certa
+    let same = try await lib.bundleReport([.init(title: "Some Great Book")])
+    #expect(same[0].ownedCopies == 1 && !same[0].editionMismatch)
+    #expect(same[0].editionDirection == nil)
+    #expect(same[0].ownedEditions.count == 1)
+    #expect(same[0].ownedEditions[0].year == "2021")
+    #expect(same[0].ownedEditions[0].workId == wSome)
+
+    // minha edição é ANTERIOR à do bundle (ano no título do bundle)
+    let older = try await lib.bundleReport(
+        [.init(title: "Some Great Book (2025)")])
+    #expect(older[0].ownedCopies == 1)
+    #expect(older[0].editionMismatch)
+    #expect(older[0].editionDirection == "anterior")
+    #expect(older[0].ownedEditions.first?.year == "2021")
+    #expect(older[0].ownedEditions.first?.workId == wSome)
+
+    // minha edição é POSTERIOR à do bundle
+    let newer = try await lib.bundleReport(
+        [.init(title: "Some Great Book (2010)")])
+    #expect(newer[0].editionMismatch)
+    #expect(newer[0].editionDirection == "posterior")
+
+    // sem ano → ordinal: "Third" do bundle vs minha "Second"
+    let ord = try await lib.bundleReport(
+        [.init(title: "Another Book, Third Edition")])
+    #expect(ord[0].editionMismatch)
+    #expect(ord[0].editionDirection == "anterior")
+    #expect(ord[0].ownedEditions.first?.year == "2019")
+
+    // "Another Book" sem sufixo casa a MESMA obra pela base
+    let baseHit = try await lib.bundleReport([.init(title: "Another Book")])
+    #expect(baseHit[0].ownedCopies == 1)
+    #expect(!baseHit[0].editionMismatch)
 }
 
 @Test func coversAndOpenLibrary() async throws {

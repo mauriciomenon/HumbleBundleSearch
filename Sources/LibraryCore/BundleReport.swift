@@ -24,11 +24,16 @@ public struct BundleReportRow: Sendable, Identifiable {
     public var similarTitle: String?
     /// match só via título-base (sem sufixo de edição) — tenho a obra, edição difere
     public var editionMismatch = false
+    /// "anterior" = minha edição e mais antiga que a do bundle;
+    /// "posterior" = mais nova; nil = direção indeterminada
+    public var editionDirection: String?
     /// obras com tokens de assunto em comum (não exatas, não fuzzy)
     public var relatedTitles: [String]
     /// ids das obras que já possuo — navegação "abrir minha cópia"
     /// Obras ja possuidas que casaram com este titulo — pra "Abrir minha copia".
     public var ownedWorkIds: [Int64] = []
+    /// (ano, workId) das edições que possuo — vira "Abrir: 2012  2020" na UI
+    public var ownedEditions: [(year: String, workId: Int64)] = []
 }
 
 /// Resultado da pagina de bundle — distingue "sem itens porque e pagina
@@ -245,6 +250,32 @@ extension LibraryDatabase {
             .filter { $0.count >= 3 && !genericTitleWords.contains($0) })
     }
 
+    /// Primeiro ano 19xx/20xx do título ("… (2024)", "… 2024 Edition").
+    static func yearInTitle(_ s: String) -> Int? {
+        guard let r = s.range(of: #"(19|20)\d{2}"#,
+                              options: .regularExpression) else { return nil }
+        return Int(s[r])
+    }
+
+    /// Número da edição no título: "…, 2nd Edition", "Fourth Edition",
+    /// "3rd ed." — pra comparar com a edição que já possuo.
+    static func editionOrdinal(_ s: String) -> Int? {
+        if let m = s.range(of: #"(\d+)(st|nd|rd|th)"#,
+                           options: [.regularExpression, .caseInsensitive]),
+           let digits = s[m].range(of: #"\d+"#, options: .regularExpression) {
+            return Int(s[digits])
+        }
+        let words = ["first": 1, "second": 2, "third": 3, "fourth": 4,
+                     "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
+                     "ninth": 9, "tenth": 10]
+        let low = s.lowercased()
+        for (w, n) in words where low.contains(w + " edition")
+                                   || low.contains(w + " ed") {
+            return n
+        }
+        return nil
+    }
+
     /// Cruza títulos raspados com a biblioteca: tenho? parecido? assunto?
     public func bundleReport(_ entries: [BundleEntry]) throws -> [BundleReportRow] {
         let workRows = try db.read { d in
@@ -289,24 +320,56 @@ extension LibraryDatabase {
                                       ownedCopies: 0, myPubDates: [],
                                       similarTitle: nil, relatedTitles: [])
             var exactHit = false
+            var matchedWorkTitle: String?
 
             for w in workRows {
-                let wnorm = Self.normalizeTitle(w["title"] as String? ?? "")
-                guard norms.contains(wnorm) else { continue }
-                exactHit = exactHit || wnorm == exact
+                let wtitle = w["title"] as String? ?? ""
+                // obra também casa pela base — "X, 2nd Ed." minha
+                // vs "X, 3rd Ed." do bundle é edição diferente
+                let wnorms = Set(Self.searchVariants(wtitle)
+                    .map(Self.normalizeTitle))
+                guard !norms.isDisjoint(with: wnorms) else { continue }
+                exactHit = exactHit || wnorms.contains(exact)
+                matchedWorkTitle = matchedWorkTitle ?? wtitle
                 let wid: Int64 = w["id"]
                 row.ownedCopies += copiesOf[wid] ?? 0
                 row.myPubDates += datesOf[wid] ?? []
                 row.ownedWorkIds.append(wid)
             }
+            // pares (ano, workId) pros links "Abrir: ANO" — um por ano
+            var seenYears = Set<String>()
+            for wid in row.ownedWorkIds {
+                for dt in datesOf[wid] ?? [] {
+                    let y = String(dt.prefix(4))
+                    guard y.first?.isNumber == true,
+                          seenYears.insert(y).inserted else { continue }
+                    row.ownedEditions.append((year: y, workId: wid))
+                }
+            }
             // itens sem work ainda (não enriquecidos), mesmo nome
             for o in orphanNames {
-                let onorm = Self.normalizeTitle(o)
-                guard norms.contains(onorm) else { continue }
-                exactHit = exactHit || onorm == exact
+                let onorms = Set(Self.searchVariants(o)
+                    .map(Self.normalizeTitle))
+                guard !norms.isDisjoint(with: onorms) else { continue }
+                exactHit = exactHit || onorms.contains(exact)
                 row.ownedCopies += 1
             }
             row.editionMismatch = row.ownedCopies > 0 && !exactHit
+            if row.editionMismatch {
+                // direção: ano no título do bundle vs. meu ano mais novo;
+                // senão ordinal "2nd/3rd/…" dos dois lados
+                if let by = Self.yearInTitle(e.title),
+                   let my = row.myPubDates
+                       .compactMap({ Int($0.prefix(4)) }).max() {
+                    row.editionDirection = my < by ? "anterior"
+                        : (my > by ? "posterior" : nil)
+                } else if let bo = Self.editionOrdinal(e.title),
+                          let mo = matchedWorkTitle
+                              .flatMap(Self.editionOrdinal) {
+                    row.editionDirection = mo < bo ? "anterior"
+                        : (mo > bo ? "posterior" : nil)
+                }
+            }
 
             if row.ownedCopies == 0 {
                 // fuzzy best-match COM limiar — sem teto, o "melhor"

@@ -362,9 +362,14 @@ extension LibraryDatabase {
     /// busca — tenta o título original e depois a versão limpa.
     static func searchVariants(_ title: String) -> [String] {
         // "Python Cookbook, 3E" | "- Fourth Edition" | " 1ed" | ", 2/e"
-        let base = title.replacingOccurrences(
-            of: #"([,\-–—]\s*[^,\-–—]*(edition|\d+\s*/?\s*e(dition)?\.?)|\s+\d+\s*ed?\.?)\s*$"#,
+        var base = title.replacingOccurrences(
+            of: #"([,\-–—]\s*[^,\-–—]*(edition|\d+\s*/?\s*e(dition)?\.?)|\s+\d+\s*e(d|ition)?\.?)\s*$"#,
             with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespaces)
+        // ano solto no fim — "X (2024)" / "X, 2024" também vira "X"
+        base = base.replacingOccurrences(
+            of: #"[,\s]*\(?(19|20)\d{2}\)?\s*$"#,
+            with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         return base != title && base.count >= 4 ? [title, base] : [title]
     }

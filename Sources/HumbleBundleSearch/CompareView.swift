@@ -58,15 +58,25 @@ struct CompareView: View {
                 }
 
                 if let rows = model.reportRows {
-                    let owned = rows.filter { $0.ownedCopies > 0 }.count
+                    let sameEd = rows.filter { $0.ownedCopies > 0 && !$0.editionMismatch }.count
+                    let diffEd = rows.filter { $0.editionMismatch }.count
                     let similar = rows.filter { $0.ownedCopies == 0 && $0.similarTitle != nil }.count
                     HStack(spacing: 8) {
-                        chip("TENHO \(owned)", .filled)
+                        chip("MESMA EDIÇÃO \(sameEd)", .filled)
+                        if diffEd > 0 {
+                            chip("EDIÇÃO DIFERENTE \(diffEd)", .outline)
+                        }
                         chip("PARECIDO \(similar)", .outline)
-                        chip("NOVO \(rows.count - owned - similar)", .plain)
+                        chip("NOVO \(rows.count - sameEd - diffEd - similar)", .plain)
+                        Spacer()
+                        Picker("Ordenar", selection: $reportSort) {
+                            Text("Status").tag(ReportSort.status)
+                            Text("Livro").tag(ReportSort.title)
+                        }
+                        .pickerStyle(.segmented).frame(width: 180)
                     }
 
-                    ForEach(rows) { r in
+                    ForEach(sortedRows(rows)) { r in
                         ReportRowView(row: r, onOpenWork: onOpenWork)
                     }
                 }
@@ -78,6 +88,25 @@ struct CompareView: View {
 
     private func chip(_ text: String, _ style: StatusChip.Style) -> some View {
         StatusChip(text: text, style: style)
+    }
+
+    /// Ordenação do relatório: por status (tenho primeiro) ou título.
+    enum ReportSort { case status, title }
+    @State private var reportSort: ReportSort = .status
+
+    /// Status agrupa: mesma edição → edição diferente → parecido → novo.
+    private func sortedRows(_ rows: [BundleReportRow]) -> [BundleReportRow] {
+        func rank(_ r: BundleReportRow) -> Int {
+            if r.ownedCopies > 0 { return r.editionMismatch ? 1 : 0 }
+            return r.similarTitle != nil ? 2 : 3
+        }
+        return rows.sorted {
+            if reportSort == .status, rank($0) != rank($1) {
+                return rank($0) < rank($1)
+            }
+            return $0.title.localizedCaseInsensitiveCompare($1.title)
+                == .orderedAscending
+        }
     }
 }
 
@@ -165,66 +194,89 @@ struct DownloadCheckRowView: View {
     }
 }
 
-/// Uma linha do relatório "devo comprar?".
+/// Uma linha do relatório "devo comprar?" — 3 colunas: status completo
+/// à esquerda, dados do livro no meio, links "Abrir: ANO" à direita.
 struct ReportRowView: View {
     let row: BundleReportRow
     var onOpenWork: ((Int64) -> Void)? = nil
 
-    private var statusStyle: StatusChip.Style {
-        row.ownedCopies > 0 ? .filled : (row.similarTitle != nil ? .outline : .plain)
+    /// Status por extenso — "Possui edição diferente (anterior)" etc.
+    private var statusText: String {
+        if row.ownedCopies > 0 {
+            if row.editionMismatch {
+                return "Possui edição diferente"
+                    + (row.editionDirection.map { " (\($0))" } ?? "")
+                    + (row.ownedCopies > 1 ? " ×\(row.ownedCopies)" : "")
+            }
+            return "Possui a mesma edição"
+                + (row.ownedCopies > 1 ? " ×\(row.ownedCopies)" : "")
+        }
+        return row.similarTitle != nil ? "Parecido" : "Novo"
+    }
+
+    private var statusColor: Color {
+        if row.ownedCopies == 0 { return .secondary }
+        return row.editionMismatch ? .orange : Palette.accent
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
-                if row.ownedCopies > 0 {
-                    StatusChip(text: row.editionMismatch
-                                   ? "TENHO ed. antiga ×\(row.ownedCopies)"
-                                   : "TENHO ×\(row.ownedCopies)",
-                               style: row.editionMismatch ? .outline : .filled)
-                } else if row.similarTitle != nil {
-                    StatusChip(text: "PARECIDO", style: .outline)
-                } else {
-                    StatusChip(text: "NOVO", style: .plain)
+        HStack(alignment: .top, spacing: 14) {
+            // coluna do status — largura fixa pro texto completo
+            Text(statusText)
+                .font(uiStyle(.callout, weight: .semibold))
+                .foregroundStyle(statusColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 185, alignment: .leading)
+
+            // dados do livro: título, editora
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(rounded(.callout, weight: .semibold))
+                    .lineLimit(2)
+                if let p = row.publisher {
+                    Text(p).font(uiStyle(.caption)).foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title)
-                        .font(rounded(.callout, weight: .semibold))
-                        .lineLimit(2)
-                    if let p = row.publisher {
-                        Text(p).font(uiStyle(.caption)).foregroundStyle(.secondary)
+                if let s = row.similarTitle, row.ownedCopies == 0 {
+                    Label("Parecido com: \(s)",
+                          systemImage: "sparkle.magnifyingglass")
+                        .font(uiStyle(.caption)).foregroundStyle(.orange)
+                }
+                if !row.relatedTitles.isEmpty && row.ownedCopies == 0 {
+                    Label("Assunto próximo: "
+                          + row.relatedTitles.prefix(3).joined(separator: ", "),
+                          systemImage: "books.vertical")
+                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            // "Abrir: 2012   2020" — cada ano abre a cópia daquela edição
+            if !row.ownedEditions.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    Text("Abrir:")
+                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                    ForEach(row.ownedEditions.indices, id: \.self) { idx in
+                        let ed = row.ownedEditions[idx]
+                        Button(ed.year) { onOpenWork?(ed.workId) }
+                            .buttonStyle(.plain)
+                            .font(uiStyle(.callout, weight: .semibold))
+                            .foregroundStyle(Palette.accent)
+                            .help("Abre a edição de \(ed.year) na sua biblioteca")
                     }
                 }
-            }
-            if row.ownedCopies > 0 && !row.myPubDates.isEmpty {
-                Text("Suas edições: "
-                     + row.myPubDates.map { String($0.prefix(4)) }.joined(separator: ", "))
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
-            }
-            if let wid = row.ownedWorkIds.first, let onOpenWork {
-                Button {
-                    onOpenWork(wid)
-                } label: {
-                    Label("Abrir minha cópia", systemImage: "arrow.right.circle")
-                        .font(uiStyle(.caption, weight: .semibold))
-                }
-                .buttonStyle(.plain).foregroundStyle(Palette.accent)
-                .help("Abre a obra na lista deduplicada")
-            }
-            if let s = row.similarTitle, row.ownedCopies == 0 {
-                Label("Parecido com: \(s)", systemImage: "sparkle.magnifyingglass")
-                    .font(uiStyle(.caption)).foregroundStyle(.orange)
-            }
-            if !row.relatedTitles.isEmpty && row.ownedCopies == 0 {
-                Label("Assunto próximo: "
-                      + row.relatedTitles.prefix(3).joined(separator: ", "),
-                      systemImage: "books.vertical")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+            } else if let wid = row.ownedWorkIds.first, let onOpenWork {
+                Button("Abrir") { onOpenWork(wid) }
+                    .buttonStyle(.plain)
+                    .font(uiStyle(.callout, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                    .help("Abre a obra na lista deduplicada")
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background((statusStyle == .filled ? Palette.accent : .secondary)
+        .background((row.ownedCopies > 0 && !row.editionMismatch
+                     ? Palette.accent : .secondary)
             .opacity(0.07), in: .rect(cornerRadius: 10))
     }
 }
