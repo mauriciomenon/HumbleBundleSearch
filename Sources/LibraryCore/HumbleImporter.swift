@@ -153,7 +153,12 @@ extension LibraryDatabase {
             guard let orderData = try? JSONSerialization.data(withJSONObject: raw),
                   let rawString = String(data: orderData, encoding: .utf8),
                   let order = try? decoder.decode(HumbleOrder.self, from: orderData),
-                  let key = order.gamekey else { continue }
+                  let key = order.gamekey else {
+                // order que nao decodifica some do sync sem rastro —
+                // conta como falha parcial igual às falhas de API
+                result.ordersFailed += 1
+                continue
+            }
             result.ordersSeen += 1
 
             let purchaseId = try upsertPurchase(Purchase(
@@ -195,8 +200,13 @@ extension LibraryDatabase {
             }
         }
         try rebuildFTS()
+        let auditNotes = [notes,
+                          result.ordersFailed > 0
+                            ? "\(result.ordersFailed) orders nao decodificaram"
+                            : nil]
+            .compactMap { $0 }.joined(separator: "; ")
         try recordSync(source: source, purchasesSeen: result.ordersSeen,
-                       notes: notes)
+                       notes: auditNotes.isEmpty ? nil : auditNotes)
         return result
     }
 }

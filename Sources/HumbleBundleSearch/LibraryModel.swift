@@ -205,7 +205,13 @@ final class LibraryModel {
                 }
                 items = rows
             }
-        } catch { /* cancelado por keystroke nova */ }
+        } catch {
+            // CancellationError e o debounce funcionando — erro de banco
+            // de verdade nao pode sair mudo
+            if !(error is CancellationError) {
+                Log.write("ui", "reload falhou: \(error)")
+            }
+        }
     }
 
     func importFile(_ url: URL) async {
@@ -218,6 +224,9 @@ final class LibraryModel {
                     : try await db.importHumbleExport(data)
                 alertTitle = "Importação"
                 alertMessage = "\(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
+                    + (r.ordersFailed > 0
+                       ? " — \(r.ordersFailed) orders ignoradas (payload inválido)"
+                       : "")
                 await load()
             } catch {
                 alertTitle = "Falha na importação"

@@ -55,6 +55,7 @@ extension LibraryDatabase {
                   (SELECT json_extract(e2.extras,'$.cover') FROM editions e2
                      WHERE e2.work_id = w.id
                        AND json_extract(e2.extras,'$.cover') IS NOT NULL
+                       AND json_extract(e2.extras,'$.cover') != ''
                      LIMIT 1) AS cover
                 FROM works w
                 JOIN editions e ON e.work_id = w.id

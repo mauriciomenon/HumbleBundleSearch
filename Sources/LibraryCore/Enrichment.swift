@@ -513,10 +513,13 @@ extension LibraryDatabase {
         isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
             if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
             return try await OpenLibrary.searchISBN(isbn)
-        }
+        },
+        pubFetch: @Sendable (String) async -> PublisherMeta.Result
+            = PublisherMeta.fetch
     ) async throws -> Bool {
         let ok = try await enrichItemCore(itemId, fetch: fetch,
-                                          isbnFetch: isbnFetch)
+                                          isbnFetch: isbnFetch,
+                                          pubFetch: pubFetch)
         if ok {
             try rebuildFTS()
             _ = await prefetchCovers()
@@ -536,7 +539,9 @@ extension LibraryDatabase {
         isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
             if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
             return try await OpenLibrary.searchISBN(isbn)
-        }
+        },
+        pubFetch: @Sendable (String) async -> PublisherMeta.Result
+            = PublisherMeta.fetch
     ) async throws -> Bool {
         guard let item = try await db.read({ d in
             try Item.fetchOne(d, key: itemId)
@@ -570,7 +575,7 @@ extension LibraryDatabase {
             // sem match GB/OL a página da editora ainda pode render
             // capa/sinopse — o resultado conta pro lote: gravar algo e
             // reportar "Sem resultados" era resposta contraditória
-            return await tryPublisherPage(itemId)
+            return await tryPublisherPage(itemId, pubFetch: pubFetch)
         }
         // durante os awaits de rede o usuário pode ter movido/desvinculado
         // o item — aborta em vez de desfazer a correção manual
@@ -614,14 +619,18 @@ extension LibraryDatabase {
         }
         // último backend também no retry manual — a página da editora
         // (extras.url do payload) cobre capa/sinopse que GB e OL não têm
-        _ = await tryPublisherPage(itemId)
+        _ = await tryPublisherPage(itemId, pubFetch: pubFetch)
         return true
     }
 
     /// Página da editora do item (extras.url do payload) — capa e sinopse
     /// oficiais. Roda quando a edição ainda está sem um dos dois.
     @discardableResult
-    private func tryPublisherPage(_ itemId: Int64) async -> Bool {
+    private func tryPublisherPage(
+        _ itemId: Int64,
+        pubFetch: @Sendable (String) async -> PublisherMeta.Result
+            = PublisherMeta.fetch
+    ) async -> Bool {
         guard let pub = try? await db.read({ d in
             try Row.fetchOne(d, sql: """
                 SELECT e.id AS eid, e.work_id AS wid,
@@ -637,7 +646,7 @@ extension LibraryDatabase {
                     wdesc: $0["wdesc"] as String) }
         }), let url = pub.url, !url.isEmpty,
            pub.cover.isEmpty || pub.wdesc.isEmpty else { return false }
-        let m = await PublisherMeta.fetch(url)
+        let m = await pubFetch(url)
         try? await db.write { d in
             try applyPublisherMeta(m, eid: pub.eid, wid: pub.wid, d: d)
         }
@@ -1061,6 +1070,14 @@ extension LibraryDatabase {
     }
 
     func apply(_ d: EditionDraft, to item: Item, kind: String = "digital") throws {
+        var d = d
+        // identificadores chegam crus da API ("978-0-13-..." ou lixo, ou
+        // formato no campo errado) — normaliza e roteia por tamanho: um
+        // ISBN inválido gravado quebra dedup e a fila de enriquecimento
+        let isbns = [d.isbn13, d.isbn10].compactMap { $0 }
+            .compactMap(Self.normalizeISBN)
+        d.isbn13 = isbns.first { $0.count == 13 }
+        d.isbn10 = isbns.first { $0.count == 10 }
         let workId = try upsertWork(title: d.title ?? item.remoteName,
                                     subtitle: d.subtitle,
                                     language: d.language,

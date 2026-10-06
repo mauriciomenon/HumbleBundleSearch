@@ -116,8 +116,8 @@ import Testing
         d.authors = ["Jane Doe", "John Roe"]
         d.publisher = "No Starch Press"
         d.pubDate = "2024-05"
-        d.isbn13 = "9781234567890"
-        d.isbn10 = "1234567890"
+        d.isbn13 = "9781234567897"
+        d.isbn10 = "123456789X"
         d.pages = 300
         return d
     }()
@@ -132,7 +132,7 @@ import Testing
     #expect(try await lib.itemsMissingEdition().isEmpty)
 
     let info = try await lib.editionInfo(itemId: i1)
-    #expect(info?.isbn13 == "9781234567890")
+    #expect(info?.isbn13 == "9781234567897")
     #expect(info?.authors == "Jane Doe, John Roe")
     #expect(info?.pages == 300)
 
@@ -152,7 +152,7 @@ import Testing
     let r = try await lib.enrichMissing { title in
         var d = EditionDraft()
         d.title = title
-        d.isbn13 = title == "Some Book" ? "9780000000001" : "9780000000002"
+        d.isbn13 = title == "Some Book" ? "9780000000019" : "9780000000002"
         return d
     }
     #expect(r.matched == 2)
@@ -222,7 +222,7 @@ import Testing
     var i3 = Item(purchaseId: p, remoteName: "Democracy", machineName: "c")
     i3.id = try await lib.upsertItem(i3)
     var d3 = EditionDraft(); d3.title = "Democracy"; d3.authors = ["Achille Mbembe"]
-    d3.isbn13 = "9781234567890"
+    d3.isbn13 = "9781234567897"
     try await lib.apply(d3, to: i3)
     #expect(try await lib.workRows().count == 2) // Mbembe funde com i1
     #expect(try await lib.workRows().map(\.copies).sorted() == [1, 2])
@@ -280,7 +280,7 @@ import Testing
     let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
     var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
     item.id = try await lib.upsertItem(item)
-    var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567890"
+    var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567897"
     try await lib.apply(d, to: item)
 
     // edição completa mas sem sinopse e sem flag desc → conta como pendente
@@ -386,7 +386,7 @@ import Testing
     var wrong = Item(purchaseId: p, remoteName: "Livro X", machineName: "x")
     wrong.id = try await lib.upsertItem(wrong)
     var dW = EditionDraft(); dW.title = "Obra Errada"
-    dW.publisher = "Editora Rica"; dW.isbn13 = "9781234567890"; dW.pages = 300
+    dW.publisher = "Editora Rica"; dW.isbn13 = "9781234567897"; dW.pages = 300
     try await lib.apply(dW, to: wrong)
     var right = Item(purchaseId: p, remoteName: "Obra Certa", machineName: "y")
     right.id = try await lib.upsertItem(right)
@@ -399,7 +399,7 @@ import Testing
     // edição de uso exclusivo migra INTEIRA — metadados não se perdem
     let info = try await lib.editionInfo(itemId: wrong.id!)
     #expect(info?.publisher == "Editora Rica")
-    #expect(info?.isbn13 == "9781234567890")
+    #expect(info?.isbn13 == "9781234567897")
     #expect(info?.pages == 300)
 }
 
@@ -426,7 +426,7 @@ import Testing
     let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
     var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
     item.id = try await lib.upsertItem(item)
-    var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567890"
+    var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567897"
     try await lib.apply(d, to: item)
 
     // falha transitória (sem registro/rede) → nada gravado, retenta depois
@@ -496,9 +496,9 @@ import Testing
     let lib = try LibraryDatabase()
     let csv = """
         title,store,bundle,date,total,currency,format,isbn13,author
-        Dom Casmurro,amazon,Promo,2022-01-10,9.90,BRL,epub,9788500608696,Machado de Assis
+        Dom Casmurro,amazon,Promo,2022-01-10,9.90,BRL,epub,9788500608698,Machado de Assis
         The Pragmatic Programmer,amazon,Promo,2022-01-10,9.90,BRL,,9780135957059,David Thomas
-        Dom Casmurro,google,Livraria,2023-05-01,5.00,BRL,pdf,9788500608696,Machado de Assis
+        Dom Casmurro,google,Livraria,2023-05-01,5.00,BRL,pdf,9788500608698,Machado de Assis
         """.data(using: .utf8)!
     let r = try await lib.importCSV(csv)
     // linhas amazon/Promo/2022-01-10 agrupam numa compra só → 2 purchases, 3 items
@@ -545,7 +545,7 @@ import Testing
     _ = try await lib.enrichMissing { _ in
         var d = EditionDraft()
         d.title = "Some Great Book"
-        d.isbn13 = "9781234567890"
+        d.isbn13 = "9781234567897"
         d.pubDate = "2021"
         return d
     }
@@ -579,7 +579,7 @@ import Testing
     _ = try await lib.enrichMissing { _ in
         var d = EditionDraft()
         d.title = "Some Great Book"
-        d.isbn13 = "9781234567890"
+        d.isbn13 = "9781234567897"
         d.cover = "https://books.google.com/thumb.jpg"
         return d
     }
@@ -591,7 +591,7 @@ import Testing
 
     // OpenLibrary preenche place + sumário na edição existente
     let n = try await lib.enrichOpenLibrary { isbn in
-        #expect(isbn == "9781234567890")
+        #expect(isbn == "9781234567897")
         var d = OpenLibraryData()
         d.place = "São Paulo"
         d.toc = ["Parte 1", "Parte 2"]
@@ -608,14 +608,14 @@ import Testing
     _ = try await lib.enrichMissing { _ in
         var d = EditionDraft()
         d.title = "Other Book"
-        d.isbn13 = "9788500608696"
+        d.isbn13 = "9788500608698"
         return d
     }
     let covers = try await lib.backfillCovers()
     #expect(covers >= 1)
     let ob = try await lib.items(purchaseId: p).first { $0.remoteName == "Other Book" }!
     #expect(try await lib.editionInfo(itemId: ob.id!)?.coverURL?.absoluteString
-        == "https://covers.openlibrary.org/b/isbn/9788500608696-L.jpg")
+        == "https://covers.openlibrary.org/b/isbn/9788500608698-L.jpg")
 }
 
 @Test func enrichDescriptionsStoresDescCatsAndSource() async throws {
@@ -626,13 +626,13 @@ import Testing
     _ = try await lib.enrichMissing { _ in
         var d = EditionDraft()
         d.title = "Some Book"
-        d.isbn13 = "9781234567890"
+        d.isbn13 = "9781234567897"
         return d
     }
 
     let n = try await lib.enrichDescriptions(
         isbnFetch: { isbn in
-            #expect(isbn == "9781234567890")
+            #expect(isbn == "9781234567897")
             var d = EditionDraft()
             d.description = "Um livro sobre coisas."
             d.categories = ["Computers", "Programming"]
@@ -663,20 +663,20 @@ import Testing
     _ = try await lib.enrichMissing { _ in
         var d = EditionDraft()
         d.title = "Other"
-        d.isbn13 = "9788500608696"
+        d.isbn13 = "9788500608698"
         return d
     }
     let pre = try await lib.editionInfo(itemId: i2)
-    #expect(pre?.isbn13 == "9788500608696")
+    #expect(pre?.isbn13 == "9788500608698")
     let n2 = try await lib.enrichDescriptions(
         isbnFetch: { _ in
             var d = EditionDraft()
             d.title = "Other"
-            d.isbn13 = "9788500608696"
+            d.isbn13 = "9788500608698"
             return d // sem description/categories — GB sem quota
         },
         olFetch: { isbn in
-            #expect(isbn == "9788500608696")
+            #expect(isbn == "9788500608698")
             var o = OpenLibraryData()
             o.description = "Sinopse via OpenLibrary."
             o.subjects = ["Technology", "Java"]
@@ -832,14 +832,15 @@ import Testing
     _ = try await lib.createSkeletalEditions()
     #expect(try await lib.editionInfo(itemId: i1)?.isSkeleton == true)
 
-    // re-tenta só i1 via ISBN da URL — i2 fica esquelético
+    // re-tenta só i1 via ISBN da URL — i2 fica esquelético.
+    // pubFetch stubado: sem ele o teste batia em packtpub.com de verdade
     let ok = try await lib.enrichItem(i1, fetch: { _ in nil }, isbnFetch: { _ in
         var d = EditionDraft()
         d.title = "Thing Book"; d.authors = ["A. Writer"]
         d.publisher = "Packt Publishing"; d.pubDate = "2025"
         d.isbn13 = "9781836208419"; d.pages = 200
         return d
-    })
+    }, pubFetch: { _ in PublisherMeta.Result() })
     #expect(ok)
     let info = try await lib.editionInfo(itemId: i1)
     #expect(info?.isSkeleton == false)
@@ -902,7 +903,7 @@ import Testing
         Download(itemId: try #require(solo.id), format: "pdf", url: "https://x"))
 
     // mesma edição dividida entre p1 e p2 — sobrevive à remoção de p1
-    var d2 = EditionDraft(); d2.title = "Shared Book"; d2.isbn13 = "9781234567890"
+    var d2 = EditionDraft(); d2.title = "Shared Book"; d2.isbn13 = "9781234567897"
     var i2 = Item(purchaseId: p1, remoteName: "Shared Book", machineName: "sh1")
     i2.id = try await lib.upsertItem(i2)
     try await lib.apply(d2, to: i2)

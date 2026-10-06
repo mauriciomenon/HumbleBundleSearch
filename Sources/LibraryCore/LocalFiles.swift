@@ -5,7 +5,8 @@ import GRDB
 extension LibraryDatabase {
     /// Percorre a pasta recursivamente e vincula arquivos locais a downloads:
     /// casa por tamanho primeiro (barato), confirma por md5 (Humble fornece),
-    /// grava local_path. Re-rodável; não sobrescreve vínculos existentes.
+    /// grava local_path. Re-rodável; um match por md5 repara também vínculo
+    /// de arquivo movido (local_path apontando pra lugar errado).
     /// `onlyItem` restringe aos downloads de um livro (opção do menu "…" do
     /// card Arquivos) — a varredura global passa `nil` e cobre tudo.
     @discardableResult
@@ -18,26 +19,31 @@ extension LibraryDatabase {
             options: [.skipsHiddenFiles]
         ) else { return 0 }
         var matched = 0
+        // tamanhos candidatos carregados UMA vez — uma query por arquivo
+        // varrido custava O(n) reads numa pasta grande
+        let sizes = try await db.read { d in
+            try Set(Int64.fetchAll(d, sql: """
+                SELECT DISTINCT size_bytes FROM downloads
+                WHERE md5 IS NOT NULL
+                \(itemId == nil ? "" : "AND item_id=\(itemId!)")
+                """))
+        }
         // NSEnumerator não itera em contexto async — coleta antes
         for case let url as URL in e.allObjects {
             let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard v?.isRegularFile == true, let size = v?.fileSize, size > 0
+            guard v?.isRegularFile == true, let size = v?.fileSize, size > 0,
+                  sizes.contains(Int64(size))
             else { continue }
             // só hasheia se algum download (do item, se escopado) tem esse tamanho
-            let hasCandidate = try await db.read { d in
-                try Bool.fetchOne(d, sql: """
-                    SELECT EXISTS(SELECT 1 FROM downloads
-                                  WHERE size_bytes=? AND md5 IS NOT NULL
-                                  \(itemId == nil ? "" : "AND item_id=\(itemId!)"))
-                    """, arguments: [Int64(size)]) ?? false
-            }
-            guard hasCandidate, let md5 = Self.md5Hex(of: url) else { continue }
+            guard let md5 = Self.md5Hex(of: url) else { continue }
             matched += try await db.write { d in
+                // md5 casa → repara vínculo de arquivo movido também
+                // (local_path IS NOT ? pega NULL e caminho diferente)
                 try d.execute(sql: """
                     UPDATE downloads SET local_path=?
-                    WHERE md5=? AND local_path IS NULL
+                    WHERE md5=? AND local_path IS NOT ?
                     \(itemId == nil ? "" : "AND item_id=\(itemId!)")
-                    """, arguments: [url.path, md5])
+                    """, arguments: [url.path, md5, url.path])
                 return Int(d.changesCount)
             }
         }

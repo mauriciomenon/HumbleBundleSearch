@@ -233,7 +233,8 @@ public actor LibraryDatabase {
                 VALUES(?,?,?,?,?)
                 ON CONFLICT(purchase_id,machine_name) DO UPDATE SET
                     edition_id=COALESCE(excluded.edition_id, items.edition_id),
-                    remote_name=excluded.remote_name, extras=excluded.extras
+                    remote_name=excluded.remote_name,
+                    extras=COALESCE(excluded.extras, items.extras)
                 """, arguments: [i.purchaseId, i.editionId, i.remoteName, i.machineName, i.extras])
             return try Int64.fetchOne(d, sql: """
                 SELECT id FROM items WHERE purchase_id=? AND machine_name=?
@@ -250,7 +251,8 @@ public actor LibraryDatabase {
                 ON CONFLICT(item_id,format) DO UPDATE SET
                     size_bytes=excluded.size_bytes, url=excluded.url,
                     local_path=COALESCE(excluded.local_path, downloads.local_path),
-                    md5=excluded.md5, extras=excluded.extras
+                    md5=COALESCE(excluded.md5, downloads.md5),
+                    extras=excluded.extras
                 """, arguments: [dl.itemId, dl.format, dl.sizeBytes, dl.url, dl.localPath, dl.md5, dl.extras])
             return try Int64.fetchOne(d, sql: """
                 SELECT id FROM downloads WHERE item_id=? AND format=?
@@ -666,7 +668,8 @@ public actor LibraryDatabase {
         try db.read { d in
             try String.fetchAll(d, sql: """
                 SELECT DISTINCT substr(pub_date,1,4) FROM editions
-                WHERE pub_date IS NOT NULL AND length(pub_date) >= 4
+                WHERE pub_date IS NOT NULL
+                  AND substr(pub_date,1,4) GLOB '[0-9][0-9][0-9][0-9]'
                 ORDER BY 1 DESC
                 """)
         }

@@ -214,7 +214,7 @@ extension LibraryDatabase {
         }
 
         let allTitles = workRows.compactMap { $0["title"] as String? } + orphanNames
-        return try entries.map { e in
+        return entries.map { e in
             let exact = Self.normalizeTitle(e.title)
             // variantes sem sufixo de edição — "Handbook, 2nd Edition" casa
             // com a obra "Handbook" que já tenho numa edição anterior

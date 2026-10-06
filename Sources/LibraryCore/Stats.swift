@@ -80,7 +80,8 @@ extension LibraryDatabase {
             s.editionsPerPubYear = try StatPoint.fetchAll(d, sql: """
                 SELECT substr(pub_date,1,4) AS label, COUNT(DISTINCT id) AS value
                 FROM editions
-                WHERE pub_date IS NOT NULL AND length(pub_date) >= 4
+                WHERE pub_date IS NOT NULL
+                  AND substr(pub_date,1,4) GLOB '[0-9][0-9][0-9][0-9]'
                 GROUP BY label ORDER BY label
                 """)
             s.filesPerFormat = try StatPoint.fetchAll(d, sql: """
