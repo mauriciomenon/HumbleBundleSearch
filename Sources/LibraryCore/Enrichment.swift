@@ -1208,7 +1208,30 @@ public enum OpenLibrary {
         out.toc = (obj["table_of_contents"] as? [Any])?.compactMap {
             ($0 as? [String: Any])?["title"] as? String ?? $0 as? String
         } ?? []
+        // registro de edição sem sinopse/assuntos é comum; o registro de
+        // obra (works[0].key) costuma ter — segue o link
+        if out.description == nil || out.subjects.isEmpty,
+           let workKey = (obj["works"] as? [[String: Any]])?.first?["key"] as? String,
+           let w = try? await workData(workKey) {
+            if out.description == nil { out.description = w.description }
+            if out.subjects.isEmpty { out.subjects = w.subjects }
+        }
         return out.place == nil && out.toc.isEmpty && out.description == nil
             && out.subjects.isEmpty ? nil : out
+    }
+
+    /// /works/{key}.json — sinopse e assuntos vivem aqui quando o registro
+    /// de edição vem pelado.
+    private static func workData(_ key: String) async throws -> OpenLibraryData? {
+        let (data, resp) = try await URLSession.shared.data(
+            from: URL(string: "https://openlibrary.org\(key).json")!)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        var out = OpenLibraryData()
+        if let s = obj["description"] as? String { out.description = s }
+        else { out.description = (obj["description"] as? [String: Any])?["value"] as? String }
+        out.subjects = ((obj["subjects"] as? [String]) ?? []).prefix(6).map { $0 }
+        return out.description == nil && out.subjects.isEmpty ? nil : out
     }
 }
