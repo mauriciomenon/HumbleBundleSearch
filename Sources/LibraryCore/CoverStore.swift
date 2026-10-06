@@ -44,6 +44,25 @@ public enum CoverStore {
         Log.write("covers", "migradas do Caches: \(files.count) arquivo(s)")
     }
 
+    /// Registra uma capa candidata em edition_covers. `selected` só é
+    /// marcado quando a capa entrou em extras.cover — OR IGNORE não
+    /// atualiza linha existente, então o flag é reforçado depois.
+    public static func registerCover(_ d: Database, editionId: Int64,
+                                     source: String, url: String,
+                                     selected: Bool) throws {
+        try d.execute(sql: """
+            INSERT OR IGNORE INTO
+                edition_covers(edition_id,source,url,selected)
+            VALUES(?,?,?,?)
+            """, arguments: [editionId, source, url, selected])
+        if selected {
+            try d.execute(sql: """
+                UPDATE edition_covers SET selected = (url = ?)
+                WHERE edition_id = ?
+                """, arguments: [url, editionId])
+        }
+    }
+
     /// Fonte da capa a partir do URL — rotulo da versao no seletor.
     public static func source(for url: URL) -> String {
         if url.scheme == "custom" { return "custom" }
@@ -184,7 +203,7 @@ extension LibraryDatabase {
                 """).compactMap { URL(string: $0["c"] as String) }
         }) ?? []
         var fetched = 0
-        for url in urls where url.scheme?.hasPrefix("http") == true
+        for url in urls where url.scheme == "https"
             && !CoverStore.isCached(url) {
             if Task.isCancelled { break }
             guard let (data, resp) = try? await URLSession.shared.data(from: url),
@@ -213,15 +232,10 @@ extension LibraryDatabase {
                 WHERE id=?
                 """, arguments: [url.absoluteString, editionId])
             // escolha do usuario sempre vira a versao selecionada
-            try d.execute(sql: """
-                INSERT OR IGNORE INTO
-                    edition_covers(edition_id,source,url,selected)
-                VALUES(?, 'custom', ?, 1)
-                """, arguments: [editionId, url.absoluteString])
-            try d.execute(sql: """
-                UPDATE edition_covers SET selected = (url = ?)
-                WHERE edition_id=?
-                """, arguments: [url.absoluteString, editionId])
+            try CoverStore.registerCover(d, editionId: editionId,
+                                         source: "custom",
+                                         url: url.absoluteString,
+                                         selected: true)
         }
     }
 }

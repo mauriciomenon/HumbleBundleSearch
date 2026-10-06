@@ -24,7 +24,8 @@ extension LibraryDatabase {
         let sizes = try await db.read { d in
             let sql = """
                 SELECT DISTINCT size_bytes FROM downloads
-                WHERE md5 IS NOT NULL\(itemId == nil ? "" : " AND item_id=?")
+                WHERE md5 IS NOT NULL AND size_bytes IS NOT NULL\
+                    \(itemId == nil ? "" : " AND item_id=?")
                 """
             let args: StatementArguments = itemId.map { [$0] } ?? []
             return try Set(Int64.fetchAll(d, sql: sql, arguments: args))
@@ -192,39 +193,40 @@ extension LibraryDatabase {
 
 /// Pastas globais de busca de arquivos (máx. 3 — varredura recursiva por
 /// md5 tem custo; acima disso o usuário perde mais tempo do que ganha).
-/// Persistidas em UserDefaults como JSON de paths.
+/// Persistidas em UserDefaults como string array nativo.
 public enum SearchFolders {
     public static let limit = 3
     private static let key = "searchFolders"
 
     public static var all: [String] {
-        guard let data = UserDefaults.standard.string(forKey: key)?
-            .data(using: .utf8),
+        if let arr = UserDefaults.standard.stringArray(forKey: key) {
+            return arr
+        }
+        // migra o formato antigo: string JSON '["a","b"]' na mesma chave
+        guard let s = UserDefaults.standard.string(forKey: key),
+              let data = s.data(using: .utf8),
               let arr = try? JSONDecoder().decode([String].self, from: data)
         else { return [] }
+        UserDefaults.standard.set(arr, forKey: key)
         return arr
     }
 
     /// Migra a pasta única antiga ("localFolder") pra lista se houver.
     public static func seedLegacy(_ path: String) {
         guard all.isEmpty, !path.isEmpty else { return }
-        save([path])
+        UserDefaults.standard.set([path], forKey: key)
     }
 
     @discardableResult
     public static func add(_ path: String) -> Bool {
         var list = all
         guard !list.contains(path), list.count < limit else { return false }
-        list.append(path); save(list); return true
+        list.append(path)
+        UserDefaults.standard.set(list, forKey: key)
+        return true
     }
 
     public static func remove(_ path: String) {
-        save(all.filter { $0 != path })
-    }
-
-    private static func save(_ list: [String]) {
-        let data = (try? JSONEncoder().encode(list)) ?? Data()
-        UserDefaults.standard.set(String(data: data, encoding: .utf8),
-                                  forKey: key)
+        UserDefaults.standard.set(all.filter { $0 != path }, forKey: key)
     }
 }

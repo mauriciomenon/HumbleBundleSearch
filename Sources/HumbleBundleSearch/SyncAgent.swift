@@ -36,8 +36,8 @@ enum SyncAgent {
           <key>StartCalendarInterval</key><dict>
             <key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer>
           </dict>
-          <key>StandardOutPath</key><string>\(logURL.path)</string>
-          <key>StandardErrorPath</key><string>\(logURL.path)</string>
+          <key>StandardOutPath</key><string>\(logURL.path.xmlEscaped)</string>
+          <key>StandardErrorPath</key><string>\(logURL.path.xmlEscaped)</string>
         </dict></plist>
         """
         try plist.write(to: plistURL, atomically: true, encoding: .utf8)

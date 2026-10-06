@@ -196,9 +196,28 @@ public actor LibraryDatabase {
             let f = DateFormatter()
             f.dateFormat = "yyyyMMdd-HHmmss"
             f.locale = Locale(identifier: "en_US_POSIX")
+            // WAL: commits nao-checkpointados moram no -wal — copiar so o
+            // .sqlite produziria um bak atrasado (crash sem checkpoint)
+            try? db.writeWithoutTransaction { d in
+                try d.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+            }
             let bak = URL(fileURLWithPath: p + ".bak-" + f.string(from: Date()))
             try? FileManager.default.copyItem(at: URL(fileURLWithPath: p),
                                               to: bak)
+            // o bak tem o historico de compras inteiro — mesma perm do db
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: bak.path)
+            // rotacao: sem isso os backups acumulam pra sempre (1 por
+            // migracao pendente). Timestamp ordena lexicograficamente.
+            let base = URL(fileURLWithPath: p).lastPathComponent
+            let dir = URL(fileURLWithPath: p).deletingLastPathComponent()
+            let olds = ((try? FileManager.default
+                .contentsOfDirectory(atPath: dir.path)) ?? [])
+                .filter { $0.hasPrefix(base + ".bak-") }.sorted()
+            for old in olds.dropLast(5) {
+                try? FileManager.default.removeItem(
+                    at: dir.appendingPathComponent(old))
+            }
             Log.write("db", "backup pre-migracao: \(bak.lastPathComponent)")
         }
         try Schema.migrator.migrate(db)
@@ -370,11 +389,6 @@ public actor LibraryDatabase {
         }
         try rebuildFTS()
         return iid
-    }
-
-    /// Apaga um item: downloads caem em cascata; depois poda órfãos.
-    public func deleteItem(_ id: Int64) throws {
-        try deleteItems([id])
     }
 
     /// Apaga vários itens numa transação só — FTS refeito UMA vez no fim
@@ -592,19 +606,7 @@ public actor LibraryDatabase {
     /// Quantos itens ainda faltam metadados — mesmo critério do
     /// `pendingItemIds` (sem edição, esquelética ou sem sinopse buscável).
     public func pendingCount() throws -> Int {
-        try db.read { d in
-            try Int.fetchOne(d, sql: """
-                SELECT COUNT(*) FROM items i
-                LEFT JOIN editions e ON e.id = i.edition_id
-                LEFT JOIN works w ON w.id = e.work_id
-                WHERE i.edition_id IS NULL
-                   OR json_extract(e.extras,'$.skeleton') = 1
-                   OR (COALESCE(w.description,'') = ''
-                       AND COALESCE(json_extract(e.extras,'$.desc'),0) = 0
-                       AND COALESCE(NULLIF(e.isbn13,''),
-                           NULLIF(e.isbn10,'')) IS NOT NULL)
-                """) ?? 0
-        }
+        try pendingItemIds().count
     }
 
     /// Termos do usuário → query FTS5: cada termo vira "token"* com AND implícito.

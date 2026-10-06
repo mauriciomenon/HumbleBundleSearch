@@ -984,12 +984,12 @@ import Testing
     try await lib.apply(d2, to: shared)
 
     // apagar o solo remove edição e obra órfãs
-    try await lib.deleteItem(try #require(solo.id))
+    try await lib.deleteItems([try #require(solo.id)])
     var works = try await lib.workRows()
     #expect(works.map(\.title) == ["Shared Book"])
 
     // apagar a última cópia remove a obra também
-    try await lib.deleteItem(try #require(shared.id))
+    try await lib.deleteItems([try #require(shared.id)])
     works = try await lib.workRows()
     #expect(works.isEmpty)
     #expect(try await lib.items(purchaseId: p).isEmpty)

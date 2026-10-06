@@ -53,25 +53,50 @@ private struct HumbleOrder: Decodable {
     }
 }
 
+/// Cancela redirect pra host fora de *.humblebundle.com — URLSession
+/// repassa headers explícitos (Cookie) no redirect, e um open-redirect
+/// do Humble vazaria a sessão pra domínio terceiro. `shared` não aceita
+/// delegate, então a sessão é própria e efêmera.
+private final class HumbleRedirectGuard: NSObject, URLSessionTaskDelegate {
+    /// host exato ou subdomínio — hasSuffix("humblebundle.com") casaria
+    /// "evilhumblebundle.com" (review de segurança)
+    static func isHumble(_ host: String?) -> Bool {
+        host == "humblebundle.com" || host?.hasSuffix(".humblebundle.com") == true
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(Self.isHumble(request.url?.host) ? request : nil)
+    }
+}
+
 /// Sync M2/M3: fetch autenticado da API do Humble com o cookie _simpleauth_sess.
 public enum HumbleSync {
+    private static let session = URLSession(
+        configuration: .ephemeral, delegate: HumbleRedirectGuard(),
+        delegateQueue: nil)
+
+    /// GET autenticado: cookie no header + guard do host final (o
+    /// delegate já cancela redirect pra fora de *.humblebundle.com).
+    private static func authedGet(_ url: String, cookie: String)
+        async throws -> (Data, HTTPURLResponse) {
+        var req = URLRequest(url: URL(string: url)!)
+        req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await session.data(for: req)
+        let http = resp as! HTTPURLResponse
+        guard HumbleRedirectGuard.isHumble(http.url?.host)
+        else { throw ImportError.http(http.statusCode) }
+        return (data, http)
+    }
+
     /// `failed` conta orders que a API não devolveu — o chamador reporta
     /// sync parcial em vez de fingir sucesso completo.
     public static func fetchOrders(cookie: String) async throws -> (orders: [Any], failed: Int) {
-        func get(_ url: String) async throws -> (Data, HTTPURLResponse) {
-            var req = URLRequest(url: URL(string: url)!)
-            req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            let http = resp as! HTTPURLResponse
-            // redirect pra outro host herdaria o header Cookie — rejeita
-            guard http.url?.host?.hasSuffix("humblebundle.com") != false
-            else { throw ImportError.http(http.statusCode) }
-            return (data, http)
-        }
-
-        let (listData, listResp) = try await get(
-            "https://www.humblebundle.com/api/v1/user/order?all_tpkds=true&ajax=true")
+        let (listData, listResp) = try await authedGet(
+            "https://www.humblebundle.com/api/v1/user/order?all_tpkds=true&ajax=true",
+            cookie: cookie)
         guard listResp.statusCode == 200 else { throw ImportError.http(listResp.statusCode) }
         guard let list = try JSONSerialization.jsonObject(with: listData) as? [Any] else {
             throw ImportError.invalidExport
@@ -88,8 +113,9 @@ public enum HumbleSync {
                   let safe = key.addingPercentEncoding(
                       withAllowedCharacters: .alphanumerics)
             else { continue }
-            let (odata, oresp) = try await get(
-                "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true")
+            let (odata, oresp) = try await authedGet(
+                "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true",
+                cookie: cookie)
             guard oresp.statusCode == 200,
                   var obj = try JSONSerialization.jsonObject(with: odata) as? [String: Any]
             else { failed += 1; continue }
@@ -105,18 +131,10 @@ public enum HumbleSync {
     public static func fetchOrder(cookie: String, key: String) async throws -> [String: Any]? {
         // key vem de URL colada — escapa caracteres que quebrariam a path
         let safe = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
-        guard let u = URL(string:
-            "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true")
-        else { throw ImportError.invalidExport }
-        var req = URLRequest(url: u)
-        req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        // redirect pra outro host herdaria o header Cookie — rejeita
-        guard (resp as? HTTPURLResponse)?.url?.host?
-            .hasSuffix("humblebundle.com") != false
-        else { throw ImportError.http(0) }
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let (data, resp) = try await authedGet(
+            "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true",
+            cookie: cookie)
+        let code = resp.statusCode
         // 404 = pedido nao existe; 401/403 = sessao expirada (chamador
         // recaptura e tenta de novo) — engolir os dois como nil escondia
         // "sessao morta" atras de "pedido nao encontrado"

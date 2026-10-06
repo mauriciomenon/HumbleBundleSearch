@@ -129,7 +129,9 @@ public enum BundleScraper {
     /// pra ser livro — usado no parse e na saida do render JS.
     public static func isJunk(_ title: String) -> Bool {
         let n = LibraryDatabase.normalizeTitle(title)
-        if n.count < 6 { return true }
+        // <4: "dune"/"emma" sao titulos reais; o corte existe so pra
+        // fragmentos de UI ("a", "xp") que nao sao livro
+        if n.count < 4 { return true }
         return junkNeedles.contains { n.contains($0) }
     }
 

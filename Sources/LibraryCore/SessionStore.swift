@@ -25,9 +25,13 @@ public enum SessionStore {
         // nasce com 0600: write(atomically:) criava 0644 e o chmod
         // depois abria janela legivel — tmp com attrs + rename atomico
         let tmp = dir.appendingPathComponent(".humble_session.tmp")
-        FileManager.default.createFile(
+        // tmp velho de crash: createFile falha sem truncar e o move
+        // instalaria conteudo/perm antigos como sessao nova
+        try? FileManager.default.removeItem(at: tmp)
+        guard FileManager.default.createFile(
             atPath: tmp.path, contents: cookie.data(using: .utf8),
             attributes: [.posixPermissions: 0o600])
+        else { throw CocoaError(.fileWriteUnknown) }
         _ = try? FileManager.default.removeItem(at: fileURL)
         try FileManager.default.moveItem(at: tmp, to: fileURL)
     }

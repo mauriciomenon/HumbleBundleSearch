@@ -49,8 +49,9 @@ struct CompareView: View {
                 if let rows = model.dlCheckRows {
                     let done = rows.filter { $0.pending.isEmpty }.count
                     HStack(spacing: 8) {
-                        chip("COMPLETO \(done)", .filled)
-                        chip("PENDENTE \(rows.count - done)", .outline)
+                        StatusChip(text: "COMPLETO \(done)", style: .filled)
+                        StatusChip(text: "PENDENTE \(rows.count - done)",
+                                   style: .outline)
                     }
                     ForEach(rows) { r in
                         DownloadCheckRowView(row: r)
@@ -62,12 +63,16 @@ struct CompareView: View {
                     let diffEd = rows.filter { $0.editionMismatch }.count
                     let similar = rows.filter { $0.ownedCopies == 0 && $0.similarTitle != nil }.count
                     HStack(spacing: 8) {
-                        chip("MESMA EDIÇÃO \(sameEd)", .filled)
+                        StatusChip(text: "MESMA EDIÇÃO \(sameEd)",
+                                   style: .filled)
                         if diffEd > 0 {
-                            chip("EDIÇÃO DIFERENTE \(diffEd)", .outline)
+                            StatusChip(text: "EDIÇÃO DIFERENTE \(diffEd)",
+                                       style: .outline)
                         }
-                        chip("PARECIDO \(similar)", .outline)
-                        chip("NOVO \(rows.count - sameEd - diffEd - similar)", .plain)
+                        StatusChip(text: "PARECIDO \(similar)",
+                                   style: .outline)
+                        StatusChip(text: "NOVO \(rows.count - sameEd - diffEd - similar)",
+                                   style: .plain)
                         Spacer()
                         Picker("Ordenar", selection: $reportSort) {
                             Text("Status").tag(ReportSort.status)
@@ -84,10 +89,6 @@ struct CompareView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
-    }
-
-    private func chip(_ text: String, _ style: StatusChip.Style) -> some View {
-        StatusChip(text: text, style: style)
     }
 
     /// Ordenação do relatório: por status (tenho primeiro) ou título.
@@ -110,7 +111,7 @@ struct CompareView: View {
     }
 }
 
-/// Chip de status do relatório (TENHO / PARECIDO / NOVO).
+/// Chip de status do relatório (MESMA EDIÇÃO / PARECIDO / NOVO).
 /// Estado vai na FORMA, não na cor — a lista segue o accent monocromático
 /// do tema: cheio = tenho, contorno = atenção, neutro = novo.
 struct StatusChip: View {

@@ -76,7 +76,7 @@ final class LibraryModel {
         let labels: [String: String] = [
             "import": "Importando…", "sync": "Sincronizando…",
             "link": "Vinculando arquivos…", "report": "Gerando relatório…",
-            "export": "Exportando…", "enrich": "Enriquecendo…",
+            "enrich": "Enriquecendo…",
         ]
         busyOps += 1
         if busyLabel == nil { busyLabel = labels[op] }
@@ -503,10 +503,6 @@ final class LibraryModel {
         }
     }
 
-    func deleteItem(_ id: Int64) async {
-        await deleteItems([id])
-    }
-
     /// Apaga vários itens numa transação só — um FTS rebuild no fim,
     /// não um por item (apagar 50 travava a UI por ~30s).
     func deleteItems(_ ids: [Int64]) async {
@@ -564,31 +560,30 @@ final class LibraryModel {
     /// Task do enriquecimento em lote — a status bar oferece Cancelar.
     var enrichTask: Task<Void, Never>?
 
-    /// Enriquece a fila inteira de pendentes (sem edição, esqueléticas
-    /// ou sem sinopse). Guard: um enriquecimento por vez — o context menu
-    /// podia disparar uma segunda passada concorrente na API.
-    func enrichPending() {
-        // enrichRunning tambem barra enrichAll da toolbar — o guard por
-        // enrichTask so via batch-vs-batch e deixava os dois correrem
-        // em paralelo (dobra de chamadas na API)
+    /// Um enriquecimento por vez — enrichRunning também barra o enrichAll
+    /// da toolbar; o guard por enrichTask sozinho deixava batch e "re-
+    /// tentar item" correrem em paralelo (dobra de chamadas na API).
+    private func startEnrich(_ work: @escaping () async -> Void) {
         guard enrichTask == nil, !enrichRunning else { return }
         enrichRunning = true
         enrichTask = Task {
             defer { enrichTask = nil; enrichRunning = false }
-            let ids = (try? await db?.pendingItemIds()) ?? []
-            await enrichItems(Set(ids))
+            await work()
         }
     }
 
-    /// Re-enriquece os itens selecionados — mesmo guard do enrichPending
-    /// (um enriquecimento por vez).
-    func enrichSelected(_ ids: Set<Int64>) {
-        guard enrichTask == nil, !enrichRunning else { return }
-        enrichRunning = true
-        enrichTask = Task {
-            defer { enrichTask = nil; enrichRunning = false }
-            await enrichItems(ids)
+    /// Enriquece a fila inteira de pendentes (sem edição, esqueléticas
+    /// ou sem sinopse).
+    func enrichPending() {
+        startEnrich {
+            let ids = (try? await self.db?.pendingItemIds()) ?? []
+            await self.enrichItems(Set(ids))
         }
+    }
+
+    /// Re-enriquece os itens selecionados — mesmo guard do enrichPending.
+    func enrichSelected(_ ids: Set<Int64>) {
+        startEnrich { await self.enrichItems(ids) }
     }
 
     /// Re-enriquece os itens selecionados que ainda são pendentes.

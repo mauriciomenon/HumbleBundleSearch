@@ -39,10 +39,10 @@ struct SettingsView: View {
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Button("Salvar sessão") {
-                        // mesmo critério da chave GB: só mostra "salvo"
-                        // se o Keychain confirmou
+                        // "salvo" so se as DUAS gravacoes confirmaram —
+                        // o arquivo e o que o agente launchd le de fato
                         saved = Keychain.set(cookie, account: "humble_session")
-                        try? SessionStore.save(cookie)
+                            && (try? SessionStore.save(cookie)) != nil
                         onSessionSaved?()
                     }
                     .disabled(cookie.isEmpty)

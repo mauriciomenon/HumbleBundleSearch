@@ -89,6 +89,9 @@ public enum BookCoverExtractor {
             if chunk.isEmpty { break }
             data.append(chunk)
         }
+        // passou do cap: o pipe cheio bloqueia o unzip no write e o
+        // waitUntilExit nunca voltava (deadlock no actor do banco)
+        if data.count > 64 << 20 { p.terminate() }
         p.waitUntilExit()
         return p.terminationStatus == 0 ? data : nil
     }

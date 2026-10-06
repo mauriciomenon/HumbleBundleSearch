@@ -512,16 +512,6 @@ extension LibraryDatabase {
         return sum % 11 == 0
     }
 
-    private func fetchFirst(
-        _ title: String,
-        fetch: @Sendable (String) async throws -> EditionDraft?
-    ) async throws -> EditionDraft? {
-        for q in Self.searchVariants(title) {
-            if let d = try await fetch(q) { return d }
-        }
-        return nil
-    }
-
     /// Re-tenta o enriquecimento de UM item — botão "Tentar de novo" nas
     /// edições esqueléticas. Mesma cadeia do enrichMissing: ISBN salvo ou da
     /// URL → match exato; senão variantes de título + slug da URL.
@@ -776,19 +766,9 @@ extension LibraryDatabase {
                 """, arguments: [cover, eid])
             // candidata registrada sempre — selecionada so quando a
             // edicao nao tinha capa (o UPDATE acima decidiu)
-            let applied = d.changesCount > 0
-            try d.execute(sql: """
-                INSERT OR IGNORE INTO edition_covers(edition_id,source,url,selected)
-                VALUES(?,?,?,?)
-                """, arguments: [eid, "publisher", cover, applied])
-            // OR IGNORE nao atualiza linha existente — o flag precisa
-            // seguir extras.cover senao o seletor mente
-            if applied {
-                try d.execute(sql: """
-                    UPDATE edition_covers SET selected = (url = ?)
-                    WHERE edition_id = ?
-                    """, arguments: [cover, eid])
-            }
+            try CoverStore.registerCover(d, editionId: eid,
+                                         source: "publisher", url: cover,
+                                         selected: d.changesCount > 0)
         }
         if let desc = m.description, !desc.isEmpty {
             try d.execute(sql: """
@@ -915,8 +895,6 @@ extension LibraryDatabase {
                               AND edition_id IS NOT NULL)
                           AND (COALESCE(json_extract(COALESCE(extras,'{}'),
                                        '$.cover'),'') = ''
-                               OR json_extract(extras,'$.cover')
-                                  LIKE 'covers.openlibrary.org/b/isbn/%'
                                OR json_extract(extras,'$.cover')
                                   LIKE '%covers.openlibrary.org/b/isbn/%')
                         """, arguments: [icon, pid, machine])
@@ -1188,7 +1166,9 @@ extension LibraryDatabase {
         }
         // capa do draft vira versao registrada (selecionada se nao tinha)
         if let cov = d.cover, !cov.isEmpty {
-            do { _ = try addCoverCandidate(eid, url: cov, source: d.source) }
+            // sem source: — addCoverCandidate infere pela URL; a chave
+            // crua do backend ("google_books") fugia dos rotulos da UI
+            do { _ = try addCoverCandidate(eid, url: cov) }
             catch { Log.write("covers", "candidata ed.\(eid) falhou: \(error)") }
         }
         guard let itemId = item.id else { return }
@@ -1399,20 +1379,10 @@ extension LibraryDatabase {
             // toda capa oferecida vira versao registrada — selecionada so
             // quando entrou em extras.cover (edicao nao tinha)
             if let cover, let u = URL(string: cover) {
-                try d.execute(sql: """
-                    INSERT OR IGNORE INTO
-                        edition_covers(edition_id,source,url,selected)
-                    VALUES(?,?,?,?)
-                    """, arguments: [id, CoverStore.source(for: u), cover,
-                                   (dict["cover"] as? String) == cover])
-                // OR IGNORE nao atualiza — se a capa entrou agora, o flag
-                // acompanha mesmo que a linha ja existisse
-                if (dict["cover"] as? String) == cover {
-                    try d.execute(sql: """
-                        UPDATE edition_covers SET selected = (url = ?)
-                        WHERE edition_id = ?
-                        """, arguments: [cover, id])
-                }
+                try CoverStore.registerCover(
+                    d, editionId: id, source: CoverStore.source(for: u),
+                    url: cover,
+                    selected: (dict["cover"] as? String) == cover)
             }
             if let place {
                 try d.execute(sql: "UPDATE editions SET place=COALESCE(place,?) WHERE id=?",
@@ -1439,8 +1409,11 @@ extension LibraryDatabase {
                 UPDATE editions SET extras = replace(extras,'-M.jpg','-L.jpg')
                 WHERE extras LIKE '%covers.openlibrary.org%-M.jpg%'
                 """)
+            // OR IGNORE: edicao que ja tem a linha -L.jpg nao pode
+            // duplicar (unique edition_id+url) — senao aborta o enrich
             try d.execute(sql: """
-                UPDATE edition_covers SET url = replace(url,'-M.jpg','-L.jpg')
+                UPDATE OR IGNORE edition_covers
+                SET url = replace(url,'-M.jpg','-L.jpg')
                 WHERE url LIKE '%covers.openlibrary.org%-M.jpg%'
                 """)
             // capas derivadas do ISBN entram no registro como selecionadas
@@ -1689,7 +1662,7 @@ public enum PublisherMeta {
 
     public static func fetch(_ urlString: String) async -> Result {
         guard let url = URL(string: urlString),
-              url.scheme?.hasPrefix("http") == true,
+              url.scheme == "https", // agente roda sozinho — http e MITMavel
               let host = url.host, host.contains(".") else { return Result() }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
@@ -1729,7 +1702,7 @@ public enum PublisherMeta {
         let base = resp.url ?? url
         if let c = r.cover,
            let abs = URL(string: c, relativeTo: base)?.absoluteURL,
-           abs.scheme?.hasPrefix("http") == true {
+           abs.scheme == "https" { // prefetchCovers baixa sem supervisao
             r.cover = abs.absoluteString
         } else {
             r.cover = nil
