@@ -96,8 +96,10 @@ public enum HumbleSync {
     /// Busca UM pedido pelo gamekey (o `key=` do link /downloads?key=…).
     /// Mesma rota do sync de lista, mas sem varrer a conta inteira.
     public static func fetchOrder(cookie: String, key: String) async throws -> [String: Any]? {
+        // key vem de URL colada — escapa caracteres que quebrariam a path
+        let safe = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
         var req = URLRequest(url: URL(string:
-            "https://www.humblebundle.com/api/v1/order/\(key)?all_tpkds=true")!)
+            "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true")!)
         req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, resp) = try await URLSession.shared.data(for: req)

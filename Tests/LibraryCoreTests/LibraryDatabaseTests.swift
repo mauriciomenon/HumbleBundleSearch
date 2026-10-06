@@ -1273,3 +1273,57 @@ import Testing
     #expect(BookCoverExtractor.epubCover(epub.path) == png)
     try? fm.removeItem(at: dir)
 }
+
+@Test func downloadCheckStatesAndMd5Repair() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "gk1", title: "B"))
+    let i = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Book"))
+
+    // pdf: vinculado e em disco; epub: vinculo quebrado; zip: sem vinculo
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("hbs-dl-\(UUID().uuidString)")
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    let payload = Data("livro".utf8)
+    let file = dir.appendingPathComponent("b.pdf")
+    try payload.write(to: file)
+    let md5 = Insecure.MD5.hash(data: payload)
+        .map { String(format: "%02x", $0) }.joined()
+
+    _ = try await lib.upsertDownload(Download(itemId: i, format: "pdf",
+        sizeBytes: Int64(payload.count), url: "https://x/b.pdf", md5: md5))
+    _ = try await lib.upsertDownload(Download(itemId: i, format: "epub",
+        url: "https://x/b.epub"))
+    _ = try await lib.upsertDownload(Download(itemId: i, format: "zip",
+        url: "https://x/b.zip"))
+    // vinculos diretos no banco pra simular estados
+    try await lib.db.write { d in
+        try d.execute(sql: "UPDATE downloads SET local_path=? WHERE format='pdf'",
+                      arguments: [file.path])
+        try d.execute(sql: "UPDATE downloads SET local_path='/tmp/sumiu.epub' WHERE format='epub'")
+    }
+
+    var rows = try await lib.downloadCheck(gamekey: "gk1")
+    #expect(rows.count == 1)
+    let fmts = Dictionary(uniqueKeysWithValues:
+        rows[0].formats.map { ($0.format, $0.state) })
+    #expect(fmts["pdf"] == "ok")
+    #expect(fmts["epub"] == "sumiu")
+    #expect(fmts["zip"] == "falta")
+    #expect(rows[0].pending.sorted() == ["epub", "zip"])
+
+    // arquivo movido: linkLocalFiles repara pelo md5 → vira ok
+    try await lib.db.write { d in
+        try d.execute(sql: "UPDATE downloads SET local_path='/tmp/velho.pdf' WHERE format='pdf'")
+    }
+    _ = try await lib.linkLocalFiles(in: dir)
+    rows = try await lib.downloadCheck(gamekey: "gk1")
+    let pdf = rows[0].formats.first { $0.format == "pdf" }
+    #expect(pdf?.state == "ok")
+    #expect(pdf?.localPath?.hasSuffix("/b.pdf") == true)
+
+    // pedido sem itens com downloads → lista vazia (nao erro)
+    _ = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "gk2", title: "Vazio"))
+    #expect(try await lib.downloadCheck(gamekey: "gk2").isEmpty)
+}
