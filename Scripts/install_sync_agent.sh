@@ -6,7 +6,9 @@
 #         e login no Safari (cookie lido do Cookies.binarycookies).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="$ROOT/HumbleBundleSearch.app/Contents/MacOS/HumbleBundleSearch"
+# prefere a copia instalada — sobrevive a o repo ser movido/apagado
+BIN="/Applications/HumbleBundleSearch.app/Contents/MacOS/HumbleBundleSearch"
+[ -x "$BIN" ] || BIN="$ROOT/HumbleBundleSearch.app/Contents/MacOS/HumbleBundleSearch"
 PLIST="$HOME/Library/LaunchAgents/com.menon.humblebundlesearch.sync.plist"
 LOG="$HOME/Library/Logs/HumbleBundleSearch-sync.log"
 
