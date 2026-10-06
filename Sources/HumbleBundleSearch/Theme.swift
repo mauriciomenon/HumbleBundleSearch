@@ -139,17 +139,38 @@ struct StatCard: View {
     }
 }
 
-/// Cartão de seção para telas de detalhe.
-struct SectionCard<Content: View>: View {
+/// Cartão de seção para telas de detalhe. `trailing` recebe as ações da
+/// seção (menu "…" etc.) — fica no cabeçalho, com Spacer de guarda pra
+/// não colar no título.
+struct SectionCard<Content: View, Trailing: View>: View {
     let title: String
     let icon: String
+    @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var content: () -> Content
+
+    init(title: String, icon: String,
+         @ViewBuilder trailing: @escaping () -> Trailing,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.icon = icon
+        self.trailing = trailing; self.content = content
+    }
+
+    init(title: String, icon: String,
+         @ViewBuilder content: @escaping () -> Content) where Trailing == EmptyView {
+        self.init(title: title, icon: icon, trailing: { EmptyView() },
+                  content: content)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .symbolRenderingMode(.hierarchical)
+            HStack {
+                Label(title, systemImage: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .symbolRenderingMode(.hierarchical)
+                Spacer(minLength: 12)
+                trailing()
+            }
             content()
         }
         .padding(14)

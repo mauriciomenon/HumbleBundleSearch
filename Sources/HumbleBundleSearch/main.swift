@@ -224,6 +224,14 @@ struct HumbleBundleSearchApp: App {
                 .frame(minWidth: 1300, minHeight: 640)
                 .task {
                     appDelegate.reopenMainWindow = { openWindow(id: "main") }
+                    // icns está no bundle mas o ícone do Dock depende do
+                    // cache do LaunchServices (rsync não invalida) — setar
+                    // em runtime garante o ícone sempre
+                    if let u = Bundle.main.url(forResource: "Icon",
+                                               withExtension: "icns"),
+                       let img = NSImage(contentsOf: u) {
+                        NSApplication.shared.applicationIconImage = img
+                    }
                     await model.load()
                     // frame restaurado pode ficar fora da tela (monitor desconectado) — recentraliza
                     for w in NSApp.windows
@@ -247,8 +255,8 @@ struct HumbleBundleSearchApp: App {
         }
         .windowResizability(.contentSize)
         Settings {
-            SettingsView { url in
-                await model.linkLocalFolder(url)
+            SettingsView {
+                await model.linkConfiguredFolders()
             }
         }
     }

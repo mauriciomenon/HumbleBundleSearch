@@ -1041,3 +1041,35 @@ import Testing
     #expect(pend.contains(bad.id!) && !pend.contains(good.id!))
     #expect(try await lib.editionInfo(itemId: good.id!) != nil)
 }
+
+@Test func publisherPassFillsCoverAndDescription() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    var item = Item(purchaseId: p, remoteName: "Art of R Programming",
+                    machineName: "artofr",
+                    extras: #"{"url":"https://nostarch.com/artofrprogramming"}"#)
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft(); d.title = "Art of R Programming"
+    try await lib.apply(d, to: item)
+
+    let n = try await lib.publisherPass { url in
+        #expect(url == "https://nostarch.com/artofrprogramming")
+        var r = PublisherMeta.Result()
+        r.cover = "https://nostarch.com/sites/default/files/artofr.jpg"
+        r.description = "Sinopse oficial da editora."
+        return r
+    }
+    #expect(n == 1)
+    let info = try await lib.editionInfo(itemId: item.id!)
+    #expect(info?.coverURL?.absoluteString
+        == "https://nostarch.com/sites/default/files/artofr.jpg")
+    #expect(info?.description == "Sinopse oficial da editora.")
+
+    // pub_try marcado → segunda passada não re-busca
+    let again = try await lib.publisherPass { _ in
+        Issue.record("edição marcada não deve re-buscar")
+        return PublisherMeta.Result()
+    }
+    #expect(again == 0)
+}

@@ -755,12 +755,14 @@ struct ItemDetailContent: View {
     var onShowWork: ((Int64) -> Void)? = nil
     var onSelectItem: ((Int64) -> Void)? = nil
     var onEditEdition: (() -> Void)? = nil
-    var onChangeCover: (() -> Void)? = nil
     var onRetry: (() -> Void)? = nil
     /// True enquanto um enrich em lote roda — evita retentativa manual
     /// concorrente com a passada global.
     var retryDisabled = false
-    var onLinkFolder: (() -> Void)? = nil
+    /// Escolhe pasta e vincula só os downloads DESTE livro (md5).
+    var onLinkItem: (() -> Void)? = nil
+    /// Vincula varrendo as pastas globais configuradas (máx. 3).
+    var onLinkAll: (() -> Void)? = nil
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -797,11 +799,45 @@ struct ItemDetailContent: View {
                                 .help("Abre a obra deduplicada — mostra todas as cópias")
                             }
                         }
+                        // status simples sob os chips — o porquê detalhado
+                        // vai pro log geral, não pro card
+                        if edition == nil || edition?.isSkeleton == true {
+                            HStack(spacing: 6) {
+                                Label("Metadados pendentes",
+                                      systemImage: "clock.arrow.circlepath")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if let onRetry {
+                                    Button { onRetry() } label: {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(Palette.accent)
+                                    .help("Buscar metadados agora (Google Books + OpenLibrary)")
+                                    .disabled(retryDisabled)
+                                }
+                            }
+                        }
                     }
                 }
 
-                // metadados em grade
+                // metadados em grade — "Editar metadados" (com trocar capa
+                // dentro) mora no menu "…" do cabeçalho do card
                 SectionCard(title: "Edição", icon: "info.circle") {
+                    if edition != nil, let onEditEdition {
+                        Menu {
+                            Button { onEditEdition() } label: {
+                                Label("Editar metadados…",
+                                      systemImage: "pencil")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+                } content: {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                               spacing: 12) {
                         if let e = edition {
@@ -830,21 +866,6 @@ struct ItemDetailContent: View {
                     if edition == nil {
                         Text("Sem metadados — rode Enriquecer")
                             .font(.caption).foregroundStyle(.secondary)
-                    } else if edition?.isSkeleton == true {
-                        HStack(spacing: 10) {
-                            Label("Metadados pendentes — a sincronização diária "
-                                  + "completa quando a fonte externa permitir",
-                                  systemImage: "clock.arrow.circlepath")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let onRetry {
-                                Button("Tentar de novo") { onRetry() }
-                                    .buttonStyle(.plain)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Palette.accent)
-                                    .help("Busca metadados agora (Google Books + OpenLibrary)")
-                                    .disabled(retryDisabled)
-                            }
-                        }
                     }
                     if let cats = edition?.categories, !cats.isEmpty {
                         FlowLayout(spacing: 6) {
@@ -857,38 +878,16 @@ struct ItemDetailContent: View {
                             }
                         }
                     }
-                    if edition != nil {
-                        HStack(spacing: 14) {
-                            if let src = edition?.sourceURL {
-                                Button {
-                                    NSWorkspace.shared.open(src)
-                                } label: {
-                                    Label("Fonte: \(edition?.sourceName ?? "externa")",
-                                          systemImage: "arrow.up.right.square")
-                                        .font(.caption.weight(.semibold))
-                                }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
-                                .help("Abre o volume que originou estes metadados")
-                            }
-                            if let onEditEdition {
-                                Button {
-                                    onEditEdition()
-                                } label: {
-                                    Label("Editar metadados…", systemImage: "pencil")
-                                        .font(.caption.weight(.semibold))
-                                }
-                                .buttonStyle(.plain).foregroundStyle(Palette.accent)
-                            }
-                            if let onChangeCover {
-                                Button {
-                                    onChangeCover()
-                                } label: {
-                                    Label("Trocar capa…", systemImage: "photo")
-                                        .font(.caption.weight(.semibold))
-                                }
-                                .buttonStyle(.plain).foregroundStyle(Palette.accent)
-                            }
+                    if let src = edition?.sourceURL {
+                        Button {
+                            NSWorkspace.shared.open(src)
+                        } label: {
+                            Label("Fonte: \(edition?.sourceName ?? "externa")",
+                                  systemImage: "arrow.up.right.square")
+                                .font(.caption.weight(.semibold))
                         }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .help("Abre o volume que originou estes metadados")
                         .padding(.top, 2)
                     }
                 }
@@ -966,21 +965,31 @@ struct ItemDetailContent: View {
 
                 if !downloads.isEmpty {
                     SectionCard(title: "Arquivos", icon: "arrow.down.doc") {
-                        // tamanho/md5 vêm da API do Humble — o arquivo remoto
-                        // só vira acionável quando um arquivo local casa
-                        if let onLinkFolder, downloads.contains(where: { $0.localPath == nil }) {
-                            Button {
-                                onLinkFolder()
+                        if downloads.contains(where: { $0.localPath == nil }) {
+                            Menu {
+                                // tamanho/md5 vêm da API do Humble — o arquivo
+                                // remoto só vira acionável quando um local casa
+                                if let onLinkItem {
+                                    Button { onLinkItem() } label: {
+                                        Label("Vincular pasta para este livro…",
+                                              systemImage: "folder.badge.plus")
+                                    }
+                                }
+                                if let onLinkAll {
+                                    Button { onLinkAll() } label: {
+                                        Label("Vincular em pastas configuradas…",
+                                              systemImage: "folder.badge.gearshape")
+                                    }
+                                }
                             } label: {
-                                Label("Vincular pasta de downloads…",
-                                      systemImage: "folder.badge.plus")
-                                    .font(.caption.weight(.semibold))
+                                Image(systemName: "ellipsis.circle")
+                                    .foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(Palette.accent)
-                            .help("Procura arquivos na pasta que casem por md5 "
-                                  + "com os downloads do Humble")
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Vincula arquivos locais por md5")
                         }
+                    } content: {
                         ForEach(downloads) { dl in
                             HStack {
                                 FormatChip(format: dl.format)
@@ -1025,7 +1034,20 @@ struct ItemDetailView: View {
     @State private var edition: EditionInfo?
     @State private var siblings: [CopyRow] = []
     @State private var editEdition = false
-    @State private var pickCover = false
+
+    /// Escolhe pasta e vincula os arquivos deste livro (onlyItem) — o
+    /// refresh do card Arquivos vem depois da varredura terminar.
+    private func pickAndLink(onlyItem: Bool) {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.prompt = "Vincular"
+        guard p.runModal() == .OK, let url = p.url else { return }
+        Task {
+            await model.linkLocalFolder(url, onlyItem: onlyItem ? row.id : nil)
+            downloads = (try? await model.db?.downloads(itemId: row.id)) ?? []
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -1033,13 +1055,15 @@ struct ItemDetailView: View {
                               siblings: siblings,
                               onShowWork: onShowWork, onSelectItem: onSelectItem,
                               onEditEdition: { editEdition = true },
-                              onChangeCover: { pickCover = true },
                               onRetry: {
                                   Task {
                                       let ok = await model.enrichItem(row.id)
                                       edition = try? await model.db?
                                           .editionInfo(itemId: row.id)
                                       if !ok {
+                                          Log.write("enrich",
+                                              "item \(row.id) '\(row.remoteName)': "
+                                              + "sem match em GB/OL — fica pendente")
                                           model.alertTitle = "Enriquecimento"
                                           model.alertMessage =
                                               "Sem resultado ainda — as fontes "
@@ -1048,34 +1072,26 @@ struct ItemDetailView: View {
                                   }
                               },
                               retryDisabled: model.isBusy,
-                              onLinkFolder: {
-                                  let p = NSOpenPanel()
-                                  p.canChooseDirectories = true
-                                  p.canChooseFiles = false
-                                  p.prompt = "Vincular"
-                                  if p.runModal() == .OK, let url = p.url {
-                                      Task {
-                                          await model.linkLocalFolder(url)
-                                          downloads = (try? await model.db?
-                                              .downloads(itemId: row.id)) ?? []
-                                      }
+                              onLinkItem: { pickAndLink(onlyItem: true) },
+                              onLinkAll: {
+                                  Task {
+                                      await model.linkConfiguredFolders()
+                                      downloads = (try? await model.db?
+                                          .downloads(itemId: row.id)) ?? []
                                   }
                               })
                 .padding()
         }
-        .fileImporter(isPresented: $pickCover, allowedContentTypes: [.image]) { result in
-            if case .success(let url) = result,
-               let eid = edition?.id,
-               let data = try? Data(contentsOf: url) {
-                Task {
-                    await model.setCover(eid, imageData: data)
-                    edition = try? await model.db?.editionInfo(itemId: row.id)
-                }
-            }
-        }
         .sheet(isPresented: $editEdition) {
             if let e = edition {
-                EditEditionSheet(edition: e) { pub, date, i13, i10, pg, pl, lang, kd in
+                EditEditionSheet(edition: e,
+                    onChangeCover: { data in
+                        Task {
+                            await model.setCover(e.id ?? 0, imageData: data)
+                            edition = try? await model.db?
+                                .editionInfo(itemId: row.id)
+                        }
+                    }) { pub, date, i13, i10, pg, pl, lang, kd in
                     Task {
                         await model.updateEdition(
                             e.id ?? 0, publisher: pub, pubDate: date,
@@ -1105,8 +1121,11 @@ struct ItemDetailView: View {
 /// Sheet de edição manual dos metadados da edição.
 struct EditEditionSheet: View {
     let edition: EditionInfo
+    /// Troca de capa mora aqui dentro — era um botão solto no card.
+    var onChangeCover: ((Data) -> Void)? = nil
     var onSave: (String, String, String, String, Int?, String, String, String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var pickCover = false
 
     @State private var publisher = ""
     @State private var pubDate = ""
@@ -1176,6 +1195,15 @@ struct EditEditionSheet: View {
                       systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
             }
+            if onChangeCover != nil {
+                HStack(spacing: 10) {
+                    CoverBadge(cover: edition.coverURL,
+                               format: "book", size: 44)
+                    Button("Trocar capa…") { pickCover = true }
+                        .controlSize(.small)
+                    Spacer()
+                }
+            }
             HStack {
                 Spacer()
                 Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -1191,6 +1219,12 @@ struct EditEditionSheet: View {
         }
         .padding()
         .frame(width: 400)
+        .fileImporter(isPresented: $pickCover, allowedContentTypes: [.image]) {
+            if case .success(let url) = $0,
+               let data = try? Data(contentsOf: url) {
+                onChangeCover?(data)
+            }
+        }
         .onAppear {
             publisher = edition.publisher ?? ""
             pubDate = edition.pubDate ?? ""

@@ -184,6 +184,11 @@ final class LibraryModel {
         do {
             let r = try await db.syncHumbleAuto()
             sessionExpired = false
+            Log.write("sync",
+                      "\(r.ordersSeen) orders, \(r.itemsUpserted) itens, "
+                      + "\(r.downloadsUpserted) arquivos"
+                      + (r.ordersFailed > 0
+                         ? " (\(r.ordersFailed) orders falharam)" : ""))
             alertTitle = "Sincronização"
             alertMessage = "Sync: \(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
                 + (r.ordersFailed > 0
@@ -231,6 +236,10 @@ final class LibraryModel {
         defer { isBusy = false }
         do {
             let (r, covers, ol, descs) = try await db.enrichAll()
+            Log.write("enrich",
+                      "\(r.matched)/\(r.checked) matched, \(r.failed) falhas, "
+                      + "\(r.netErrors) rede, \(covers) capas, "
+                      + "\(descs) sinopses, ol:\(ol)")
             alertTitle = "Enriquecimento"
             alertMessage = "Enriquecidos: \(r.matched)/\(r.checked)"
                 + (r.failed > 0 ? " (\(r.failed) falhas)" : "")
@@ -248,19 +257,51 @@ final class LibraryModel {
         try? await db?.exportCSV()
     }
 
-    func linkLocalFolder(_ url: URL) async {
+    /// Vincula arquivos de uma pasta — global ou só os downloads de um
+    /// item (menu "…" do card Arquivos). O objetivo é achar e abrir o
+    /// livro; o escopo por item é só prioridade, não exclusão.
+    func linkLocalFolder(_ url: URL, onlyItem itemId: Int64? = nil) async {
         guard let db else { return }
         isBusy = true
         defer { isBusy = false }
         do {
-            let n = try await db.linkLocalFiles(in: url)
+            let n = try await db.linkLocalFiles(in: url, onlyItem: itemId)
+            alertTitle = "Vinculação"
             alertMessage = n > 0
                 ? "\(n) arquivos locais vinculados aos downloads"
                 : "Nenhum arquivo da pasta casa com os downloads (por md5)"
+            Log.write("files",
+                      "vincular \(url.path) item=\(itemId ?? -1): \(n)")
             await load()
         } catch {
+            alertTitle = "Falha na vinculação"
             alertMessage = "Varredura falhou: \(error.localizedDescription)"
         }
+    }
+
+    /// Varre as pastas globais configuradas (Ajustes, máx. 3) e vincula
+    /// tudo que casar por md5 — o item atual atualiza via dataVersion.
+    func linkConfiguredFolders() async {
+        guard let db else { return }
+        let folders = SearchFolders.all
+        guard !folders.isEmpty else {
+            alertTitle = "Vinculação"
+            alertMessage = "Nenhuma pasta configurada — ajuste em Ajustes (⌘,)"
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        var total = 0
+        for path in folders {
+            total += (try? await db.linkLocalFiles(
+                in: URL(fileURLWithPath: path))) ?? 0
+        }
+        alertTitle = "Vinculação"
+        alertMessage = total > 0
+            ? "\(total) arquivos vinculados em \(folders.count) pasta(s)"
+            : "Nada casou por md5 nas pastas configuradas"
+        Log.write("files", "vincular pastas globais: \(total)")
+        await load()
     }
 
     func deleteItem(_ id: Int64) async {

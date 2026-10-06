@@ -5,7 +5,8 @@ import LibraryCore
 struct SettingsView: View {
     @AppStorage("appearance") var appearance = 0
     @AppStorage("localFolder") var localFolder = ""
-    var onLink: ((URL) async -> Void)?
+    var onLinkAll: (() async -> Void)?
+    @State private var folders: [String] = []
     @State private var cookie = ""
     @State private var saved = false
     @State private var agentOn = SyncAgent.installed
@@ -97,20 +98,36 @@ struct SettingsView: View {
                      + "e cobre metadados pendentes. Log: \(SyncAgent.logURL.path)")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Arquivos locais") {
-                LabeledContent("Pasta", value: localFolder.isEmpty
-                               ? "não configurada" : localFolder)
-                HStack {
-                    Button("Escolher pasta…") { pickFolder() }
-                    Button("Vincular agora") {
-                        guard let url = URL(string: "file://" + localFolder)
-                        else { return }
-                        Task { await onLink?(url) }
-                    }
-                    .disabled(localFolder.isEmpty || onLink == nil)
+            Section("Pastas de busca de arquivos") {
+                if folders.isEmpty {
+                    Text("Nenhuma pasta — arquivos remotos ficam sem "
+                         + "vínculo local.").font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text("Cruza arquivos já baixados com os md5 do Humble "
-                     + "(por tamanho + hash) e marca 'no disco' no detalhe.")
+                ForEach(folders, id: \.self) { path in
+                    HStack {
+                        Image(systemName: "folder")
+                        Text(path).font(.callout).lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button { removeFolder(path) } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Button("Adicionar pasta…") { pickFolder() }
+                        .disabled(folders.count >= SearchFolders.limit)
+                    Button("Vincular agora") {
+                        Task { await onLinkAll?() }
+                    }
+                    .disabled(folders.isEmpty || onLinkAll == nil)
+                }
+                Text("Até \(SearchFolders.limit) pastas — o app cruza arquivos "
+                     + "já baixados com os md5 do Humble (tamanho + hash) e "
+                     + "marca 'no disco' no detalhe. O menu '…' do card "
+                     + "Arquivos permite vincular só um livro.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -119,6 +136,8 @@ struct SettingsView: View {
         .onAppear {
             cookie = Keychain.get(account: "humble_session") ?? ""
             gbKey = Keychain.get(account: "google_books_key") ?? ""
+            SearchFolders.seedLegacy(localFolder)
+            folders = SearchFolders.all
         }
     }
 
@@ -128,7 +147,13 @@ struct SettingsView: View {
         p.canChooseFiles = false
         p.allowsMultipleSelection = false
         if p.runModal() == .OK, let url = p.url {
-            localFolder = url.path
+            _ = SearchFolders.add(url.path)
+            folders = SearchFolders.all
         }
+    }
+
+    private func removeFolder(_ path: String) {
+        SearchFolders.remove(path)
+        folders = SearchFolders.all
     }
 }

@@ -574,8 +574,70 @@ extension LibraryDatabase {
             if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
             return try await OpenLibrary.searchISBN(isbn)
         }, olFetch: OpenLibrary.fetch)
+        _ = try await publisherPass()
         let covers = try backfillCovers() + (await prefetchCovers())
         return (r, covers, meta.ol, meta.descriptions)
+    }
+
+    /// Quarto backend: a página da própria editora (extras.url do payload).
+    /// og:image costuma trazer a capa oficial em resolução melhor que
+    /// GB/OL; og:description é a sinopse oficial — usada só quando nenhuma
+    /// das outras fontes cobriu. Um fetch por item, bounded por passada.
+    @discardableResult
+    public func publisherPass(
+        limit: Int = 30,
+        fetch: @Sendable (String) async -> PublisherMeta.Result
+            = PublisherMeta.fetch
+    ) async throws -> Int {
+        let rows: [(eid: Int64, wid: Int64, url: String)] = try await db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT e.id AS eid, e.work_id AS wid,
+                       json_extract(i.extras,'$.url') AS url
+                FROM items i JOIN editions e ON e.id = i.edition_id
+                WHERE (COALESCE(json_extract(e.extras,'$.cover'),'') = ''
+                       OR (SELECT COALESCE(w.description,'') FROM works w
+                            WHERE w.id = e.work_id) = '')
+                  AND json_extract(i.extras,'$.url') IS NOT NULL
+                  AND COALESCE(json_extract(e.extras,'$.pub_try'),0) = 0
+                LIMIT ?
+                """, arguments: [limit])
+            .compactMap { r in
+                guard let eid = r["eid"] as? Int64,
+                      let wid = r["wid"] as? Int64,
+                      let url = r["url"] as? String else { return nil }
+                return (eid, wid, url)
+            }
+        }
+        var n = 0
+        for r in rows {
+            let eid = r.eid, wid = r.wid, url = r.url
+            let m = await fetch(url)
+            try await db.write { d in
+                if let cover = m.cover {
+                    try d.execute(sql: """
+                        UPDATE editions SET extras = json_set(
+                            COALESCE(extras,'{}'),'$.cover',?)
+                        WHERE id=?
+                          AND COALESCE(json_extract(extras,'$.cover'),'') = ''
+                        """, arguments: [cover, eid])
+                }
+                if let desc = m.description, !desc.isEmpty {
+                    try d.execute(sql: """
+                        UPDATE works SET description=?
+                        WHERE id=? AND COALESCE(description,'')=''
+                        """, arguments: [desc, wid])
+                }
+                try d.execute(sql: """
+                    UPDATE editions SET extras = json_set(
+                        COALESCE(extras,'{}'),'$.pub_try',1)
+                    WHERE id=?
+                    """, arguments: [eid])
+            }
+            if m.cover != nil || m.description != nil { n += 1 }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        if n > 0 { Log.write("enrich", "publisherPass: \(n) itens via página da editora") }
+        return n
     }
 
     /// Itens sem match externo viram edição "esquelética" com o que o payload
@@ -1361,6 +1423,91 @@ extension LibraryDatabase {
     ) async throws -> Int {
         try await metaPass(.openLibrary, limit: limit,
                            isbnFetch: { _ in nil }, olFetch: fetch).ol
+    }
+}
+
+/// Extrai og:image/og:description da página da editora (nostarch.com,
+/// oreilly.com, packtpub.com…) — capa oficial em alta resolução e sinopse
+/// quando GB/OL não cobrem. Backend de último recurso, não substitui o GB.
+public enum PublisherMeta {
+    public struct Result: Sendable {
+        public var cover: String?
+        public var description: String?
+    }
+
+    public static func fetch(_ urlString: String) async -> Result {
+        guard let url = URL(string: urlString),
+              url.scheme?.hasPrefix("http") == true,
+              let host = url.host, host.contains(".") else { return Result() }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
+        req.setValue("HumbleBundleSearch/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            Log.write("publisher", "\(host): fetch falhou")
+            return Result()
+        }
+        // meta tags ficam no <head> — 200 KB cobrem sem baixar o resto
+        let html = String(data: data.prefix(200_000), encoding: .utf8) ?? ""
+        var r = Result()
+        // og("image") já cobre og:image e twitter:image; secure_url/url
+        // são variantes que No Starch usa no lugar do og:image simples
+        r.cover = og("image", in: html) ?? og("image:secure_url", in: html)
+            ?? og("image:url", in: html)
+        if let c = r.cover, isGenericSocial(c) { r.cover = nil }
+        r.description = og("description", in: html)
+        return r
+    }
+
+    /// Manning e cia expõem no og:image uma arte social genérica do site
+    /// ("twitter.png", "logo", "share") — baixar isso como capa é pior que
+    /// sem capa. Filtra palpites que claramente não são a capa do livro.
+    private static func isGenericSocial(_ url: String) -> Bool {
+        let u = url.lowercased()
+        for bad in ["social-images", "/twitter", "logo", "placeholder",
+                    "share", "og-default", "default-cover", "favicon"] {
+            if u.contains(bad) { return true }
+        }
+        return false
+    }
+
+    /// &#039; &quot; &amp; — editoras escapam entidades no meta content.
+    private static func unescape(_ s: String) -> String {
+        var out = s
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&#039;", with: "'")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+        out = out.replacingOccurrences(of: #"&#x27;|&#x27;"#,
+                                       with: "'", options: .regularExpression)
+        return out
+    }
+
+    /// <meta property="og:X" content="…"> — aceita as duas ordens de
+    /// atributo e property/name.
+    private static func og(_ prop: String, in html: String) -> String? {
+        for kind in ["og:\(prop)", "twitter:\(prop)"] {
+            for attr in ["property", "name"] {
+                for pat in [
+                    "<meta[^>]*\(attr)=['\"]\(kind)['\"][^>]*content=['\"]([^'\"]+)['\"]",
+                    "<meta[^>]*content=['\"]([^'\"]+)['\"][^>]*\(attr)=['\"]\(kind)['\"]",
+                ] {
+                    if let m = html.range(of: pat, options: .regularExpression) {
+                        let tag = String(html[m])
+                        if let cr = tag.range(of: #"content=['"]([^'"]+)['"]"#,
+                                              options: .regularExpression) {
+                            var c = String(tag[cr])
+                            c.removeFirst("content=".count + 1)
+                            c.removeLast()
+                            let val = unescape(c.removingPercentEncoding ?? c)
+                            if !val.isEmpty { return val }
+                        }
+                    }
+                }
+            }
+        }
+        return nil
     }
 }
 
