@@ -238,25 +238,44 @@ struct LibraryView: View {
         }
         .navigationSplitViewColumnWidth(min: 210, ideal: 260)
         .safeAreaInset(edge: .bottom) {
-            if !model.lastSync.isEmpty {
-                Menu {
-                    ForEach(model.syncRuns) { r in
-                        Label(
-                            "\(r.source) — \(String(r.finishedAt?.prefix(16) ?? "")) · \(r.purchasesSeen) compras",
-                            systemImage: "clock")
-                    }
-                } label: {
-                    Label("Atualizado \(String(model.lastSync.prefix(10)))",
-                          systemImage: "checkmark.circle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .symbolRenderingMode(.multicolor)
+            VStack(alignment: .leading, spacing: 4) {
+                if model.sessionExpired {
+                    Label("Sessão do Humble expirada",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Text("Login no Safari ou cole o cookie em Ajustes (⌘,)")
+                        .font(.caption2).foregroundStyle(.secondary)
+                } else if model.syncStale {
+                    Label("Sync diário não roda há dias",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .padding(.vertical, 6)
-                .help("Histórico de sincronizações")
+                if !model.lastSync.isEmpty {
+                    Menu {
+                        ForEach(model.syncRuns) { r in
+                            Label(
+                                "\(r.source) — \(String(r.finishedAt?.prefix(16) ?? "")) · \(r.purchasesSeen) compras",
+                                systemImage: "clock")
+                        }
+                    } label: {
+                        Label("Atualizado \(String(model.lastSync.prefix(10)))",
+                              systemImage: model.sessionExpired || model.syncStale
+                                  ? "exclamationmark.triangle.fill"
+                                  : "checkmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(model.sessionExpired || model.syncStale
+                                             ? .orange : .secondary)
+                            .symbolRenderingMode(.multicolor)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .help("Histórico de sincronizações")
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 6)
         }
         .confirmationDialog("Apagar \"\(deleteConfirm?.title ?? "")\"?",
                             isPresented: Binding(

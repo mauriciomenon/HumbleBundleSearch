@@ -32,6 +32,19 @@ final class LibraryModel {
     var stores: [String] = []
     var lastSync: String = ""
     var syncRuns: [SyncRunRow] = []
+    /// Ultimo sync tentou e nao achou sessao — banner persistente ate
+    /// a proxima sync bem-sucedida.
+    var sessionExpired = false
+
+    /// O agente roda 1x/dia (09:00); sem sync ha >36h significa que o
+    /// job esta falhando em silencio (sessao morta, binario movido…).
+    var syncStale: Bool {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        f.timeZone = TimeZone(identifier: "UTC")
+        guard let d = f.date(from: lastSync) else { return false }
+        return Date().timeIntervalSince(d) > 36 * 3600
+    }
     var isBusy = false
     var alertMessage: String?
     var dataVersion = 0
@@ -152,9 +165,11 @@ final class LibraryModel {
         defer { isBusy = false }
         do {
             let r = try await db.syncHumbleAuto()
+            sessionExpired = false
             alertMessage = "Sync: \(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
             await load()
         } catch is LibraryDatabase.SyncAuthError {
+            sessionExpired = true
             alertMessage = "Sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes (⌘,)"
         } catch {
             alertMessage = "Sync falhou: \(error.localizedDescription)"
