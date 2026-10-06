@@ -487,3 +487,35 @@ import Testing
     // re-rodável: já vinculado não muda
     #expect(try await lib.linkLocalFiles(in: dir) == 0)
 }
+
+@Test func deletePurchaseCascadesAndPrunesOrphans() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p1 = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+    let p2 = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "b", title: "B"))
+
+    // edição só de p1 — edição e obra devem ser podadas junto
+    var solo = Item(purchaseId: p1, remoteName: "Solo Book", machineName: "solo")
+    solo.id = try await lib.upsertItem(solo)
+    var d1 = EditionDraft(); d1.title = "Solo Book"
+    try await lib.apply(d1, to: solo)
+    _ = try await lib.upsertDownload(
+        Download(itemId: try #require(solo.id), format: "pdf", url: "https://x"))
+
+    // mesma edição dividida entre p1 e p2 — sobrevive à remoção de p1
+    var d2 = EditionDraft(); d2.title = "Shared Book"; d2.isbn13 = "9781234567890"
+    var i2 = Item(purchaseId: p1, remoteName: "Shared Book", machineName: "sh1")
+    i2.id = try await lib.upsertItem(i2)
+    try await lib.apply(d2, to: i2)
+    var i3 = Item(purchaseId: p2, remoteName: "Shared Book", machineName: "sh2")
+    i3.id = try await lib.upsertItem(i3)
+    try await lib.apply(d2, to: i3)
+
+    try await lib.deletePurchase(p1)
+
+    #expect(try await lib.purchases().count == 1)
+    let works = try await lib.workRows()
+    #expect(works.count == 1)
+    #expect(works[0].title == "Shared Book")
+    #expect(works[0].copies == 1)
+}

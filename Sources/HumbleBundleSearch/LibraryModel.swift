@@ -203,6 +203,14 @@ final class LibraryModel {
         }
     }
 
+    func deletePurchase(_ id: Int64) async {
+        do {
+            try await db?.deletePurchase(id)
+            if case .purchase(let sel) = selection, sel == id { selection = .all }
+            await load()
+        } catch { alertMessage = "Apagar falhou: \(error.localizedDescription)" }
+    }
+
     func mergeWork(from: Int64, into: Int64) async {
         do { try await db?.mergeWork(from: from, into: into); await load() }
         catch { alertMessage = "Merge falhou: \(error.localizedDescription)" }

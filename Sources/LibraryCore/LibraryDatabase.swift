@@ -282,6 +282,23 @@ public actor LibraryDatabase {
         }
     }
 
+    /// Apaga uma compra: itens e downloads caem em cascata; depois poda
+    /// edições sem nenhum item e obras sem edição (uma edição dividida
+    /// por itens de outras compras é preservada).
+    public func deletePurchase(_ id: Int64) throws {
+        try db.write { d in
+            try d.execute(sql: "DELETE FROM purchases WHERE id=?", arguments: [id])
+            try d.execute(sql: """
+                DELETE FROM editions WHERE id NOT IN
+                    (SELECT DISTINCT edition_id FROM items WHERE edition_id IS NOT NULL)
+                """)
+            try d.execute(sql: """
+                DELETE FROM works WHERE id NOT IN (SELECT DISTINCT work_id FROM editions)
+                """)
+        }
+        try rebuildFTS()
+    }
+
     public func items(purchaseId: Int64) throws -> [Item] {
         try db.read { d in
             try Item.filter(Column("purchase_id") == purchaseId).order(Column("remote_name")).fetchAll(d)

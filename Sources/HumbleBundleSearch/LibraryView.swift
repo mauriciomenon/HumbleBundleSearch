@@ -14,6 +14,7 @@ struct LibraryView: View {
     @State private var selectedItem: Int64?
     @State private var selectedWork: Int64?
     @State private var showImporter = false
+    @State private var deleteConfirm: PurchaseRow?
 
     var body: some View {
         Group {
@@ -177,6 +178,13 @@ struct LibraryView: View {
                 ForEach(model.purchases) { p in
                     PurchaseRowView(purchase: p)
                         .tag(SidebarSel.purchase(p.id))
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                deleteConfirm = p
+                            } label: {
+                                Label("Apagar compra", systemImage: "trash")
+                            }
+                        }
                 }
             } header: {
                 Label("Bundles", systemImage: "shippingbox.fill")
@@ -206,6 +214,21 @@ struct LibraryView: View {
                 .padding(.vertical, 6)
                 .help("Histórico de sincronizações")
             }
+        }
+        .confirmationDialog("Apagar \"\(deleteConfirm?.title ?? "")\"?",
+                            isPresented: Binding(
+                                get: { deleteConfirm != nil },
+                                set: { if !$0 { deleteConfirm = nil } }),
+                            titleVisibility: .visible) {
+            Button("Apagar compra", role: .destructive) {
+                if let p = deleteConfirm {
+                    Task { await model.deletePurchase(p.id) }
+                }
+            }
+            Button("Cancelar", role: .cancel) { deleteConfirm = nil }
+        } message: {
+            Text("Remove a compra, seus itens e arquivos da biblioteca. "
+                 + "Edições compartilhadas com outras compras são preservadas.")
         }
     }
 
@@ -243,7 +266,10 @@ struct LibraryView: View {
     private var detailColumn: some View {
         if model.selection == .works {
             if let wid = selectedWork, let w = model.works.first(where: { $0.id == wid }) {
-                WorkDetailView(work: w, model: model)
+                WorkDetailView(work: w, model: model) { itemId in
+                    model.selection = .all
+                    selectedItem = itemId
+                }
             } else {
                 ContentUnavailableView("Selecione uma obra",
                                        systemImage: "square.on.square")

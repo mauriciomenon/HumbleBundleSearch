@@ -4,6 +4,7 @@ import LibraryCore
 struct WorkDetailView: View {
     let work: WorkRow
     var model: LibraryModel
+    var onOpenItem: ((Int64) -> Void)? = nil
     @State private var copies: [CopyRow] = []
     @State private var seriesName = ""
     @State private var seriesVolume = ""
@@ -67,6 +68,15 @@ struct WorkDetailView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
+                            if let onOpenItem {
+                                Button {
+                                    onOpenItem(c.id)
+                                } label: {
+                                    Image(systemName: "arrow.right.circle")
+                                }
+                                .controlSize(.small)
+                                .help("Abre esta cópia na lista de livros")
+                            }
                             Button("Desvincular") {
                                 Task { await model.unlinkItem(c.id) }
                             }
