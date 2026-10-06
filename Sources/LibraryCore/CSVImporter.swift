@@ -9,9 +9,11 @@ import GRDB
 extension LibraryDatabase {
     @discardableResult
     public func importCSV(_ data: Data, source: String = "csv") throws -> ImportResult {
-        guard let text = String(data: data, encoding: .utf8) else {
+        guard var text = String(data: data, encoding: .utf8) else {
             throw ImportError.invalidExport
         }
+        // BOM do Excel ("\u{FEFF}title") reprovava o header inteiro
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
         let rows = Self.parseCSV(text)
         guard let header = rows.first, header.contains("title") else {
             throw ImportError.invalidExport
@@ -46,7 +48,10 @@ extension LibraryDatabase {
                 purchaseId = try upsertPurchase(Purchase(
                     storeId: storeId, remoteKey: remoteKey, title: bundle,
                     purchasedAt: date,
-                    totalCents: v(row, "total").flatMap { Int((Double($0) ?? 0) * 100) },
+                    // "19,99" (decimal BR) caia em Double("")→0→0 cents
+                    totalCents: v(row, "total").flatMap {
+                        Double($0.replacingOccurrences(of: ",", with: "."))
+                            .map { Int(($0 * 100).rounded()) } },
                     currency: v(row, "currency")))
                 purchaseIds[remoteKey] = purchaseId
                 result.ordersSeen += 1
@@ -75,8 +80,14 @@ extension LibraryDatabase {
                 var d = EditionDraft()
                 d.source = "csv"
                 d.title = title
-                d.isbn10 = v(row, "isbn10").flatMap(Self.normalizeISBN)
-                d.isbn13 = v(row, "isbn13").flatMap(Self.normalizeISBN)
+                // normalizeISBN devolve o que der (10 OU 13) — gravar o
+                // resultado crú na coluna errada corrompia o dedup:
+                // "0306406152" na coluna isbn13 ia como isbn13 de 10
+                // dígitos. Roteia pelo tamanho normalizado.
+                for raw in [v(row, "isbn10"), v(row, "isbn13")].compactMap({ $0 }) {
+                    guard let n = Self.normalizeISBN(raw) else { continue }
+                    if n.count == 13 { d.isbn13 = n } else { d.isbn10 = n }
+                }
                 d.publisher = v(row, "publisher")
                 d.pubDate = v(row, "pubdate")
                 d.pages = v(row, "pages").flatMap { Int($0) }

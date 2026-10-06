@@ -140,12 +140,14 @@ public enum BundleScraper {
             .compactMap { Range($0.range(at: 1), in: html).map { String(html[$0]) } } ?? []
     }
 
+    /// &amp; por ULTIMO — decodificar ele primeiro transformava
+    /// "&amp;quot;" (literal) em '"' (double-decode)
     static func htmlUnescape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&#39;", with: "'")
+        s.replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&")
     }
 }
 
@@ -186,18 +188,28 @@ extension LibraryDatabase {
         let orphanNames = try db.read { d in
             try String.fetchAll(d, sql: "SELECT remote_name FROM items WHERE edition_id IS NULL")
         }
-        // work_id → (copias, datas de edição)
-        func copiesAndDates(_ workId: Int64) throws -> (Int, [String]) {
-            try db.read { d in
-                let copies = try Int.fetchOne(d, sql: """
-                    SELECT COUNT(*) FROM items i JOIN editions e ON e.id=i.edition_id
-                    WHERE e.work_id=?
-                    """, arguments: [workId]) ?? 0
-                let dates = try String.fetchAll(d, sql: """
-                    SELECT DISTINCT pub_date FROM editions
-                    WHERE work_id=? AND pub_date IS NOT NULL ORDER BY pub_date
-                    """, arguments: [workId])
-                return (copies, dates)
+        // work_id → (copias, datas) em UMA passada — antes eram 2 reads
+        // por obra por entrada: 20 títulos × ~700 obras ≈ 28k queries
+        var copiesOf: [Int64: Int] = [:]
+        var datesOf: [Int64: [String]] = [:]
+        try db.read { d in
+            for r in try Row.fetchAll(d, sql: """
+                SELECT e.work_id AS wid, COUNT(*) AS n
+                FROM items i JOIN editions e ON e.id=i.edition_id
+                GROUP BY e.work_id
+                """) {
+                copiesOf[r["wid"] as Int64] = r["n"] as Int
+            }
+            for r in try Row.fetchAll(d, sql: """
+                SELECT work_id AS wid, pub_date
+                FROM editions WHERE pub_date IS NOT NULL
+                ORDER BY work_id, pub_date -- agrupa por obra: dedup por last
+                """) {
+                let wid: Int64 = r["wid"]
+                let dt: String = r["pub_date"]
+                if datesOf[wid]?.last != dt {
+                    datesOf[wid, default: []].append(dt)
+                }
             }
         }
 
@@ -217,9 +229,8 @@ extension LibraryDatabase {
                 guard norms.contains(wnorm) else { continue }
                 exactHit = exactHit || wnorm == exact
                 let wid: Int64 = w["id"]
-                let (copies, dates) = try copiesAndDates(wid)
-                row.ownedCopies += copies
-                row.myPubDates += dates
+                row.ownedCopies += copiesOf[wid] ?? 0
+                row.myPubDates += datesOf[wid] ?? []
                 row.ownedWorkIds.append(wid)
             }
             // itens sem work ainda (não enriquecidos), mesmo nome
@@ -232,11 +243,14 @@ extension LibraryDatabase {
             row.editionMismatch = row.ownedCopies > 0 && !exactHit
 
             if row.ownedCopies == 0 {
-                // fuzzy best-match
+                // fuzzy best-match COM limiar — sem teto, o "melhor"
+                // score marcava PARECIDO até em título sem relação
+                // nenhuma (todo NÃO-tenho ganhava um parente inventado)
                 let best = allTitles
                     .compactMap { t in Fuzzy.score(e.title, in: t).map { (t, $0) } }
                     .min { $0.1 < $1.1 }
-                row.similarTitle = best?.0
+                let cap = max(6, Self.normalizeTitle(e.title).count)
+                row.similarTitle = (best?.1 ?? .max) <= cap ? best?.0 : nil
                 // assunto: ≥2 tokens em comum
                 let toks = Self.subjectTokens(e.title)
                 if toks.count >= 2 {

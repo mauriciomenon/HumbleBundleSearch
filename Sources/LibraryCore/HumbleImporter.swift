@@ -76,8 +76,11 @@ public enum HumbleSync {
         var orders: [Any] = []
         var failed = 0
         for entry in list {
-            guard let dict = entry as? [String: Any],
-                  let key = dict["gamekey"] as? String else { continue }
+            // a API de lista ja devolveu os dois formatos: [{"gamekey":…}]
+            // e ["ABC123",…] — so dict deixava o sync passar com 0 orders
+            let key = (entry as? [String: Any])?["gamekey"] as? String
+                ?? entry as? String
+            guard let key else { continue }
             let (odata, oresp) = try await get(
                 "https://www.humblebundle.com/api/v1/order/\(key)?all_tpkds=true")
             guard oresp.statusCode == 200,
