@@ -89,6 +89,8 @@ extension LibraryDatabase {
                 sql += " ORDER BY MAX(p.purchased_at) DESC, w.title"
             case .publisher:
                 sql += " ORDER BY publisher, w.title"
+            case .copies:
+                sql += " ORDER BY copies DESC, w.title"
             }
             return try WorkRow.fetchAll(d, sql: sql, arguments: StatementArguments(args))
         }

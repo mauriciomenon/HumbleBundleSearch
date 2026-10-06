@@ -44,6 +44,7 @@ final class LibraryModel {
     var storeFilter: String?
     var sortMode: LibraryDatabase.ItemSort = .title
     var pendingOnly = false
+    var dupOnly = false
     var selection: SidebarSel = .all
 
     var reportURL = ""
@@ -53,7 +54,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(sortMode.rawValue)"
+        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -84,10 +85,12 @@ final class LibraryModel {
             try await Task.sleep(for: .milliseconds(150)) // debounce
             switch selection {
             case .works:
-                works = (try await db?.workRows(
+                var rows = (try await db?.workRows(
                     search: searchText, format: formatFilter,
                     publisher: publisherFilter, year: yearFilter,
                     store: storeFilter, sort: sortMode)) ?? []
+                if dupOnly { rows.removeAll { $0.copies < 2 } }
+                works = rows
             case .stats:
                 stats = try await db?.stats()
             case .compare:

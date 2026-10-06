@@ -54,6 +54,7 @@ struct LibraryView: View {
                 Menu {
                     Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
                     Toggle("Só pendentes de metadados", isOn: $model.pendingOnly)
+                    Toggle("Só obras duplicadas", isOn: $model.dupOnly)
                     Divider()
                     Picker("Formato", selection: $model.formatFilter) {
                         Text("Todos").tag(String?.none)
@@ -76,6 +77,7 @@ struct LibraryView: View {
                         Text("Título").tag(LibraryDatabase.ItemSort.title)
                         Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
                         Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
+                        Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
                     }
                 } label: {
                     Label("Filtros", systemImage: "line.3.horizontal.decrease.circle")
@@ -314,6 +316,11 @@ struct LibraryView: View {
                     }
             }
             .navigationSplitViewColumnWidth(min: 360, ideal: 480)
+            .onKeyPress(.delete) {
+                guard !selectedItems.isEmpty else { return .ignored }
+                deleteItemsConfirm = selectedItems
+                return .handled
+            }
             .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
             .overlay {
                 if model.items.isEmpty && !model.searchText.isEmpty {

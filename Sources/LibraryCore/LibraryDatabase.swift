@@ -319,7 +319,7 @@ public actor LibraryDatabase {
     }
 
     public enum ItemSort: String, Sendable {
-        case title, recent, publisher
+        case title, recent, publisher, copies
     }
 
     public func itemRows(purchaseId: Int64? = nil, search: String = "",
@@ -382,6 +382,9 @@ public actor LibraryDatabase {
                      ORDER BY COALESCE(ed.publisher,
                          json_extract(i.extras,'$.payee'), ''), display_title
                     """
+            case .copies:
+                // para itens: mais formatos primeiro
+                sql += " ORDER BY COUNT(dl.format) DESC, display_title"
             }
             return try ItemRow.fetchAll(d, sql: sql, arguments: StatementArguments(args))
         }
