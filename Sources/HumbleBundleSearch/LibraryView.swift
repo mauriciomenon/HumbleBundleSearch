@@ -16,6 +16,7 @@ struct LibraryView: View {
     @State private var selectedWorks: Set<Int64> = []
     @State private var mergeConfirm: Set<Int64> = []
     @State private var showImporter = false
+    @State private var showAddBook = false
     @State private var deleteConfirm: PurchaseRow?
 
     var body: some View {
@@ -121,6 +122,12 @@ struct LibraryView: View {
                 .help("Busca compras novas no Humble via API (cookie em Ajustes)")
             }
             ToolbarItem {
+                Button { showAddBook = true } label: {
+                    Label("Adicionar", systemImage: "plus")
+                }
+                .help("Adiciona um livro manualmente (qualquer loja, até físico)")
+            }
+            ToolbarItem {
                 Button { showImporter = true } label: {
                     Label("Importar…", systemImage: "square.and.arrow.down")
                 }
@@ -129,6 +136,9 @@ struct LibraryView: View {
             ToolbarItem(placement: .status) {
                 if model.isBusy { ProgressView().controlSize(.small) }
             }
+        }
+        .sheet(isPresented: $showAddBook) {
+            AddBookSheet(model: model)
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json, .commaSeparatedText]) { result in
             if case .success(let url) = result {
@@ -770,5 +780,104 @@ struct ItemDetailView: View {
                 siblings = []
             }
         }
+    }
+}
+
+/// Sheet de adicionar livro manualmente — loja "manual", até físico.
+struct AddBookSheet: View {
+    var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var authors = ""
+    @State private var publisher = ""
+    @State private var isbn13 = ""
+    @State private var pubDate = ""
+    @State private var kind = "digital"
+    @State private var format = ""
+
+    private static let formats = ["", "pdf", "epub", "mobi", "azw3", "cbz", "cbr",
+                                  "audiobook", "zip"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Adicionar livro")
+                .font(rounded(.title3, weight: .bold))
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    Text("Título").foregroundStyle(.secondary)
+                    TextField("obrigatório", text: $title)
+                        .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Autores").foregroundStyle(.secondary)
+                    TextField("separados por ;", text: $authors)
+                        .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Editora").foregroundStyle(.secondary)
+                    TextField("", text: $publisher)
+                        .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("ISBN-13").foregroundStyle(.secondary)
+                    TextField("", text: $isbn13)
+                        .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Publicação").foregroundStyle(.secondary)
+                    TextField("2024 ou 2024-03", text: $pubDate)
+                        .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Tipo").foregroundStyle(.secondary)
+                    Picker("", selection: $kind) {
+                        Text("Digital").tag("digital")
+                        Text("Físico").tag("print")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if kind == "digital" {
+                    GridRow {
+                        Text("Formato").foregroundStyle(.secondary)
+                        Picker("", selection: $format) {
+                            Text("nenhum").tag("")
+                            ForEach(Self.formats.dropFirst(), id: \.self) {
+                                Text($0.uppercased()).tag($0)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                }
+            }
+            Text("Entra como compra na loja \"manual\" — aparece na sidebar, "
+                 + "exporta em CSV e pode ser apagado como qualquer compra.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Adicionar") {
+                    Task {
+                        await model.addManualBook(
+                            title: title,
+                            authors: authors.split(separator: ";")
+                                .map { $0.trimmingCharacters(in: .whitespaces) }
+                                .filter { !$0.isEmpty },
+                            publisher: publisher.isEmpty ? nil : publisher,
+                            isbn13: isbn13.isEmpty ? nil : isbn13,
+                            pubDate: pubDate.isEmpty ? nil : pubDate,
+                            kind: kind,
+                            format: format.isEmpty ? nil : format)
+                        dismiss()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Palette.accent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding()
+        .frame(width: 400)
     }
 }

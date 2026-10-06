@@ -589,3 +589,25 @@ import Testing
     #expect(w.title == "Título Certo")
     #expect(w.authors == "Autor C, Autor D")
 }
+
+@Test func manualBookCreatesOwnPurchaseAndKind() async throws {
+    let lib = try LibraryDatabase()
+    let iid = try await lib.addManualBook(
+        title: "Livro de Papel", authors: ["Autor X"],
+        publisher: "Companhia das Letras", isbn13: "9788535920000",
+        pubDate: "1999", kind: "print", format: nil)
+
+    let stores = try await lib.distinctStores()
+    #expect(stores.contains("manual"))
+    let rows = try await lib.itemRows(store: "manual")
+    #expect(rows.count == 1)
+    #expect(rows[0].displayTitle == "Livro de Papel")
+    let ed = try await lib.editionInfo(itemId: iid)
+    #expect(ed?.kind == "print")
+    #expect(ed?.publisher == "Companhia das Letras")
+    // digital com formato cria download sem arquivo
+    let iid2 = try await lib.addManualBook(
+        title: "Ebook Loose", authors: [], kind: "digital", format: "epub")
+    let dls = try await lib.downloads(itemId: iid2)
+    #expect(dls.count == 1 && dls[0].format == "epub")
+}

@@ -579,7 +579,7 @@ extension LibraryDatabase {
         return updated
     }
 
-    func apply(_ d: EditionDraft, to item: Item) throws {
+    func apply(_ d: EditionDraft, to item: Item, kind: String = "digital") throws {
         let workId = try upsertWork(title: d.title ?? item.remoteName,
                                     subtitle: d.subtitle,
                                     language: d.language,
@@ -601,7 +601,7 @@ extension LibraryDatabase {
             eid = try insertEdition(Edition(workId: workId, publisher: d.publisher,
                                      pubDate: d.pubDate,
                                      isbn10: d.isbn10, isbn13: d.isbn13, pages: d.pages,
-                                     place: d.place, kind: "digital",
+                                     place: d.place, kind: kind,
                                      language: d.language, extras: extras))
         }
         guard let itemId = item.id else { return }

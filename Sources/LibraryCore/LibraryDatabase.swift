@@ -303,6 +303,37 @@ public actor LibraryDatabase {
         try rebuildFTS()
     }
 
+    /// Adiciona um livro manualmente (loja "manual"): cada livro vira uma
+    /// compra própria — aparece na sidebar, exporta em CSV e pode ser
+    /// apagado como qualquer compra. kind: "digital" | "print".
+    /// format opcional cria um download sem arquivo vinculado.
+    @discardableResult
+    public func addManualBook(title: String, authors: [String],
+                              publisher: String? = nil, isbn13: String? = nil,
+                              pubDate: String? = nil, kind: String = "digital",
+                              format: String? = nil) throws -> Int64 {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storeId = try upsertStore(name: "manual")
+        let today = String(ISO8601DateFormatter().string(from: Date()).prefix(10))
+        let key = "m-\(Int(Date().timeIntervalSince1970 * 1000))"
+        let pid = try upsertPurchase(Purchase(storeId: storeId, remoteKey: key,
+                                            title: t, purchasedAt: today))
+        var item = Item(purchaseId: pid, remoteName: t, machineName: key)
+        item.id = try upsertItem(item)
+        var d = EditionDraft()
+        d.title = t
+        d.authors = authors
+        d.publisher = publisher
+        d.isbn13 = isbn13
+        d.pubDate = pubDate
+        try apply(d, to: item, kind: kind)
+        if let format, !format.isEmpty, let iid = item.id {
+            _ = try upsertDownload(Download(itemId: iid, format: format))
+        }
+        try rebuildFTS()
+        return item.id ?? 0
+    }
+
     /// Apaga um item: downloads caem em cascata; depois poda órfãos.
     public func deleteItem(_ id: Int64) throws {
         try db.write { d in
