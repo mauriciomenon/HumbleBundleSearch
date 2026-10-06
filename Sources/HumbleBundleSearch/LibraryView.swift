@@ -1104,9 +1104,11 @@ struct ItemDetailContent: View {
                 }
 
                 SectionCard(title: "Compra", icon: "bag") {
+                    // Bundle fora da grade: títulos longos usavam só
+                    // metade do card e quebravam com espaço sobrando
+                    MetaField(label: "Bundle", value: row.bundle)
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                               spacing: 12) {
-                        MetaField(label: "Bundle", value: row.bundle)
                         if let d = row.purchasedAt {
                             MetaField(label: "Comprado em", value: String(d.prefix(10)))
                         }
