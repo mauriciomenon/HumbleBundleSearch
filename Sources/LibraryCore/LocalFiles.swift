@@ -22,11 +22,14 @@ extension LibraryDatabase {
         // tamanhos candidatos carregados UMA vez — uma query por arquivo
         // varrido custava O(n) reads numa pasta grande
         let sizes = try await db.read { d in
-            let sql = """
+            // NULL nunca casa com tamanho de arquivo — e Int64.fetchAll
+            // quebrava a varredura inteira se um download viesse sem
+            // size_bytes (payload do Humble permite)
+            var sql = """
                 SELECT DISTINCT size_bytes FROM downloads
-                WHERE md5 IS NOT NULL AND size_bytes IS NOT NULL\
-                    \(itemId == nil ? "" : " AND item_id=?")
+                WHERE md5 IS NOT NULL AND size_bytes IS NOT NULL
                 """
+            if itemId != nil { sql += " AND item_id=?" }
             let args: StatementArguments = itemId.map { [$0] } ?? []
             return try Set(Int64.fetchAll(d, sql: sql, arguments: args))
         }

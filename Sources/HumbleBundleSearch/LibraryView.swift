@@ -1124,7 +1124,8 @@ struct ItemDetailContent: View {
                         }
                     }
                     if let link = extrasValue(row.extras, "url"),
-                       let url = URL(string: link), url.scheme?.hasPrefix("http") == true,
+                       let url = URL(string: link),
+                       url.scheme == "https" || url.scheme == "http",
                        let host = url.host?.replacingOccurrences(of: "www.", with: "") {
                         Button {
                             NSWorkspace.shared.open(url)
