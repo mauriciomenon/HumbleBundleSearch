@@ -190,9 +190,13 @@ private struct HoverMark: ChartContent {
     }
     private var formatted: String {
         if money {
-            // label "2020 BRL" — a moeda viaja no sufixo do rótulo
-            let cur = point.label.count > 5
-                ? String(point.label.suffix(3)) : "USD"
+            // label "2020 BRL" — a moeda viaja no sufixo do rótulo.
+            // CSV sem moeda gera "2020" puro: inventar USD mentia —
+            // mostra o numero com marcador de moeda desconhecida
+            guard point.label.count > 5 else {
+                return "\(point.value.formatted(.number.precision(.fractionLength(2)))) ?"
+            }
+            let cur = String(point.label.suffix(3))
             return point.value.formatted(
                 .currency(code: cur).precision(.fractionLength(0)))
         }

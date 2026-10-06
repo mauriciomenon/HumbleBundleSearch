@@ -40,6 +40,10 @@ struct LibraryView: View {
     @State private var colGen = 0
 
     var body: some View {
+        // leitura obrigatoria: @AppStorage so re-renderiza quem LE o valor
+        // no body. Assim a fonte escala SEM .id() — que destruia @State
+        // (texto digitado nos sheets de edicao sumia ao trocar a fonte)
+        let _ = fontStep
         // UM split só: antes stats/compare usavam outro NavigationSplitView
         // e a sidebar era recriada (scroll voltava ao topo, seleção pulava)
         NavigationSplitView {
@@ -252,9 +256,10 @@ struct LibraryView: View {
         } message: {
             Text(model.alertMessage ?? "")
         }
-        // remonta a árvore inteira quando o passo de fonte muda — as
-        // fontes são fixas escaladas por uiScale(), lidas em body-eval
-        .id(fontStep)
+        // fontes escaladas via uiScale() sao lidas em body-eval — o
+        // @AppStorage(fontStep) ja re-renderiza a arvore INTEIRA sem
+        // remontar. .id(fontStep) aqui destruia @State (texto digitado
+        // nos sheets de edicao sumia ao trocar a fonte)
         .onPreferenceChange(ColWidthKey.self) { widths in
             // grava só quando o layout estabiliza — durante drag/resize
             // transitório cada frame gravaria uma largura "persistida" falsa.

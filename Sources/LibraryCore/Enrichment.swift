@@ -414,8 +414,11 @@ extension LibraryDatabase {
     }
 
     public static func isValidISBN13(_ s: String) -> Bool {
+        // ISBN-13 e so 978/979 — qualquer EAN-13 com checksum valido
+        // ("1234567890128") passava e era gravado como ISBN
         let d = s.compactMap(\.wholeNumberValue)
         guard d.count == 13 else { return false }
+        guard s.hasPrefix("978") || s.hasPrefix("979") else { return false }
         let sum = d.enumerated().reduce(0) { $0 + $1.element * ($1.offset % 2 == 0 ? 1 : 3) }
         return sum % 10 == 0
     }
@@ -674,13 +677,17 @@ extension LibraryDatabase {
         let rows: [(eid: Int64, wid: Int64, url: String)] = try await db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT e.id AS eid, e.work_id AS wid,
-                       json_extract(i.extras,'$.url') AS url
+                       -- MIN(): sem agregado o SQLite escolhe a url de
+                       -- uma copia arbitraria — imprevisivel entre runs
+                       MIN(json_extract(i.extras,'$.url')) AS url
                 FROM items i JOIN editions e ON e.id = i.edition_id
                 WHERE (COALESCE(json_extract(e.extras,'$.cover'),'') = ''
                        OR (SELECT COALESCE(w.description,'') FROM works w
                             WHERE w.id = e.work_id) = '')
                   AND json_extract(i.extras,'$.url') IS NOT NULL
                   AND COALESCE(json_extract(e.extras,'$.pub_try'),0) = 0
+                GROUP BY e.id -- copias da mesma edicao nao queimam
+                              -- tentativas: pub_fail e POR edicao
                 ORDER BY RANDOM() LIMIT ?
                 """, arguments: [limit])
             .compactMap { r in
@@ -692,7 +699,10 @@ extension LibraryDatabase {
         }
         var n = 0
         for r in rows {
+            if Task.isCancelled { break }
             let m = await fetch(r.2)
+            // cancelamento nao e falha da editora — nao conta pub_fail
+            if Task.isCancelled { break }
             try await db.write { d in
                 try applyPublisherMeta(m, eid: r.0, wid: r.1, d: d)
             }
@@ -1581,9 +1591,12 @@ public enum PublisherMeta {
         // são variantes que No Starch usa no lugar do og:image simples
         r.cover = og("image", in: html) ?? og("image:secure_url", in: html)
             ?? og("image:url", in: html)
-        // og:image relativo ("/img/x.jpg", "//cdn/x.jpg") quebrava a capa
+        // og:image relativo ("/img/x.jpg", "//cdn/x.jpg") quebrava a capa.
+        // Resolve contra a URL FINAL — apos redirect "/old/book"→"/new/book",
+        // um og:image "cover.jpg" pertence a /new/, nao a /old/
+        let base = resp.url ?? url
         if let c = r.cover,
-           let abs = URL(string: c, relativeTo: url)?.absoluteURL,
+           let abs = URL(string: c, relativeTo: base)?.absoluteURL,
            abs.scheme?.hasPrefix("http") == true {
             r.cover = abs.absoluteString
         } else {

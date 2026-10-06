@@ -409,16 +409,23 @@ final class LibraryModel {
     /// sobrescrever com "Sem resultado").
     @discardableResult
     func enrichItem(_ id: Int64) async -> Bool? {
-        do {
-            let ok = try await db?.enrichItem(id) ?? false
-            // ok==false pode ter escrito mesmo assim (apply na edição já
-            // existente) — recarrega sempre pra lista não ficar stale
-            await load()
-            return ok
-        } catch {
-            alertTitle = "Falha ao enriquecer"
-            alertMessage = error.localizedDescription
-            return nil
+        // mesmo guard dos lotes: o retry solto rodava em paralelo com
+        // enrichAll e nao marcava isBusy (botao seguia clicavel)
+        guard !enrichRunning else { return nil }
+        enrichRunning = true
+        defer { enrichRunning = false }
+        return await withBusy("enrich") {
+            do {
+                let ok = try await db?.enrichItem(id) ?? false
+                // ok==false pode ter escrito mesmo assim (apply na edição
+                // já existente) — recarrega sempre pra não ficar stale
+                await load()
+                return ok
+            } catch {
+                alertTitle = "Falha ao enriquecer"
+                alertMessage = error.localizedDescription
+                return nil
+            }
         }
     }
 
@@ -471,21 +478,20 @@ final class LibraryModel {
                 try? await Task.sleep(for: .milliseconds(300))
             }
             enrichProgress = nil
-            if Task.isCancelled {
-                // lote obsoleto: nao vale FTS rebuild + prefetch + load de
-                // uma selecao que o usuario ja abandonou
-                alertTitle = "Enriquecimento"
-                alertMessage = "Cancelado — \(ok)/\(n) itens atualizados antes de parar."
-                return
-            }
+            // mesmo cancelado: itens ja gravados PRECISAM entrar no FTS e
+            // na lista — o que se pula e so o prefetch de capas (rede)
             try? await db?.rebuildFTS()
-            _ = await db?.prefetchCovers()
+            if !Task.isCancelled { _ = await db?.prefetchCovers() }
             await load()
             alertTitle = "Enriquecimento"
-            alertMessage = ok == 0 && errs == 0
-                ? "Sem resultados — as fontes externas não indexaram estes títulos."
-                : "Enriquecimento: \(ok)/\(n) atualizados"
-                  + (errs > 0 ? " (\(errs) erros — retentar depois)" : ".")
+            if Task.isCancelled {
+                alertMessage = "Cancelado — \(ok)/\(n) itens atualizados antes de parar."
+            } else {
+                alertMessage = ok == 0 && errs == 0
+                    ? "Sem resultados — as fontes externas não indexaram estes títulos."
+                    : "Enriquecimento: \(ok)/\(n) atualizados"
+                      + (errs > 0 ? " (\(errs) erros — retentar depois)" : ".")
+            }
         }
     }
 

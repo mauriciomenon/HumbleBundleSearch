@@ -46,11 +46,24 @@ public enum Log {
         defer { flock(fd, LOCK_UN) }
         var st = stat()
         if fstat(fd, &st) != 0 { st.st_size = 0 } // sem tamanho, sem rotação
-        _ = data.withUnsafeBytes { p in
-            Darwin.write(fd, p.baseAddress, p.count)
-        }
+        writeAll(fd, data)
         if st.st_size + off_t(data.count) > maxBytes {
             rotate(file, maxBytes: maxBytes)
+        }
+    }
+
+    /// write(2) pode devolver menos bytes (fs cheio/quota) ou -1 com
+    /// EINTR — o retorno ignorado perdia linha inteira ou truncava o
+    /// trecho preservado na rotação.
+    private static func writeAll(_ fd: Int32, _ data: Data) {
+        data.withUnsafeBytes { buf in
+            var off = 0
+            while off < buf.count, let base = buf.baseAddress {
+                let n = Darwin.write(fd, base + off, buf.count - off)
+                if n > 0 { off += n }
+                else if n == -1 && errno == EINTR { continue }
+                else { break } // erro real: sem retry cego
+            }
         }
     }
 
@@ -67,8 +80,6 @@ public enum Log {
         let fd = open(file.path, O_WRONLY | O_TRUNC)
         guard fd >= 0 else { return }
         defer { close(fd) }
-        _ = tail.withUnsafeBytes { p in
-            Darwin.write(fd, p.baseAddress, p.count)
-        }
+        writeAll(fd, Data(tail))
     }
 }
