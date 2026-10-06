@@ -20,6 +20,7 @@ public enum BookCoverExtractor {
         case "EPUB": return epubCover(path)
         case "CBZ": return cbzCover(path)
         case "PDF": return pdfCover(path)
+        case "MOBI", "AZW", "AZW3", "PRC": return mobiCover(path)
         default: return nil
         }
     }
@@ -123,6 +124,71 @@ public enum BookCoverExtractor {
                     attributes: [String: String]) {
             onElement(name, attributes)
         }
+    }
+
+    // MARK: - MOBI (PalmDB)
+
+    /// Capa de MOBI/AZW3 — container PalmDB: header de 78 bytes, tabela
+    /// de offsets de registros; record 0 traz o header MOBI (magic aos
+    /// 16 bytes) e opcionalmente EXTH com CoverOffset (tipo 201, relativo
+    /// ao firstImageIndex do MOBI header, offset 108). Sem EXTH, cai na
+    /// heurística usual: a última imagem do arquivo é a capa.
+    static func mobiCover(_ path: String) -> Data? {
+        guard let raw = FileManager.default.contents(atPath: path),
+              raw.count > 78 else { return nil }
+        func u16(_ d: Data, _ o: Int) -> Int {
+            Int(d[o]) << 8 | Int(d[o + 1])
+        }
+        func u32(_ d: Data, _ o: Int) -> Int {
+            Int(d[o]) << 24 | Int(d[o + 1]) << 16
+                | Int(d[o + 2]) << 8 | Int(d[o + 3])
+        }
+        let nRec = u16(raw, 76)
+        guard nRec > 0, 78 + nRec * 8 <= raw.count else { return nil }
+        var offs: [Int] = []
+        for i in 0 ..< nRec { offs.append(u32(raw, 78 + i * 8)) }
+        func rec(_ i: Int) -> Data? {
+            guard i >= 0, i < offs.count else { return nil }
+            let end = i + 1 < offs.count ? offs[i + 1] : raw.count
+            guard offs[i] < end, end <= raw.count else { return nil }
+            return raw.subdata(in: offs[i] ..< end)
+        }
+        func isImage(_ d: Data) -> Bool {
+            d.count > 4 && (d.starts(with: [0xFF, 0xD8])
+                || d.starts(with: [0x89, 0x50, 0x4E, 0x47])
+                || d.starts(with: [0x47, 0x49, 0x46, 0x38]))
+        }
+        guard let r0 = rec(0), r0.count > 132,
+              r0[16 ..< 20].elementsEqual("MOBI".utf8) else { return nil }
+        let firstImg = u32(r0, 108)
+        // EXTH vem logo apos o header MOBI (alinhado a 4 bytes)
+        var coverIdx: Int?
+        if u32(r0, 128) & 0x40 != 0 {
+            let mlen = u32(r0, 20)
+            var ex = 16 + 4 + ((mlen + 3) & ~3)
+            if ex + 12 <= r0.count,
+               r0[ex ..< ex + 4].elementsEqual("EXTH".utf8) {
+                let nTags = u32(r0, ex + 8)
+                ex += 12
+                for _ in 0 ..< nTags {
+                    guard ex + 8 <= r0.count else { break }
+                    let tag = u32(r0, ex), len = u32(r0, ex + 4)
+                    if tag == 201, len >= 12 {
+                        coverIdx = u32(r0, ex + 8)
+                    }
+                    ex += len
+                }
+            }
+        }
+        // CoverOffset e relativo ao primeiro registro de imagem
+        if let co = coverIdx, let img = rec(firstImg + co), isImage(img) {
+            return img
+        }
+        // sem EXTH: varre do fim — a capa costuma ser a ultima imagem
+        for i in stride(from: nRec - 1, through: max(firstImg, 1), by: -1) {
+            if let d = rec(i), isImage(d) { return d }
+        }
+        return nil
     }
 
     // MARK: - PDF

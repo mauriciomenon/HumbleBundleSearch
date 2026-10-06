@@ -1327,3 +1327,44 @@ import Testing
     _ = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "gk2", title: "Vazio"))
     #expect(try await lib.downloadCheck(gamekey: "gk2").isEmpty)
 }
+
+@Test func mobiCoverExtraction() throws {
+    // PalmDB minimo: rec0 = header MOBI+EXTH(CoverOffset=1),
+    // rec1 = "texto", rec2 = imagem jpeg (firstImageIndex=1 + offset 1)
+    var d = Data(count: 78 + 3 * 8)
+    func w16(_ v: Int, _ o: Int) { d[o] = UInt8(v >> 8); d[o + 1] = UInt8(v & 0xFF) }
+    func w32(_ v: Int, _ o: Int) {
+        d[o] = UInt8(v >> 24); d[o + 1] = UInt8(v >> 16)
+        d[o + 2] = UInt8(v >> 8); d[o + 3] = UInt8(v & 0xFF)
+    }
+    let nRec = 3
+    w16(nRec, 76)
+    var recs: [Data] = []
+    var r0 = Data(count: 300)
+    r0.replaceSubrange(16 ..< 20, with: "MOBI".utf8)
+    // mlen=200 -> EXTH em 16+4+200=220; firstImageIndex=1; flags EXTH on
+    r0[20] = 0; r0[21] = 0; r0[22] = 0; r0[23] = 200
+    r0[111] = 1 // firstImageIndex = 1 (u32 em 108)
+    r0[128] = 0; r0[129] = 0; r0[130] = 0; r0[131] = 0x40
+    r0.replaceSubrange(220 ..< 224, with: "EXTH".utf8)
+    r0[224] = 0; r0[225] = 0; r0[226] = 0; r0[227] = 20  // exth len
+    r0[228] = 0; r0[229] = 0; r0[230] = 0; r0[231] = 1  // n tags
+    r0[232] = 0; r0[233] = 0; r0[234] = 0; r0[235] = 201 // CoverOffset
+    r0[236] = 0; r0[237] = 0; r0[238] = 0; r0[239] = 12  // tag len
+    r0[240] = 0; r0[241] = 0; r0[242] = 0; r0[243] = 1   // offset=1
+    recs.append(r0)
+    recs.append(Data("pagina de texto".utf8))
+    let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0] + Array(repeating: 0xAB, count: 64))
+    recs.append(jpeg)
+    var off = 78 + nRec * 8
+    for i in 0 ..< nRec { w32(off, 78 + i * 8); off += recs[i].count }
+    for r in recs { d.append(r) }
+    let f = FileManager.default.temporaryDirectory
+        .appendingPathComponent("t-\(UUID().uuidString).mobi")
+    try d.write(to: f)
+    defer { try? FileManager.default.removeItem(at: f) }
+    #expect(BookCoverExtractor.mobiCover(f.path) == jpeg)
+    #expect(BookCoverExtractor.extract(from: f.path, format: "mobi") == jpeg)
+    // arquivo truncado / nao-mobi → nil, sem crash
+    #expect(BookCoverExtractor.mobiCover("/etc/hosts") == nil)
+}
