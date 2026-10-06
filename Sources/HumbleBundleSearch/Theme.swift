@@ -21,8 +21,42 @@ enum Palette {
     }
 }
 
+/// Fator de escala da UI (menus "…"): ±15% por passo, persistido em
+/// `uiFontSize`. Lido em body-eval — a raiz segura @AppStorage da mesma
+/// chave, então toda a árvore re-renderiza quando o passo muda.
+func uiScale() -> Double {
+    pow(1.15, Double(UserDefaults.standard.integer(forKey: "uiFontSize")))
+}
+
+/// Tamanho base de cada TextStyle no macOS (NSFont.preferredFont).
+/// Dynamic Type não existe no macOS — `dynamicTypeSize`/`sizeCategory`
+/// não movem texto aqui — então a escala é manual: fonte de tamanho fixo
+/// = base × uiScale().
+func uiPointSize(_ style: Font.TextStyle) -> CGFloat {
+    let base: CGFloat = switch style {
+    case .largeTitle: 26
+    case .title: 22
+    case .title2: 17
+    case .title3: 15
+    case .headline, .body: 13
+    case .callout: 12
+    case .subheadline: 11
+    case .footnote, .caption, .caption2: 10
+    default: 13
+    }
+    return base * uiScale()
+}
+
+/// Fonte rounded escalada — mesmo papel de antes, agora com tamanho fixo
+/// calculado pra responder ao "Aumentar/Diminuir fonte".
 func rounded(_ style: Font.TextStyle, weight: Font.Weight = .semibold) -> Font {
-    .system(style, design: .rounded, weight: weight)
+    .system(size: uiPointSize(style), weight: weight, design: .rounded)
+}
+
+/// Fonte plain escalada — substitui `.font(.caption)` & cia. nos textos
+/// que não vão por `rounded()`.
+func uiStyle(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
+    .system(size: uiPointSize(style), weight: weight)
 }
 
 /// Badge de formato — monocromático no accent do tema (laranja): a cor
@@ -57,19 +91,9 @@ struct BookBadge: View {
     }
 }
 
-/// Passo de fonte da UI: 0 = tamanho padrão atual (.large), ±1/±2 sobe ou
-/// desce uma categoria de Dynamic Type — todas as fontes do app são
-/// estilos dinâmicos (.system(style)), então um só ambiente escala tudo.
-/// `dynamicTypeSize` é a API atual; `sizeCategory` está deprecada.
-func uiTypeSize(_ step: Int) -> DynamicTypeSize {
-    switch step {
-    case -2: .small
-    case -1: .medium
-    case 1: .xLarge
-    case 2...: .xxLarge
-    default: .large
-    }
-}
+/// Passo de fonte da UI: 0 = tamanho padrão atual, ±1/±2 escala ~15%
+/// por passo via `uiScale()`/`uiPointSize()` — Dynamic Type não existe
+/// no macOS, então o ambiente `\.dynamicTypeSize` era um no-op.
 
 /// Itens "Aumentar / Diminuir / Tamanho padrão" — encaixe nos menus "…"
 /// dos cards e no menu Filtros.
@@ -133,9 +157,9 @@ struct MetaField: View {
     let value: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption2.weight(.medium))
+            Text(label).font(uiStyle(.caption2, weight: .medium))
                 .foregroundStyle(.secondary).textCase(.uppercase)
-            Text(value).font(.callout).textSelection(.enabled)
+            Text(value).font(uiStyle(.callout)).textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -150,11 +174,11 @@ struct StatCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(title, systemImage: icon)
-                .font(.caption.weight(.medium))
+                .font(uiStyle(.caption, weight: .medium))
                 .foregroundStyle(tint.opacity(0.9))
                 .symbolRenderingMode(.hierarchical)
             Text(value)
-                .font(.system(.title2, design: .rounded, weight: .bold))
+                .font(rounded(.title2, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
         }
@@ -194,7 +218,7 @@ struct SectionCard<Content: View, Trailing: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(title, systemImage: icon)
-                    .font(.subheadline.weight(.semibold))
+                    .font(uiStyle(.subheadline, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .symbolRenderingMode(.hierarchical)
                 Spacer(minLength: 12)

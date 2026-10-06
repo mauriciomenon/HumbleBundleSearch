@@ -35,58 +35,52 @@ struct LibraryView: View {
     @AppStorage("colSidebarW") private var colSidebarW = 0.0
     @AppStorage("colMiddleW") private var colMiddleW = 0.0
     @State private var colResetID = 0 // remonta o split ao restaurar
+    // geração da persistência — um write agendado antes do reset não
+    // pode completar depois dele e regravar a largura antiga
+    @State private var colGen = 0
 
     var body: some View {
-        Group {
-            // stats/compare ocupam a área útil inteira (sidebar + conteúdo);
-            // navegação de livros usa 3 colunas (lista + detalhe)
-            if model.selection == .stats || model.selection == .compare {
-                NavigationSplitView {
-                    sidebar
-                } detail: {
-                    if model.selection == .stats {
-                        StatsView(stats: model.stats) { applyStatFilter($0) }
-                    } else {
-                        CompareView(model: model) { wid in
-                            model.clearFilters()
-                            model.selection = .works
-                            selectedWorks = [wid]
-                        }
-                    }
+        // UM split só: antes stats/compare usavam outro NavigationSplitView
+        // e a sidebar era recriada (scroll voltava ao topo, seleção pulava)
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            if model.selection == .stats {
+                StatsView(stats: model.stats) { applyStatFilter($0) }
+            } else if model.selection == .compare {
+                CompareView(model: model) { wid in
+                    model.clearFilters()
+                    model.selection = .works
+                    selectedWorks = [wid]
                 }
-                .id(colResetID)
             } else {
-                // .id remonta o split INTEIRO ao "Restaurar proporção" —
-                // .id só na List da sidebar recriava as células mas o
-                // divider ficava onde estava
-                NavigationSplitView {
-                    sidebar
-                } detail: {
-                    // HSplitView NÃO persiste largura como a coluna content:
-                    // do NavigationSplitView (que restaurava ~330px e ignorava
-                    // o ideal/min). Aqui o frame manda: meio nunca < 480.
-                    // A largura medida vai pro AppStorage — ideal restaura
-                    // na próxima sessão sem travar o divisor.
-                    HSplitView {
-                        middleColumn
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .frame(minWidth: 480,
-                                   idealWidth: colMiddleW > 0 ? colMiddleW : 504,
-                                   maxWidth: 760)
-                            .background(GeometryReader { g in
-                                Color.clear.preference(
-                                    key: ColWidthKey.self,
-                                    value: ["middle": g.size.width])
-                            })
-                        detailColumn
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .frame(minWidth: 380)
-                            .layoutPriority(1)
-                    }
+                // HSplitView NÃO persiste largura como a coluna content:
+                // do NavigationSplitView (que restaurava ~330px e ignorava
+                // o ideal/min). Aqui o frame manda: meio nunca < 480.
+                // A largura medida vai pro AppStorage — ideal restaura
+                // na próxima sessão sem travar o divisor.
+                HSplitView {
+                    middleColumn
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 480,
+                               idealWidth: colMiddleW > 0 ? colMiddleW : 504,
+                               maxWidth: 760)
+                        .background(GeometryReader { g in
+                            Color.clear.preference(
+                                key: ColWidthKey.self,
+                                value: ["middle": g.size.width])
+                        })
+                    detailColumn
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 380)
+                        .layoutPriority(1)
                 }
-                .id(colResetID)
             }
         }
+        // .id remonta o split INTEIRO ao "Restaurar proporção" —
+        // .id só na List da sidebar recriava as células mas o
+        // divider ficava onde estava
+        .id(colResetID)
         .task(id: model.filterKey) {
             await model.reloadItems()
         }
@@ -103,7 +97,17 @@ struct LibraryView: View {
                 Menu {
                     // toggles por modo — cada um só aparece onde é aplicado:
                     // fuzzy/pendentes filtram itens, "duplicadas" filtra obras
-                    if case .works = model.selection {
+                    // filtros de itens só fazem sentido nas listas de
+                    // itens/obras — no modo bundle a lista é a ficha do
+                    // bundle e filtros clicáveis seriam no-ops
+                    if case .purchase = model.selection {
+                        Toggle("Só pendentes de metadados"
+                               + (model.pendingCount > 0
+                                  ? " (\(model.pendingCount))" : ""),
+                               isOn: $model.pendingOnly)
+                            .disabled(true)
+                            .help("Bundle mostra sempre a lista inteira")
+                    } else if case .works = model.selection {
                         Toggle("Só obras duplicadas", isOn: $model.dupOnly)
                     } else {
                         Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
@@ -118,31 +122,33 @@ struct LibraryView: View {
                             .disabled(model.isBusy)
                         }
                     }
-                    Divider()
-                    Picker("Formato", selection: $model.formatFilter) {
-                        Text("Todos").tag(String?.none)
-                        ForEach(model.formats, id: \.self) { Text($0.uppercased()).tag(String?($0)) }
-                    }
-                    Picker("Editora", selection: $model.publisherFilter) {
-                        Text("Todas").tag(String?.none)
-                        ForEach(model.publishers, id: \.self) { Text($0).tag(String?($0)) }
-                    }
-                    Picker("Ano de compra", selection: $model.yearFilter) {
-                        Text("Todos").tag(String?.none)
-                        ForEach(model.years, id: \.self) { Text($0).tag(String?($0)) }
-                    }
-                    Picker("Ano de publicação", selection: $model.pubYearFilter) {
-                        Text("Todos").tag(String?.none)
-                        ForEach(model.pubYears, id: \.self) { Text($0).tag(String?($0)) }
-                    }
-                    if model.authorFilter != nil {
-                        Button("Autor: \(model.authorFilter ?? "") ✕") {
-                            model.authorFilter = nil
+                    if !model.selection.isPurchase {
+                        Divider()
+                        Picker("Formato", selection: $model.formatFilter) {
+                            Text("Todos").tag(String?.none)
+                            ForEach(model.formats, id: \.self) { Text($0.uppercased()).tag(String?($0)) }
                         }
-                    }
-                    Picker("Loja", selection: $model.storeFilter) {
-                        Text("Todas").tag(String?.none)
-                        ForEach(model.stores, id: \.self) { Text($0).tag(String?($0)) }
+                        Picker("Editora", selection: $model.publisherFilter) {
+                            Text("Todas").tag(String?.none)
+                            ForEach(model.publishers, id: \.self) { Text($0).tag(String?($0)) }
+                        }
+                        Picker("Ano de compra", selection: $model.yearFilter) {
+                            Text("Todos").tag(String?.none)
+                            ForEach(model.years, id: \.self) { Text($0).tag(String?($0)) }
+                        }
+                        Picker("Ano de publicação", selection: $model.pubYearFilter) {
+                            Text("Todos").tag(String?.none)
+                            ForEach(model.pubYears, id: \.self) { Text($0).tag(String?($0)) }
+                        }
+                        if model.authorFilter != nil {
+                            Button("Autor: \(model.authorFilter ?? "") ✕") {
+                                model.authorFilter = nil
+                            }
+                        }
+                        Picker("Loja", selection: $model.storeFilter) {
+                            Text("Todas").tag(String?.none)
+                            ForEach(model.stores, id: \.self) { Text($0).tag(String?($0)) }
+                        }
                     }
                     Divider()
                     Picker("Ordenar por", selection: $model.sortMode) {
@@ -156,6 +162,7 @@ struct LibraryView: View {
                     Divider()
                     Menu("Tamanho da fonte") { FontSizeMenuItems() }
                     Button("Restaurar proporção de colunas") {
+                        colGen += 1 // invalida writes agendados
                         colSidebarW = 0; colMiddleW = 0
                         colResetID += 1
                     }
@@ -220,9 +227,9 @@ struct LibraryView: View {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
                         if let p = model.enrichProgress {
-                            Text(p).font(.caption).foregroundStyle(.secondary)
+                            Text(p).font(uiStyle(.caption)).foregroundStyle(.secondary)
                             Button("Cancelar") { model.enrichTask?.cancel() }
-                                .buttonStyle(.plain).font(.caption)
+                                .buttonStyle(.plain).font(uiStyle(.caption))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -245,14 +252,31 @@ struct LibraryView: View {
         } message: {
             Text(model.alertMessage ?? "")
         }
-        .environment(\.dynamicTypeSize, uiTypeSize(fontStep))
+        // remonta a árvore inteira quando o passo de fonte muda — as
+        // fontes são fixas escaladas por uiScale(), lidas em body-eval
+        .id(fontStep)
         .onPreferenceChange(ColWidthKey.self) { widths in
-            if let w = widths["middle"], w > 0 { colMiddleW = w }
-            if let w = widths["sidebar"], w > 0 { colSidebarW = w }
+            // grava só quando o layout estabiliza — durante drag/resize
+            // transitório cada frame gravaria uma largura "persistida" falsa.
+            // O guard de geração impede que um write velho (agendado antes
+            // de um reset, por ex.) sobrescreva o estado novo.
+            let pending = widths
+            let gen = colGen
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard gen == colGen else { return }
+                if let w = pending["middle"], w > 0,
+                   abs(w - colMiddleW) > 1 { colMiddleW = w }
+                if let w = pending["sidebar"], w > 0,
+                   abs(w - colSidebarW) > 1 { colSidebarW = w }
+            }
         }
     }
     /// Clique numa barra das estatísticas → aplica o filtro e volta pra lista.
     private func applyStatFilter(_ f: StatFilter) {
+        // sem limpar antes, busca/filtros antigos somavam com o novo —
+        // a lista não batia com a contagem da barra clicada
+        model.clearFilters()
         switch f {
         case .year(let y): model.yearFilter = y
         case .pubYear(let y): model.pubYearFilter = y
@@ -276,7 +300,11 @@ struct LibraryView: View {
         List(selection: Binding(
             get: { model.selection },
             set: { sel in
-                model.selection = sel
+                let new = sel ?? .all
+                // reclick no mesmo valor limpava items sem disparar o
+                // .task(id: filterKey) — a lista ficava vazia
+                guard new != model.selection else { return }
+                model.selection = new
                 selectedItems = []
                 selectedWorks = []
                 model.items = [] // sem flash da lista anterior na troca
@@ -361,14 +389,14 @@ struct LibraryView: View {
                 if model.sessionExpired {
                     Label("Sessão do Humble expirada",
                           systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2.weight(.semibold))
+                        .font(uiStyle(.caption2, weight: .semibold))
                         .foregroundStyle(.orange)
                     Text("Login no Safari ou cole o cookie em Ajustes (⌘,)")
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(uiStyle(.caption2)).foregroundStyle(.secondary)
                 } else if model.syncStale {
                     Label("Sync diário não roda há dias",
                           systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2.weight(.semibold))
+                        .font(uiStyle(.caption2, weight: .semibold))
                         .foregroundStyle(.orange)
                 }
                 if !model.lastSync.isEmpty {
@@ -383,10 +411,12 @@ struct LibraryView: View {
                               systemImage: model.sessionExpired || model.syncStale
                                   ? "exclamationmark.triangle.fill"
                                   : "checkmark.circle.fill")
-                            .font(.caption2)
+                            .font(uiStyle(.caption2))
                             .foregroundStyle(model.sessionExpired || model.syncStale
                                              ? .orange : .secondary)
-                            .symbolRenderingMode(.multicolor)
+                            // .hierarchical segue o tint; .multicolor
+                            // ignorava o .secondary e pintava verde sempre
+                            .symbolRenderingMode(.hierarchical)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -479,12 +509,23 @@ struct LibraryView: View {
             // bundle selecionado → o meio mostra a ficha do bundle (capas,
             // meta, formatos, livros); clicar num livro abre na direita
             ScrollView {
-                PurchaseDetailContent(purchase: p, items: model.items) { id in
-                    selectedItems = [id]
-                }
+                PurchaseDetailContent(
+                    purchase: p, items: model.items,
+                    busy: model.isBusy,
+                    onSelectItem: { selectedItems = [$0] },
+                    onDeleteItem: { deleteItemsConfirm = [$0] },
+                    onEnrichItem: { model.enrichSelected([$0]) })
                 .padding()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .focusable() // sem isso o ScrollView nunca recebe o Delete
+            .onKeyPress(.delete) {
+                // Delete na ficha do bundle age no livro selecionado na
+                // direita — mesma tecla da lista normal
+                guard let id = effectiveItemSelection else { return .ignored }
+                deleteItemsConfirm = [id]
+                return .handled
+            }
         } else {
             List(model.items, selection: $selectedItems) { row in
                 ItemRowView(row: row)
@@ -504,6 +545,9 @@ struct LibraryView: View {
                                       : "Tentar enriquecer",
                                       systemImage: "arrow.triangle.2.circlepath")
                             }
+                            // sem isso o menu disparava lote concorrente
+                            // com enrichAll da toolbar
+                            .disabled(model.isBusy)
                         }
                         Button(role: .destructive) {
                             deleteItemsConfirm = effective
@@ -575,11 +619,14 @@ struct LibraryView: View {
                                model.selection = .all
                                selectedItems = [$0]
                            })
-        } else if case .purchase(let pid) = model.selection,
-                  let p = model.purchases.first(where: { $0.id == pid }) {
-            PurchaseDetailView(purchase: p, items: model.items) {
-                selectedItems = [$0]
-            }
+            .id(row.id) // @State do detalhe não pode vazar de um item pro outro
+        } else if case .purchase = model.selection {
+            // bundle sem itens (ou carregando): placeholder — duplicar a
+            // ficha do bundle aqui repete o que o meio já mostra
+            ContentUnavailableView(
+                "Sem itens para mostrar",
+                systemImage: "shippingbox",
+                description: Text("O bundle selecionado não tem livros carregados."))
         } else if (model.stats?.totalItems ?? 0) == 0 {
             ContentUnavailableView {
                 Label("Biblioteca vazia", systemImage: "books.vertical")
@@ -615,7 +662,10 @@ struct PurchaseDetailView: View {
 struct PurchaseDetailContent: View {
     let purchase: PurchaseRow
     let items: [ItemRow]
+    var busy = false // desabilita "Tentar enriquecer" do context menu
     var onSelectItem: ((Int64) -> Void)? = nil
+    var onDeleteItem: ((Int64) -> Void)? = nil
+    var onEnrichItem: ((Int64) -> Void)? = nil
 
     private var paid: String? {
         guard let cents = purchase.totalCents else { return nil }
@@ -635,22 +685,26 @@ struct PurchaseDetailContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // capas do bundle — amostra fixa (ScrollView horizontal não
-            // renderiza em snapshot headless; 8 cabem na largura útil)
+            // capas do bundle — scroll horizontal: 8 × 62pt estourava a
+            // largura útil (~448pt) quando o meio está no mínimo
             let covered = items.filter { $0.cover != nil }
             if !covered.isEmpty {
-                HStack(spacing: 10) {
-                    ForEach(covered.prefix(8)) { it in
-                        Button {
-                            onSelectItem?(it.id)
-                        } label: {
-                            CoverBadge(cover: it.cover.flatMap(URL.init(string:)),
-                                       format: "book", size: 52)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(covered.prefix(12)) { it in
+                            Button {
+                                onSelectItem?(it.id)
+                            } label: {
+                                CoverBadge(
+                                    cover: it.cover.flatMap(URL.init(string:)),
+                                    format: "book", size: 52)
+                            }
+                            .buttonStyle(.plain)
+                            .help(it.displayTitle ?? it.remoteName)
                         }
-                        .buttonStyle(.plain)
-                        .help(it.displayTitle ?? it.remoteName)
                     }
                 }
+                .frame(height: 80)
             }
             Text(purchase.title).font(rounded(.title2, weight: .bold))
             SectionCard(title: "Compra", icon: "bag") {
@@ -669,10 +723,10 @@ struct PurchaseDetailContent: View {
                 }
             }
             SectionCard(title: "Formatos de arquivo", icon: "doc.on.doc") {
-                HStack(spacing: 6) {
+                FlowLayout(spacing: 6) {
                     ForEach(formatCounts, id: \.0) { f, n in
                         FormatChip(format: f)
-                        Text("×\(n)").font(.caption).monospacedDigit()
+                        Text("×\(n)").font(uiStyle(.caption)).monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -689,9 +743,9 @@ struct PurchaseDetailContent: View {
                                        size: 36)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(it.displayTitle ?? it.remoteName)
-                                    .font(.callout).lineLimit(1)
+                                    .font(uiStyle(.callout)).lineLimit(1)
                                 if let a = it.authors {
-                                    Text(a).font(.caption)
+                                    Text(a).font(uiStyle(.caption))
                                         .foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }
@@ -705,6 +759,24 @@ struct PurchaseDetailContent: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.vertical, 2)
+                    // mesmas ações do context menu da lista — a ficha do
+                    // bundle não pode perder enriquecer/apagar
+                    .contextMenu {
+                        if it.needsEnrich {
+                            Button {
+                                onEnrichItem?(it.id)
+                            } label: {
+                                Label("Tentar enriquecer",
+                                      systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .disabled(busy) // idem guard do enrichRunning
+                        }
+                        Button(role: .destructive) {
+                            onDeleteItem?(it.id)
+                        } label: {
+                            Label("Apagar item", systemImage: "trash")
+                        }
+                    }
                 }
             }
         }
@@ -729,7 +801,7 @@ struct PurchaseRowView: View {
                 Text("·")
                 Text("\(purchase.itemCount) itens").monospacedDigit()
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(uiStyle(.caption)).foregroundStyle(.secondary)
         }
     }
 }
@@ -766,10 +838,10 @@ struct WorkRowView: View {
                     .lineLimit(2)
                 Text(work.authors ?? work.publisher.map(canonicalPublisher)
                      ?? work.series ?? "")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary).lineLimit(1)
                 HStack(spacing: 6) {
                     Text(work.bundles ?? "")
-                        .font(.caption)
+                        .font(uiStyle(.caption))
                         .foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)
                     Spacer(minLength: 4)
@@ -809,12 +881,12 @@ struct ItemRowView: View {
                     .font(rounded(.callout, weight: .semibold))
                     .lineLimit(2)
                 if let sub = row.authors ?? row.publisher.map(canonicalPublisher) {
-                    Text(sub).font(.caption)
+                    Text(sub).font(uiStyle(.caption))
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 HStack(spacing: 6) {
                     Text(footer)
-                        .font(.caption)
+                        .font(uiStyle(.caption))
                         .foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)
                     Spacer(minLength: 4)
@@ -846,6 +918,9 @@ struct ItemDetailContent: View {
     var onLinkItem: (() -> Void)? = nil
     /// Vincula varrendo as pastas globais configuradas (máx. 3).
     var onLinkAll: (() -> Void)? = nil
+    /// False até o primeiro fetch terminar — senão "Metadados pendentes"
+    /// pisca no hero durante o carregamento de um livro completo.
+    var loaded = true
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -860,13 +935,13 @@ struct ItemDetailContent: View {
                         Text(row.displayTitle ?? row.remoteName)
                             .font(rounded(.title2, weight: .bold))
                         if let s = edition?.subtitle {
-                            Text(s).font(.subheadline).foregroundStyle(.secondary)
+                            Text(s).font(uiStyle(.subheadline)).foregroundStyle(.secondary)
                         }
                         if let a = edition?.authors {
                             Text(a).font(rounded(.callout, weight: .medium))
                                 .foregroundStyle(.primary.opacity(0.75))
                         }
-                        HStack(spacing: 6) {
+                        FlowLayout(spacing: 6) {
                             ForEach(row.formats?.split(separator: ",")
                                 .map { String($0) } ?? [], id: \.self) {
                                 FormatChip(format: $0)
@@ -876,23 +951,26 @@ struct ItemDetailContent: View {
                                     onShowWork(wid)
                                 } label: {
                                     Label("Ver obra", systemImage: "square.on.square")
-                                        .font(.caption.weight(.semibold))
+                                        .font(uiStyle(.caption, weight: .semibold))
                                 }
-                                .buttonStyle(.plain).foregroundStyle(.indigo)
+                                .buttonStyle(.plain).foregroundStyle(Palette.accent)
                                 .help("Abre a obra deduplicada — mostra todas as cópias")
                             }
                         }
                         // status simples sob os chips — o porquê detalhado
-                        // vai pro log geral, não pro card
-                        if edition == nil || edition?.isSkeleton == true {
+                        // vai pro log geral, não pro card. descPending
+                        // cobre edições completas sem sinopse (a fila de
+                        // pendência já as contava, o status não mostrava)
+                        if loaded && (edition == nil || edition?.isSkeleton == true
+                            || edition?.descPending == true) {
                             HStack(spacing: 6) {
                                 Label("Metadados pendentes",
                                       systemImage: "clock.arrow.circlepath")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
                                 if let onRetry {
                                     Button { onRetry() } label: {
                                         Image(systemName: "arrow.clockwise")
-                                            .font(.caption.weight(.semibold))
+                                            .font(uiStyle(.caption, weight: .semibold))
                                     }
                                     .buttonStyle(.plain)
                                     .foregroundStyle(Palette.accent)
@@ -907,21 +985,22 @@ struct ItemDetailContent: View {
                 // metadados em grade — "Editar metadados" (com trocar capa
                 // dentro) mora no menu "…" do cabeçalho do card
                 SectionCard(title: "Edição", icon: "info.circle") {
-                    if edition != nil, let onEditEdition {
-                        Menu {
-                            Button { onEditEdition() } label: {
-                                Label("Editar metadados…",
-                                      systemImage: "pencil")
-                            }
-                            Divider()
-                            FontSizeMenuItems()
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .foregroundStyle(.secondary)
+                    // menu sempre visível (fonte/config vivem aqui) — só
+                    // "Editar metadados" depende de haver edição
+                    Menu {
+                        Button { onEditEdition?() } label: {
+                            Label("Editar metadados…",
+                                  systemImage: "pencil")
                         }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                        .fixedSize()
+                        .disabled(edition == nil || onEditEdition == nil)
+                        Divider()
+                        FontSizeMenuItems()
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .foregroundStyle(.secondary)
                     }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .fixedSize()
                 } content: {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                               spacing: 12) {
@@ -950,16 +1029,16 @@ struct ItemDetailContent: View {
                     }
                     if edition == nil {
                         Text("Sem metadados — rode Enriquecer")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(uiStyle(.caption)).foregroundStyle(.secondary)
                     }
                     if let cats = edition?.categories, !cats.isEmpty {
                         FlowLayout(spacing: 6) {
                             ForEach(cats, id: \.self) { cat in
                                 Text(cat)
-                                    .font(.caption2.weight(.medium))
+                                    .font(uiStyle(.caption2, weight: .medium))
                                     .padding(.horizontal, 7).padding(.vertical, 3)
-                                    .background(.teal.opacity(0.15), in: .capsule)
-                                    .foregroundStyle(.teal)
+                                    .background(Palette.accent.opacity(0.15), in: .capsule)
+                                    .foregroundStyle(Palette.accent)
                             }
                         }
                     }
@@ -969,7 +1048,7 @@ struct ItemDetailContent: View {
                         } label: {
                             Label("Fonte: \(edition?.sourceName ?? "externa")",
                                   systemImage: "arrow.up.right.square")
-                                .font(.caption.weight(.semibold))
+                                .font(uiStyle(.caption, weight: .semibold))
                         }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                         .help("Abre o volume que originou estes metadados")
@@ -982,9 +1061,9 @@ struct ItemDetailContent: View {
                         ForEach(siblings) { c in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(c.remoteName).font(.callout.weight(.medium))
+                                    Text(c.remoteName).font(uiStyle(.callout, weight: .medium))
                                     Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 if let onSelectItem {
@@ -1021,7 +1100,7 @@ struct ItemDetailContent: View {
                             NSWorkspace.shared.open(url)
                         } label: {
                             Label("Ver em \(host)", systemImage: "arrow.up.right.square")
-                                .font(.callout)
+                                .font(uiStyle(.callout))
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(Palette.accent)
@@ -1031,7 +1110,7 @@ struct ItemDetailContent: View {
 
                 if let desc = edition?.description, !desc.isEmpty {
                     SectionCard(title: "Sobre", icon: "text.alignleft") {
-                        Text(desc).font(.callout).foregroundStyle(.secondary)
+                        Text(desc).font(uiStyle(.callout)).foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
                 }
@@ -1039,50 +1118,48 @@ struct ItemDetailContent: View {
                 if let toc = edition?.toc, !toc.isEmpty {
                     SectionCard(title: "Sumário", icon: "list.bullet") {
                         ForEach(toc.prefix(15), id: \.self) {
-                            Text($0).font(.caption)
+                            Text($0).font(uiStyle(.caption))
                         }
                         if toc.count > 15 {
                             Text("… e mais \(toc.count - 15)")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(uiStyle(.caption)).foregroundStyle(.secondary)
                         }
                     }
                 }
 
                 if !downloads.isEmpty {
                     SectionCard(title: "Arquivos", icon: "arrow.down.doc") {
-                        if downloads.contains(where: { $0.localPath == nil }) {
-                            Menu {
-                                // tamanho/md5 vêm da API do Humble — o arquivo
-                                // remoto só vira acionável quando um local casa
-                                if let onLinkItem {
-                                    Button { onLinkItem() } label: {
-                                        Label("Vincular pasta para este livro…",
-                                              systemImage: "folder.badge.plus")
-                                    }
+                        // menu sempre visível — as ações de vínculo ficam
+                        // cinzas quando tudo já está no disco
+                        Menu {
+                            if let onLinkItem {
+                                Button { onLinkItem() } label: {
+                                    Label("Vincular pasta para este livro…",
+                                          systemImage: "folder.badge.plus")
                                 }
-                                if let onLinkAll {
-                                    Button { onLinkAll() } label: {
-                                        Label("Vincular em pastas configuradas…",
-                                              systemImage: "folder.badge.gearshape")
-                                    }
-                                }
-                                Divider()
-                                FontSizeMenuItems()
-                            } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .foregroundStyle(.secondary)
                             }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                            .fixedSize()
-                            .help("Vincula arquivos locais por md5")
+                            if let onLinkAll {
+                                Button { onLinkAll() } label: {
+                                    Label("Vincular em pastas configuradas…",
+                                          systemImage: "folder.badge.gearshape")
+                                }
+                            }
+                            Divider()
+                            FontSizeMenuItems()
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .foregroundStyle(.secondary)
                         }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Vincula arquivos locais por md5")
                     } content: {
                         ForEach(downloads) { dl in
                             HStack {
                                 FormatChip(format: dl.format)
                                 if let path = dl.localPath {
                                     Image(systemName: "internaldrive")
-                                        .foregroundStyle(.green)
+                                        .foregroundStyle(Palette.accent)
                                         .help("No disco: \(path)")
                                     Button("Revelar") {
                                         NSWorkspace.shared.activateFileViewerSelecting(
@@ -1102,7 +1179,7 @@ struct ItemDetailContent: View {
                                 Text(dl.sizeBytes.map {
                                     ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
                                 } ?? "")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(uiStyle(.caption)).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -1120,6 +1197,7 @@ struct ItemDetailView: View {
     @State private var downloads: [Download] = []
     @State private var edition: EditionInfo?
     @State private var siblings: [CopyRow] = []
+    @State private var loaded = false
     @State private var editEdition = false
 
     /// Escolhe pasta e vincula os arquivos deste livro (onlyItem) — o
@@ -1144,7 +1222,11 @@ struct ItemDetailView: View {
                               onEditEdition: { editEdition = true },
                               onRetry: {
                                   Task {
-                                      let ok = await model.enrichItem(row.id)
+                                      // nil = erro real (o alerta de
+                                      // falha já foi exibido — não
+                                      // sobrescrever com "Sem resultado")
+                                      guard let ok = await model
+                                          .enrichItem(row.id) else { return }
                                       edition = try? await model.db?
                                           .editionInfo(itemId: row.id)
                                       if !ok {
@@ -1166,22 +1248,25 @@ struct ItemDetailView: View {
                                       downloads = (try? await model.db?
                                           .downloads(itemId: row.id)) ?? []
                                   }
-                              })
+                              },
+                              loaded: loaded)
                 .padding()
         }
         .sheet(isPresented: $editEdition) {
-            if let e = edition {
+            // edição sem id (teórico) não recebe `?? 0` — escrever na
+            // edição 0 é pior que falhar
+            if let e = edition, let eid = e.id {
                 EditEditionSheet(edition: e,
                     onChangeCover: { data in
                         Task {
-                            await model.setCover(e.id ?? 0, imageData: data)
+                            await model.setCover(eid, imageData: data)
                             edition = try? await model.db?
                                 .editionInfo(itemId: row.id)
                         }
                     }) { pub, date, i13, i10, pg, pl, lang, kd in
                     Task {
                         await model.updateEdition(
-                            e.id ?? 0, publisher: pub, pubDate: date,
+                            eid, publisher: pub, pubDate: date,
                             isbn13: i13, isbn10: i10, pages: pg,
                             place: pl, language: lang, kind: kd)
                         edition = try? await model.db?.editionInfo(itemId: row.id)
@@ -1192,15 +1277,23 @@ struct ItemDetailView: View {
         // id inclui dataVersion: enrich em lote/sync mudam o banco sem
         // trocar row.id — sem a versão o detalhe ficava desatualizado
         .task(id: "\(row.id)-\(model.dataVersion)") {
+            loaded = false
             let db = model.db
-            downloads = (try? await db?.downloads(itemId: row.id)) ?? []
-            edition = try? await db?.editionInfo(itemId: row.id)
+            let dl = (try? await db?.downloads(itemId: row.id)) ?? []
+            guard !Task.isCancelled else { return }
+            downloads = dl
+            let ed = try? await db?.editionInfo(itemId: row.id)
+            guard !Task.isCancelled else { return }
+            edition = ed
             if let wid = edition?.workId {
-                siblings = ((try? await db?.copiesOfWork(wid)) ?? [])
+                let sibs = ((try? await db?.copiesOfWork(wid)) ?? [])
                     .filter { $0.id != row.id }
+                guard !Task.isCancelled else { return }
+                siblings = sibs
             } else {
                 siblings = []
             }
+            loaded = true
         }
     }
 }
@@ -1269,18 +1362,19 @@ struct EditEditionSheet: View {
                     .pickerStyle(.segmented)
                 }
             }
-            Text("Campos vazios viram em branco. Vale pra corrigir metadados "
-                 + "errados vindos da fonte externa.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text("Campos vazios viram em branco — exceto ISBN, que mantém "
+                 + "o valor atual. Vale pra corrigir metadados errados "
+                 + "vindos da fonte externa.")
+                .font(uiStyle(.caption)).foregroundStyle(.secondary)
             if !isbn13.isEmpty, LibraryDatabase.normalizeISBN(isbn13) == nil {
                 Label("ISBN-13 inválido — será ignorado ao salvar",
                       systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(.orange)
             }
             if !isbn10.isEmpty, LibraryDatabase.normalizeISBN(isbn10) == nil {
                 Label("ISBN-10 inválido — será ignorado ao salvar",
                       systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(.orange)
             }
             // data aceita: ano, ano-mês ou completa — texto solto quebrava
             // ordenação/filtragem por ano sem aviso
@@ -1289,7 +1383,7 @@ struct EditEditionSheet: View {
                              options: .regularExpression) == nil {
                 Label("Data inválida — use 2024, 2024-03 ou 2024-03-15",
                       systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(.orange)
             }
             if onChangeCover != nil {
                 HStack(spacing: 10) {
@@ -1405,11 +1499,11 @@ struct AddBookSheet: View {
             }
             Text("Entra como compra na loja \"manual\" — aparece na sidebar, "
                  + "exporta em CSV e pode ser apagado como qualquer compra.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(uiStyle(.caption)).foregroundStyle(.secondary)
             if !isbn13.isEmpty, LibraryDatabase.normalizeISBN(isbn13) == nil {
                 Label("ISBN inválido — será ignorado ao salvar",
                       systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(.orange)
             }
             HStack {
                 Spacer()

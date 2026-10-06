@@ -10,13 +10,13 @@ struct AboutView: View {
         VStack(spacing: 10) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable().frame(width: 72, height: 72)
-            Text("HumbleBundleSearch").font(.title2).bold()
+            Text("HumbleBundleSearch").font(uiStyle(.title2, weight: .bold))
             Text("Versão \(info["CFBundleShortVersionString"] as? String ?? "?")"
                  + " (build \(info["CFBundleVersion"] as? String ?? "?"))")
-                .font(.body)
+                .font(uiStyle(.body))
             Text("commit \(info["GitCommit"] as? String ?? "?")"
                  + " · compilado \(info["BuildTimestamp"] as? String ?? "?")")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(uiStyle(.callout)).foregroundStyle(.secondary)
                 .textSelection(.enabled)
         }
         .padding(28)

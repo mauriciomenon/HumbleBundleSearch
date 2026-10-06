@@ -97,10 +97,14 @@ extension LibraryDatabase {
                 args.append(pubYear)
             }
             if let author {
+                // nome exato via join — o phrase FTS dependia do índice
+                // estar reconstruído e casava prefixo, não igualdade
                 conds.append("""
-                    i.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)
+                    EXISTS (SELECT 1 FROM work_authors wa2
+                            JOIN authors a2 ON a2.id = wa2.author_id
+                            WHERE wa2.work_id = w.id AND a2.name = ?)
                     """)
-                args.append("{author} : \"\(author.replacingOccurrences(of: "\"", with: ""))\"")
+                args.append(author)
             }
             if let store {
                 conds.append("s.name = ?")

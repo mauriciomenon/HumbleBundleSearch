@@ -20,8 +20,8 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   ano de publicação, compra recente, cópias)
 - **Dedup visual**: merge manual, desvincular, coleções/séries
 - **Estatísticas**: gráficos Swift Charts (compras/ano, gasto por moeda,
-  editoras canônicas, autores, formatos) — hover mostra valor, clique
-  filtra a biblioteca
+  editoras canônicas, autores, formatos) — contagem no rótulo de cada
+  barra, tooltip no hover, clique filtra a biblioteca
 - **"Devo comprar?"**: cole o link de um bundle (ou os títulos) e veja o que
   você já tem, edições que possui, títulos parecidos e assuntos próximos
 - **Arquivos locais**: até 3 pastas globais de busca + vinculação por

@@ -294,6 +294,73 @@ import Testing
     #expect(try await lib.pendingItemIds() == [item.id!])
 }
 
+@Test func logRotatesAtLimitKeepingLineBoundaryAndSurvivesConcurrentWriters() async throws {
+    let tmp = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-log-\(UUID().uuidString).log")
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    // 2 writers concorrentes — app + agente de sync usam o mesmo arquivo
+    await withTaskGroup(of: Void.self) { g in
+        for w in 0..<2 {
+            g.addTask {
+                for i in 0..<60 {
+                    Log.writeLine(to: tmp, maxBytes: 4096, category: "w\(w)",
+                                  message: "linha \(i) "
+                                      + String(repeating: "x", count: 40))
+                }
+            }
+        }
+    }
+    let data = try Data(contentsOf: tmp)
+    #expect(data.count <= 4096)
+    // corte em limite de linha: o primeiro byte é início de linha válida
+    let text = String(decoding: data, as: UTF8.self)
+    #expect(text.first!.isNumber) // timestamp
+    #expect(!text.contains("�"))
+    // as linhas mais novas sobrevivem (metade final do arquivo)
+    #expect(text.contains("linha 5"))
+}
+
+@Test func publisherLabelsRejectJunkAndKeepRealYearNames() {
+    // junk que passou antes: números soltos, "c2019", ano no fim do nome
+    #expect(!publisherLabelIsValid("2023"))
+    #expect(!publisherLabelIsValid("2019-03"))
+    #expect(!publisherLabelIsValid("c2019"))
+    #expect(!publisherLabelIsValid("(2020)"))
+    #expect(!publisherLabelIsValid("O'Reilly 2020"))
+    // ano no INÍCIO pode ser nome real — não pode rejeitar
+    #expect(publisherLabelIsValid("1984 Publishing"))
+    #expect(publisherLabelIsValid("Pragmatic"))
+    #expect(publisherLabelIsValid("No Starch Press"))
+    // canônico: variante coloquial → nome oficial; strip de sufixo não
+    // pode devolver rótulo inválido ("1984 Publishing" → "1984")
+    #expect(canonicalPublisher("Pragmatic") == "Pragmatic Bookshelf")
+    #expect(canonicalPublisher("Packt Publishing") == "Packt")
+    #expect(canonicalPublisher("1984 Publishing") == "1984 Publishing")
+    #expect(canonicalPublisher("O'Reilly Media") == "O'Reilly")
+}
+
+@Test func isbnValidationRequiresChecksumAndFieldLength() {
+    // válidos
+    #expect(LibraryDatabase.normalizeISBN("978-85-359-2000-0") == "9788535920000")
+    #expect(LibraryDatabase.normalizeISBN("0-306-40615-2") == "0306406152")
+    // checksum errado rejeita (era aceito antes)
+    #expect(LibraryDatabase.normalizeISBN("9788535920001") == nil)
+    #expect(LibraryDatabase.normalizeISBN("0306406153") == nil)
+    // X só no check digit do ISBN-10 — em outra posição o checksum
+    // podia fechar por acidente ("00000000X2" %11==0)
+    #expect(LibraryDatabase.normalizeISBN("0-8044-2957-X") == "080442957X")
+    #expect(LibraryDatabase.normalizeISBN("X044295704") == nil)
+    #expect(LibraryDatabase.normalizeISBN("00000000X2") == nil)
+    // dígito fullwidth e letra solta não passam
+    #expect(LibraryDatabase.normalizeISBN("９７８8535920000") == nil)
+    #expect(LibraryDatabase.normalizeISBN("lixo") == nil)
+    // conversão determinística 978↔10 — mesma edição, dedup cross-format
+    #expect(LibraryDatabase.isbn10Of13("9780306406157") == "0306406152")
+    #expect(LibraryDatabase.isbn13Of10("0306406152") == "9780306406157")
+    #expect(LibraryDatabase.isbn10Of13("9790306406157") == nil) // sem 978
+}
+
 @Test func updateEditionNormalizesAndRejectsISBN() async throws {
     let lib = try LibraryDatabase()
     let s = try await lib.upsertStore(name: "humble")
@@ -956,14 +1023,15 @@ import Testing
     #expect(ed.publisher == "Wrong Pub")
 
     try await lib.updateEdition(try #require(ed.id), publisher: "Right Pub",
-                                pubDate: "2020", isbn13: "9780000000001",
+                                pubDate: "2020", isbn13: "9780000000002",
                                 isbn10: "", pages: 300, place: "",
                                 language: "eng", kind: "print")
 
     let ed2 = try await lib.editionInfo(itemId: try #require(item.id))!
     #expect(ed2.publisher == "Right Pub")
     #expect(ed2.pubDate == "2020")
-    #expect(ed2.isbn13 == "9780000000001")
+    // "9780000000002" tem checksum válido — o fake "...1" agora rejeita
+    #expect(ed2.isbn13 == "9780000000002")
     #expect(ed2.pages == 300)
     #expect(ed2.kind == "print")
     #expect(ed2.isbn10 == nil && ed2.place == nil)

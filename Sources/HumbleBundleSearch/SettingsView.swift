@@ -25,20 +25,21 @@ struct SettingsView: View {
                 if SessionStore.load() != nil {
                     Label("Sessão ativa salva no app — sync funciona sem Safari",
                           systemImage: "checkmark.circle.fill")
-                        .font(.caption).foregroundStyle(.green)
+                        .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
                 } else if SafariCookies.humbleSession() != nil {
                     Label("Sessão detectada no Safari — será salva no primeiro sync",
                           systemImage: "checkmark.circle")
-                        .font(.caption).foregroundStyle(.green)
+                        .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
                 }
                 SecureField("cookie _simpleauth_sess (só se não usa Safari)",
                             text: $cookie)
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Button("Salvar sessão") {
-                        Keychain.set(cookie, account: "humble_session")
+                        // mesmo critério da chave GB: só mostra "salvo"
+                        // se o Keychain confirmou
+                        saved = Keychain.set(cookie, account: "humble_session")
                         try? SessionStore.save(cookie)
-                        saved = true
                     }
                     .disabled(cookie.isEmpty)
                     if saved { Text("salvo").foregroundStyle(.secondary) }
@@ -52,7 +53,7 @@ struct SettingsView: View {
                 Text("Depois de capturada, a sessão fica num arquivo do app "
                      + "(0600) — sync diário não depende do Safari. "
                      + "Se expirar, re-captura automática no próximo login Safari.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
             }
             Section("Google Books") {
                 SecureField("Chave de API (opcional)", text: $gbKey)
@@ -69,8 +70,9 @@ struct SettingsView: View {
                     Spacer()
                     if Keychain.get(account: "google_books_key") != nil {
                         Button("Apagar chave", role: .destructive) {
-                            Keychain.set("", account: "google_books_key")
+                            Keychain.delete(account: "google_books_key")
                             gbKey = ""
+                            gbKeySaved = false
                         }
                     }
                 }
@@ -79,7 +81,7 @@ struct SettingsView: View {
                      + "grátis no Google Cloud (API Books, ~1000 req/dia). "
                      + "No agente diário funciona pela variável "
                      + "GOOGLE_BOOKS_API_KEY.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
             }
             Section("Sincronização automática") {
                 Toggle("Sync + enriquecimento diários (09:00)", isOn: $agentOn)
@@ -94,22 +96,22 @@ struct SettingsView: View {
                         }
                     }
                 if let agentError {
-                    Text(agentError).font(.caption).foregroundStyle(.red)
+                    Text(agentError).font(uiStyle(.caption)).foregroundStyle(.red)
                 }
                 Text("launchd roda o app em segundo plano: baixa compras novas "
                      + "e cobre metadados pendentes. Log: \(SyncAgent.logURL.path)")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
             }
             Section("Pastas de busca de arquivos") {
                 if folders.isEmpty {
                     Text("Nenhuma pasta — arquivos remotos ficam sem "
-                         + "vínculo local.").font(.caption)
+                         + "vínculo local.").font(uiStyle(.caption))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(folders, id: \.self) { path in
                     HStack {
                         Image(systemName: "folder")
-                        Text(path).font(.callout).lineLimit(1)
+                        Text(path).font(uiStyle(.callout)).lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
                         Button { removeFolder(path) } label: {
@@ -130,7 +132,7 @@ struct SettingsView: View {
                      + "já baixados com os md5 do Humble (tamanho + hash) e "
                      + "marca 'no disco' no detalhe. O menu '…' do card "
                      + "Arquivos permite vincular só um livro.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
             }
         }
         .padding()

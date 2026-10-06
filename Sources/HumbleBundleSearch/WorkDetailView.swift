@@ -53,10 +53,10 @@ struct WorkDetailView: View {
                         }
                         HStack(spacing: 6) {
                             Text("×\(work.copies) cópias")
-                                .font(.caption.weight(.bold))
+                                .font(uiStyle(.caption, weight: .bold))
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(.indigo.opacity(0.15), in: .capsule)
-                                .foregroundStyle(.indigo)
+                                .background(Palette.accent.opacity(0.15), in: .capsule)
+                                .foregroundStyle(Palette.accent)
                             if let s = work.series {
                                 FormatChip(format: s)
                             }
@@ -64,7 +64,7 @@ struct WorkDetailView: View {
                     }
                 }
                 if let b = work.bundles {
-                    Text(b).font(.caption).foregroundStyle(.secondary)
+                    Text(b).font(uiStyle(.caption)).foregroundStyle(.secondary)
                 }
 
                 SectionCard(title: "Editar obra", icon: "pencil") {
@@ -113,16 +113,16 @@ struct WorkDetailView: View {
                     ForEach(groupedCopies, id: \.0) { (_, label, group) in
                         if !label.isEmpty || groupedCopies.count > 1 {
                             Text(label.isEmpty ? "Edição sem metadados" : label)
-                                .font(.caption.weight(.semibold))
+                                .font(uiStyle(.caption, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 6)
                         }
                         ForEach(group) { c in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(c.remoteName).font(.callout.weight(.medium))
+                                    Text(c.remoteName).font(uiStyle(.callout, weight: .medium))
                                     Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 if let onOpenItem {
@@ -248,7 +248,7 @@ struct MoveCopySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Mover \"\(copy.remoteName)\" para")
-                .font(.headline)
+                .font(uiStyle(.headline, weight: .semibold))
             TextField("Buscar obra…", text: $search)
                 .textFieldStyle(.roundedBorder)
             List(candidates) { w in
@@ -257,9 +257,9 @@ struct MoveCopySheet: View {
                     dismiss()
                 } label: {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(w.title).font(.callout)
+                        Text(w.title).font(uiStyle(.callout))
                         if let a = w.authors {
-                            Text(a).font(.caption).foregroundStyle(.secondary)
+                            Text(a).font(uiStyle(.caption)).foregroundStyle(.secondary)
                         }
                     }
                 }

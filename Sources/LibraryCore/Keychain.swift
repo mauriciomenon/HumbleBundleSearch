@@ -21,6 +21,19 @@ public enum Keychain {
         return status == errSecSuccess
     }
 
+    /// Remove o item — "Apagar chave" escrevia "" e o item fantasma
+    /// mantinha o botão de apagar visível pra sempre.
+    @discardableResult
+    public static func delete(account: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.menon.humblebundlesearch",
+            kSecAttrAccount as String: account,
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
     public static func get(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

@@ -17,6 +17,12 @@ enum SidebarSel: Hashable {
         case .purchase(let id): "p\(id)"
         }
     }
+
+    /// Modo ficha de bundle — filtros de itens não se aplicam.
+    var isPurchase: Bool {
+        if case .purchase = self { return true }
+        return false
+    }
 }
 
 @Observable @MainActor
@@ -44,10 +50,28 @@ final class LibraryModel {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
         f.timeZone = TimeZone(identifier: "UTC")
+        // sem POSIX, calendário não-gregoriano parseia o ano errado e o
+        // banner de "sync parado" falha
+        f.locale = Locale(identifier: "en_US_POSIX")
         guard let d = f.date(from: lastSync) else { return false }
         return Date().timeIntervalSince(d) > 36 * 3600
     }
-    var isBusy = false
+    /// Busy por OPERAÇÃO, não flag global — um defer solto desligava a
+    /// flag no meio de outra operação concorrente (import durante enrich
+    /// reativava o botão Enriquecer cedo).
+    // contador, nao Set: duas ops "enrich" concorrentes zeravam o flag
+    // quando a PRIMEIRA acabava (remove() tirava o token compartilhado)
+    private var busyOps = 0
+    var isBusy: Bool { busyOps > 0 }
+    /// Serializa TODAS as formas de enriquecimento (all/pending/selecao).
+    private var enrichRunning = false
+    private func withBusy<R>(_ op: String,
+                             _ work: () async -> R) async -> R {
+        _ = op // nome mantido na assinatura p/ logs futuros; o flag e global
+        busyOps += 1
+        defer { busyOps -= 1 }
+        return await work()
+    }
     var alertMessage: String?
     /// Título do alerta — "Importação" genérico escondia erros de sync/export.
     var alertTitle = "Aviso"
@@ -123,15 +147,19 @@ final class LibraryModel {
         pubYears = (try? await db?.distinctPubYears()) ?? []
         stores = (try? await db?.distinctStores()) ?? []
         stats = try? await db?.stats()
-        await reloadItems()
+        // sem debounce: load() também roda no fim de task cancelada
+        // (enrich cancelado) — dormir aqui abortava o refresh todo
+        await reloadItems(debounced: false)
         syncRuns = (try? await db?.syncRuns()) ?? []
         if let s = try? await db?.lastSync() { lastSync = s.finishedAt }
         dataVersion += 1
     }
 
-    func reloadItems() async {
+    func reloadItems(debounced: Bool = true) async {
         do {
-            try await Task.sleep(for: .milliseconds(150)) // debounce
+            // debounce de verdade: task cancelada (filtro mudou de novo)
+            // morre AQUI no sleep — com try? cada tecla dispararia reload
+            if debounced { try await Task.sleep(for: .milliseconds(150)) }
             pendingCount = (try await db?.pendingCount()) ?? 0
             purchases = (try? await db?.purchaseRows(sort: purchaseSort)) ?? purchases
             switch selection {
@@ -182,100 +210,114 @@ final class LibraryModel {
 
     func importFile(_ url: URL) async {
         guard let db else { return }
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let data = try Data(contentsOf: url)
-            let r = url.pathExtension.lowercased() == "csv"
-                ? try await db.importCSV(data, source: url.lastPathComponent)
-                : try await db.importHumbleExport(data)
-            alertTitle = "Importação"
-            alertMessage = "\(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
-            await load()
-        } catch {
-            alertTitle = "Falha na importação"
-            alertMessage = error.localizedDescription
+        await withBusy("import") {
+            do {
+                let data = try Data(contentsOf: url)
+                let r = url.pathExtension.lowercased() == "csv"
+                    ? try await db.importCSV(data, source: url.lastPathComponent)
+                    : try await db.importHumbleExport(data)
+                alertTitle = "Importação"
+                alertMessage = "\(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
+                await load()
+            } catch {
+                alertTitle = "Falha na importação"
+                alertMessage = error.localizedDescription
+            }
         }
     }
 
     func syncHumble() async {
         guard let db else { return }
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let r = try await db.syncHumbleAuto()
-            sessionExpired = false
-            Log.write("sync",
-                      "\(r.ordersSeen) orders, \(r.itemsUpserted) itens, "
-                      + "\(r.downloadsUpserted) arquivos"
-                      + (r.ordersFailed > 0
-                         ? " (\(r.ordersFailed) orders falharam)" : ""))
-            alertTitle = "Sincronização"
-            alertMessage = "Sync: \(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
-                + (r.ordersFailed > 0
-                   ? " — \(r.ordersFailed) orders falharam na API (parcial)"
-                   : "")
-            await load()
-        } catch is LibraryDatabase.SyncAuthError {
-            sessionExpired = true
-            alertTitle = "Sincronização"
-            alertMessage = "Sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes (⌘,)"
-        } catch {
-            alertTitle = "Falha na sincronização"
-            alertMessage = error.localizedDescription
+        await withBusy("sync") {
+            do {
+                let r = try await db.syncHumbleAuto()
+                sessionExpired = false
+                Log.write("sync",
+                          "\(r.ordersSeen) orders, \(r.itemsUpserted) itens, "
+                          + "\(r.downloadsUpserted) arquivos"
+                          + (r.ordersFailed > 0
+                             ? " (\(r.ordersFailed) orders falharam)" : ""))
+                alertTitle = "Sincronização"
+                alertMessage = "Sync: \(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
+                    + (r.ordersFailed > 0
+                       ? " — \(r.ordersFailed) orders falharam na API (parcial)"
+                       : "")
+                await load()
+            } catch is LibraryDatabase.SyncAuthError {
+                sessionExpired = true
+                alertTitle = "Sincronização"
+                alertMessage = "Sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes (⌘,)"
+            } catch {
+                alertTitle = "Falha na sincronização"
+                alertMessage = error.localizedDescription
+            }
         }
     }
 
     func runReport() async {
         guard let db else { return }
         reportError = nil
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let entries: [BundleEntry]
-            if !reportPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                entries = reportPaste
-                    .split(separator: "\n")
-                    .map { String($0).trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty }
-                    .map { BundleEntry(title: $0) }
-            } else if let url = URL(string: reportURL.trimmingCharacters(in: .whitespaces)) {
-                entries = try await BundleScraper.fetch(url)
-            } else {
-                reportError = "URL inválida"
-                return
+        await withBusy("report") {
+            do {
+                let entries: [BundleEntry]
+                if !reportPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    entries = reportPaste
+                        .split(separator: "\n")
+                        .map { String($0).trimmingCharacters(in: .whitespaces) }
+                        .filter { !$0.isEmpty }
+                        .map { BundleEntry(title: $0) }
+                } else if let url = URL(string: reportURL.trimmingCharacters(in: .whitespaces)) {
+                    entries = try await BundleScraper.fetch(url)
+                } else {
+                    reportError = "URL inválida"
+                    return
+                }
+                reportRows = try await db.bundleReport(entries)
+            } catch {
+                reportError = "Falhou: \(error.localizedDescription)"
             }
-            reportRows = try await db.bundleReport(entries)
-        } catch {
-            reportError = "Falhou: \(error.localizedDescription)"
         }
     }
 
     func enrich() async {
-        guard let db else { return }
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let (r, covers, ol, descs) = try await db.enrichAll()
-            Log.write("enrich",
-                      "\(r.matched)/\(r.checked) matched, \(r.failed) falhas, "
-                      + "\(r.netErrors) rede, \(covers) capas, "
-                      + "\(descs) sinopses, ol:\(ol)")
-            alertTitle = "Enriquecimento"
-            alertMessage = "Enriquecidos: \(r.matched)/\(r.checked)"
-                + (r.failed > 0 ? " (\(r.failed) falhas)" : "")
-                + (r.netErrors > 0
-                   ? " (\(r.netErrors) erros de rede — retentar depois)" : "")
-                + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
-            await load()
-        } catch {
-            alertTitle = "Falha no enriquecimento"
-            alertMessage = error.localizedDescription
+        // mesmo guard do enrichPending — um lote selecionado rodando
+        // mais um enrichAll concorrente duplicava a fila na API.
+        // enrichRunning cobre tambem o caminho inverso: a toolbar nao
+        // cria enrichTask, entao sem o bool um segundo enrich() entrava.
+        guard let db, enrichTask == nil, !enrichRunning else { return }
+        enrichRunning = true
+        defer { enrichRunning = false }
+        await withBusy("enrich") {
+            do {
+                let (r, covers, ol, descs) = try await db.enrichAll()
+                Log.write("enrich",
+                          "\(r.matched)/\(r.checked) matched, \(r.failed) falhas, "
+                          + "\(r.netErrors) rede, \(covers) capas, "
+                          + "\(descs) sinopses, ol:\(ol)")
+                alertTitle = "Enriquecimento"
+                alertMessage = "Enriquecidos: \(r.matched)/\(r.checked)"
+                    + (r.failed > 0 ? " (\(r.failed) falhas)" : "")
+                    + (r.netErrors > 0
+                       ? " (\(r.netErrors) erros de rede — retentar depois)" : "")
+                    + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
+                await load()
+            } catch {
+                alertTitle = "Falha no enriquecimento"
+                alertMessage = error.localizedDescription
+            }
         }
     }
 
     func exportCSV() async -> String? {
-        try? await db?.exportCSV()
+        do {
+            return try await db?.exportCSV()
+        } catch {
+            // try? silenciava erro de query — exportação que falhava
+            // parecia ter funcionado (save dialog abria com nil)
+            alertTitle = "Exportar"
+            alertMessage = "Exportação falhou: \(error.localizedDescription)"
+            return nil
+        }
     }
 
     /// Vincula arquivos de uma pasta — global ou só os downloads de um
@@ -283,20 +325,20 @@ final class LibraryModel {
     /// livro; o escopo por item é só prioridade, não exclusão.
     func linkLocalFolder(_ url: URL, onlyItem itemId: Int64? = nil) async {
         guard let db else { return }
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let n = try await db.linkLocalFiles(in: url, onlyItem: itemId)
-            alertTitle = "Vinculação"
-            alertMessage = n > 0
-                ? "\(n) arquivos locais vinculados aos downloads"
-                : "Nenhum arquivo da pasta casa com os downloads (por md5)"
-            Log.write("files",
-                      "vincular \(url.path) item=\(itemId ?? -1): \(n)")
-            await load()
-        } catch {
-            alertTitle = "Falha na vinculação"
-            alertMessage = "Varredura falhou: \(error.localizedDescription)"
+        await withBusy("link") {
+            do {
+                let n = try await db.linkLocalFiles(in: url, onlyItem: itemId)
+                alertTitle = "Vinculação"
+                alertMessage = n > 0
+                    ? "\(n) arquivos locais vinculados aos downloads"
+                    : "Nenhum arquivo da pasta casa com os downloads (por md5)"
+                Log.write("files",
+                          "vincular \(url.path) item=\(itemId ?? -1): \(n)")
+                await load()
+            } catch {
+                alertTitle = "Falha na vinculação"
+                alertMessage = "Varredura falhou: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -310,29 +352,29 @@ final class LibraryModel {
             alertMessage = "Nenhuma pasta configurada — ajuste em Ajustes (⌘,)"
             return
         }
-        isBusy = true
-        defer { isBusy = false }
-        var total = 0, failed = 0
-        for path in folders {
-            do {
-                total += try await db.linkLocalFiles(
-                    in: URL(fileURLWithPath: path))
-            } catch {
-                // uma pasta removida não deve fingir "Nada casou" —
-                // vai pro log e pro resumo
-                failed += 1
-                Log.write("files", "vincular \(path): falhou — \(error.localizedDescription)")
+        await withBusy("link") {
+            var total = 0, failed = 0
+            for path in folders {
+                do {
+                    total += try await db.linkLocalFiles(
+                        in: URL(fileURLWithPath: path))
+                } catch {
+                    // uma pasta removida não deve fingir "Nada casou" —
+                    // vai pro log e pro resumo
+                    failed += 1
+                    Log.write("files", "vincular \(path): falhou — \(error.localizedDescription)")
+                }
             }
+            alertTitle = "Vinculação"
+            alertMessage = total > 0
+                ? "\(total) arquivos vinculados em \(folders.count) pasta(s)"
+                : "Nada casou por md5 nas pastas configuradas"
+            if failed > 0 {
+                alertMessage! += " — \(failed) pasta(s) falharam (ver log)"
+            }
+            Log.write("files", "vincular pastas globais: \(total)")
+            await load()
         }
-        alertTitle = "Vinculação"
-        alertMessage = total > 0
-            ? "\(total) arquivos vinculados em \(folders.count) pasta(s)"
-            : "Nada casou por md5 nas pastas configuradas"
-        if failed > 0 {
-            alertMessage! += " — \(failed) pasta(s) falharam (ver log)"
-        }
-        Log.write("files", "vincular pastas globais: \(total)")
-        await load()
     }
 
     func deleteItem(_ id: Int64) async {
@@ -356,12 +398,17 @@ final class LibraryModel {
             try await db?.deletePurchase(id)
             if case .purchase(let sel) = selection, sel == id { selection = .all }
             await load()
-        } catch { alertMessage = "Apagar falhou: \(error.localizedDescription)" }
+        } catch {
+            alertTitle = "Falha ao apagar"
+            alertMessage = error.localizedDescription
+        }
     }
 
-    /// Re-tenta enriquecer um item — retorna true se casou.
+    /// Re-tenta enriquecer um item — true casou, false sem match,
+    /// nil = erro (o alerta real já foi mostrado; o chamador não deve
+    /// sobrescrever com "Sem resultado").
     @discardableResult
-    func enrichItem(_ id: Int64) async -> Bool {
+    func enrichItem(_ id: Int64) async -> Bool? {
         do {
             let ok = try await db?.enrichItem(id) ?? false
             // ok==false pode ter escrito mesmo assim (apply na edição já
@@ -371,7 +418,7 @@ final class LibraryModel {
         } catch {
             alertTitle = "Falha ao enriquecer"
             alertMessage = error.localizedDescription
-            return false
+            return nil
         }
     }
 
@@ -382,9 +429,13 @@ final class LibraryModel {
     /// ou sem sinopse). Guard: um enriquecimento por vez — o context menu
     /// podia disparar uma segunda passada concorrente na API.
     func enrichPending() {
-        guard enrichTask == nil else { return }
+        // enrichRunning tambem barra enrichAll da toolbar — o guard por
+        // enrichTask so via batch-vs-batch e deixava os dois correrem
+        // em paralelo (dobra de chamadas na API)
+        guard enrichTask == nil, !enrichRunning else { return }
+        enrichRunning = true
         enrichTask = Task {
-            defer { enrichTask = nil }
+            defer { enrichTask = nil; enrichRunning = false }
             let ids = (try? await db?.pendingItemIds()) ?? []
             await enrichItems(Set(ids))
         }
@@ -393,9 +444,10 @@ final class LibraryModel {
     /// Re-enriquece os itens selecionados — mesmo guard do enrichPending
     /// (um enriquecimento por vez).
     func enrichSelected(_ ids: Set<Int64>) {
-        guard enrichTask == nil else { return }
+        guard enrichTask == nil, !enrichRunning else { return }
+        enrichRunning = true
         enrichTask = Task {
-            defer { enrichTask = nil }
+            defer { enrichTask = nil; enrichRunning = false }
             await enrichItems(ids)
         }
     }
@@ -403,24 +455,38 @@ final class LibraryModel {
     /// Re-enriquece os itens selecionados que ainda são pendentes.
     /// FTS e capas são refeitos uma vez no fim — não a cada item.
     func enrichItems(_ ids: Set<Int64>) async {
-        isBusy = true
-        var ok = 0, n = 0
-        for id in ids.sorted() {
-            if Task.isCancelled { break }
-            n += 1
-            enrichProgress = "Enriquecendo \(n)/\(ids.count)…"
-            if (try? await db?.enrichItemCore(id)) == true { ok += 1 }
-            try? await Task.sleep(for: .milliseconds(300)) // educado com a API
+        await withBusy("enrich") {
+            var ok = 0, n = 0, errs = 0
+            for id in ids.sorted() {
+                if Task.isCancelled { break }
+                n += 1
+                enrichProgress = "Enriquecendo \(n)/\(ids.count)…"
+                switch try? await db?.enrichItemCore(id) {
+                case true: ok += 1
+                case nil: errs += 1 // erro real — o try? nao pode virar "sem match"
+                default: break
+                }
+                // educado com a API — o try? é intencional: dormir numa
+                // task cancelada só acelera a saída do loop
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            enrichProgress = nil
+            if Task.isCancelled {
+                // lote obsoleto: nao vale FTS rebuild + prefetch + load de
+                // uma selecao que o usuario ja abandonou
+                alertTitle = "Enriquecimento"
+                alertMessage = "Cancelado — \(ok)/\(n) itens atualizados antes de parar."
+                return
+            }
+            try? await db?.rebuildFTS()
+            _ = await db?.prefetchCovers()
+            await load()
+            alertTitle = "Enriquecimento"
+            alertMessage = ok == 0 && errs == 0
+                ? "Sem resultados — as fontes externas não indexaram estes títulos."
+                : "Enriquecimento: \(ok)/\(n) atualizados"
+                  + (errs > 0 ? " (\(errs) erros — retentar depois)" : ".")
         }
-        enrichProgress = nil
-        try? await db?.rebuildFTS()
-        _ = await db?.prefetchCovers()
-        await load()
-        isBusy = false
-        let done = Task.isCancelled ? " (cancelado)" : ""
-        alertMessage = ok == 0
-            ? "Sem resultados\(done) — as fontes externas não indexaram estes títulos."
-            : "Enriquecimento: \(ok)/\(n) itens atualizados\(done)."
     }
 
     func setCover(_ editionId: Int64, imageData: Data) async {
@@ -428,7 +494,10 @@ final class LibraryModel {
             try await db?.setEditionCover(editionId, imageData: imageData)
             dataVersion += 1
             await load()
-        } catch { alertMessage = "Capa falhou: \(error.localizedDescription)" }
+        } catch {
+            alertTitle = "Capa"
+            alertMessage = "Capa falhou: \(error.localizedDescription)"
+        }
     }
 
     func updateEdition(_ id: Int64, publisher: String, pubDate: String,
@@ -441,7 +510,10 @@ final class LibraryModel {
                 language: language, kind: kind)
             dataVersion += 1
             await load()
-        } catch { alertMessage = "Editar falhou: \(error.localizedDescription)" }
+        } catch {
+            alertTitle = "Editar metadados"
+            alertMessage = "Editar falhou: \(error.localizedDescription)"
+        }
     }
 
     func addManualBook(title: String, authors: [String], publisher: String?,
@@ -452,21 +524,30 @@ final class LibraryModel {
                 title: title, authors: authors, publisher: publisher,
                 isbn13: isbn13, pubDate: pubDate, kind: kind, format: format)
             await load()
-        } catch { alertMessage = "Adicionar falhou: \(error.localizedDescription)" }
+        } catch {
+            alertTitle = "Adicionar livro"
+            alertMessage = "Adicionar falhou: \(error.localizedDescription)"
+        }
     }
 
     func updateWork(_ id: Int64, title: String, authors: [String]) async {
         do {
             try await db?.updateWork(id, title: title, authors: authors)
             await load()
-        } catch { alertMessage = "Editar falhou: \(error.localizedDescription)" }
+        } catch {
+            alertTitle = "Editar obra"
+            alertMessage = "Editar falhou: \(error.localizedDescription)"
+        }
     }
 
     func moveItem(_ itemId: Int64, toWork workId: Int64) async {
         do {
             try await db?.moveItemToWork(itemId, workId: workId)
             await load()
-        } catch { alertMessage = "Mover falhou: \(error.localizedDescription)" }
+        } catch {
+            alertTitle = "Mover item"
+            alertMessage = "Mover falhou: \(error.localizedDescription)"
+        }
     }
 
     /// Mescla N obras: sobrevive a de título alfabeticamente primeiro.
@@ -480,17 +561,26 @@ final class LibraryModel {
                 try await db?.mergeWork(from: id, into: target)
             }
             await load()
-        } catch { alertMessage = "Mesclar falhou: \(error.localizedDescription)" }
+        } catch {
+            alertTitle = "Mesclar obras"
+            alertMessage = "Mesclar falhou: \(error.localizedDescription)"
+        }
     }
 
     func mergeWork(from: Int64, into: Int64) async {
         do { try await db?.mergeWork(from: from, into: into); await load() }
-        catch { alertMessage = "Merge falhou: \(error.localizedDescription)" }
+        catch {
+            alertTitle = "Mesclar obras"
+            alertMessage = "Merge falhou: \(error.localizedDescription)"
+        }
     }
 
     func unlinkItem(_ itemId: Int64) async {
         do { try await db?.unlinkItem(itemId); await load() }
-        catch { alertMessage = "Desvincular falhou: \(error.localizedDescription)" }
+        catch {
+            alertTitle = "Desvincular"
+            alertMessage = "Desvincular falhou: \(error.localizedDescription)"
+        }
     }
 
     func assignSeries(workId: Int64, name: String, volume: String?) async {

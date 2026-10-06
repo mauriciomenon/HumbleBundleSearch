@@ -35,14 +35,11 @@ extension LibraryDatabase {
                 GROUP BY label ORDER BY label
                 """)
             // gasto por ano POR moeda — somar BRL+USD como se fosse USD
-            // inflava o gráfico. Sufixo " BRL" só aparece quando o ano
-            // tem mais de uma moeda; o filtro usa os 4 primeiros chars.
+            // inflava o gráfico. Sufixo vai SEMPRE que a moeda é conhecida:
+            // um ano só-BRL exibia "2020" e tooltip/anotação assumiam USD.
             s.spendPerYear = try StatPoint.fetchAll(d, sql: """
                 SELECT substr(purchased_at,1,4) ||
-                    CASE WHEN (SELECT COUNT(DISTINCT currency) FROM purchases p2
-                               WHERE substr(p2.purchased_at,1,4)
-                                   = substr(purchases.purchased_at,1,4)) > 1
-                          AND currency IS NOT NULL
+                    CASE WHEN currency IS NOT NULL
                          THEN ' ' || currency ELSE '' END AS label,
                     COALESCE(SUM(total_cents),0)/100.0 AS value
                 FROM purchases WHERE purchased_at IS NOT NULL
@@ -117,7 +114,13 @@ extension LibraryDatabase {
 public func publisherLabelIsValid(_ name: String) -> Bool {
     let t = name.trimmingCharacters(in: .whitespaces)
     guard !t.isEmpty, t != LibraryDatabase.noPublisherLabel else { return true }
-    return t.range(of: #"^[cC]?[\d\s\-.(),&]+$"#,
+    // "2023", "c2020, 2019", "3rd" — label só-numérico/código nunca é editora
+    if t.range(of: #"^[cC]?[\d\s\-.(),&]+$"#,
+               options: .regularExpression) != nil { return false }
+    // "2024 Edition", "O'Reilly 2020" — ano NO FIM do nome é metadado
+    // mal extraído. Ano no início pode ser nome real ("1984 Publishing"),
+    // então só rejeita o sufixo.
+    return t.range(of: #"\b(19|20)\d{2}[)\].,]*$"#,
                    options: .regularExpression) == nil
 }
 
@@ -156,5 +159,7 @@ public func canonicalPublisher(_ name: String) -> String {
         s = String(s.dropLast(suf.count))
         break
     }
-    return s.isEmpty ? name : s
+    // se o strip devolve rótulo inválido ("1984 Publishing" → "1984"),
+    // o nome original era mais certo
+    return s.isEmpty || !publisherLabelIsValid(s) ? name : s
 }

@@ -63,6 +63,16 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
     public var isSkeleton: Bool {
         (extrasDict?["skeleton"] as? Int) == 1
     }
+    /// Obra sem sinopse com ISBN pra tentar — mesma condição de
+    /// `needsEnrich`/`pendingCount`, senão a fila conta itens que o
+    /// detalhe não marca como pendentes.
+    public var descPending: Bool {
+        guard !isSkeleton,
+              (isbn13?.isEmpty == false || isbn10?.isEmpty == false)
+        else { return false }
+        return (description ?? "").isEmpty
+            && (extrasDict?["desc"] as? Int ?? 0) == 0
+    }
     /// Sumário (table of contents) — populado pelo OpenLibrary.
     public var toc: [String] {
         (extrasDict?["toc"] as? [Any])?.compactMap {
@@ -410,12 +420,42 @@ extension LibraryDatabase {
         return sum % 10 == 0
     }
 
-    /// Remove traços/espaços e devolve só se o formato é plausível —
+    /// Remove traços/espaços e devolve só com checksum válido —
     /// entrada manual e CSV normalizam por aqui antes de gravar.
+    /// `isNumber` sem isASCII aceitava dígito fullwidth e "X" no meio.
     public static func normalizeISBN(_ s: String) -> String? {
-        let n = s.uppercased().filter { $0.isNumber || $0 == "X" }
-        guard n.count == 10 || n.count == 13 else { return nil }
-        return n
+        let n = s.uppercased().filter {
+            $0.isASCII && ($0.isNumber || $0 == "X")
+        }
+        if n.count == 13, isValidISBN13(n) { return n }
+        if n.count == 10, isValidISBN10(n) { return n }
+        return nil
+    }
+
+    /// ISBN-13 prefixo 978 → ISBN-10 do MESMO registro (determinístico).
+    /// Único cross-format seguro: prefixo 979 não tem equivalente.
+    public static func isbn10Of13(_ i13: String) -> String? {
+        let d = i13.filter { $0.isASCII && $0.isNumber }
+        guard d.count == 13, d.hasPrefix("978") else { return nil }
+        var sum = 0
+        for (i, c) in d.dropFirst(3).prefix(9).enumerated() {
+            sum += (c.wholeNumberValue ?? 0) * (10 - i)
+        }
+        let check = (11 - sum % 11) % 11
+        return String(d.dropFirst(3).prefix(9))
+            + (check == 10 ? "X" : String(check))
+    }
+
+    /// ISBN-10 → ISBN-13 (prefixo 978) — inverso determinístico.
+    public static func isbn13Of10(_ i10: String) -> String? {
+        let d = i10.uppercased().filter { $0.isASCII && ($0.isNumber || $0 == "X") }
+        guard d.count == 10 else { return nil }
+        let core = "978" + d.prefix(9)
+        var sum = 0
+        for (i, c) in core.enumerated() {
+            sum += (c.wholeNumberValue ?? 0) * (i % 2 == 0 ? 1 : 3)
+        }
+        return core + String((10 - sum % 10) % 10)
     }
 
     /// Igualdade de ISBN ignorando hífens/caso (check digit "X" preservado).
@@ -433,7 +473,15 @@ extension LibraryDatabase {
         var sum = 0
         for (i, c) in s.enumerated() {
             let v: Int
-            if c == "X" || c == "x" { v = 10 } else { guard let n = c.wholeNumberValue else { return false }; v = n }
+            if c == "X" || c == "x" {
+                // X é só o check digit (posição 10) — em outra posição o
+                // checksum podia fechar por acidente ("00000000X2" %11==0)
+                guard i == 9 else { return false }
+                v = 10
+            } else {
+                guard let n = c.wholeNumberValue, c.isASCII else { return false }
+                v = n
+            }
             sum += v * (10 - i)
         }
         return sum % 11 == 0
@@ -515,7 +563,12 @@ extension LibraryDatabase {
                 }
             }
         }
-        guard let draft else { return false }
+        guard let draft else {
+            // sem match GB/OL a página da editora ainda pode render
+            // capa/sinopse — o resultado conta pro lote: gravar algo e
+            // reportar "Sem resultados" era resposta contraditória
+            return await tryPublisherPage(itemId)
+        }
         // durante os awaits de rede o usuário pode ter movido/desvinculado
         // o item — aborta em vez de desfazer a correção manual
         let cur = try await db.read { try Item.fetchOne($0, key: itemId) }
@@ -558,7 +611,15 @@ extension LibraryDatabase {
         }
         // último backend também no retry manual — a página da editora
         // (extras.url do payload) cobre capa/sinopse que GB e OL não têm
-        if let pub = try await db.read({ d in
+        _ = await tryPublisherPage(itemId)
+        return true
+    }
+
+    /// Página da editora do item (extras.url do payload) — capa e sinopse
+    /// oficiais. Roda quando a edição ainda está sem um dos dois.
+    @discardableResult
+    private func tryPublisherPage(_ itemId: Int64) async -> Bool {
+        guard let pub = try? await db.read({ d in
             try Row.fetchOne(d, sql: """
                 SELECT e.id AS eid, e.work_id AS wid,
                        json_extract(i.extras,'$.url') AS url,
@@ -572,13 +633,12 @@ extension LibraryDatabase {
                     url: $0["url"] as String?, cover: $0["cover"] as String,
                     wdesc: $0["wdesc"] as String) }
         }), let url = pub.url, !url.isEmpty,
-           pub.cover.isEmpty || pub.wdesc.isEmpty {
-            let m = await PublisherMeta.fetch(url)
-            try await db.write { d in
-                try applyPublisherMeta(m, eid: pub.eid, wid: pub.wid, d: d)
-            }
+           pub.cover.isEmpty || pub.wdesc.isEmpty else { return false }
+        let m = await PublisherMeta.fetch(url)
+        try? await db.write { d in
+            try applyPublisherMeta(m, eid: pub.eid, wid: pub.wid, d: d)
         }
-        return true
+        return m.cover != nil || m.description != nil
     }
 
     /// Pipeline completo: GB→OL por item, edições esqueléticas pro resto,
@@ -621,7 +681,7 @@ extension LibraryDatabase {
                             WHERE w.id = e.work_id) = '')
                   AND json_extract(i.extras,'$.url') IS NOT NULL
                   AND COALESCE(json_extract(e.extras,'$.pub_try'),0) = 0
-                LIMIT ?
+                ORDER BY RANDOM() LIMIT ?
                 """, arguments: [limit])
             .compactMap { r in
                 guard let eid = r["eid"] as? Int64,
@@ -663,13 +723,21 @@ extension LibraryDatabase {
                 WHERE id=? AND COALESCE(description,'')=''
                 """, arguments: [desc, wid])
         }
-        if m.reached {
-            try d.execute(sql: """
-                UPDATE editions SET extras = json_set(
-                    COALESCE(extras,'{}'),'$.pub_try',1)
-                WHERE id=?
-                """, arguments: [eid])
-        }
+        // reached (200 ou URL morta) → para de tentar. Sem resposta
+        // → conta a falha; 3 falhas transitórias também param pra
+        // não ocupar a fila pra sempre
+        try d.execute(sql: """
+            UPDATE editions SET extras = json_set(
+                COALESCE(extras,'{}'),
+                '$.pub_try', CASE WHEN ?
+                             OR COALESCE(
+                                json_extract(extras,'$.pub_fail'),0)+1 >= 3
+                             THEN 1 ELSE 0 END,
+                '$.pub_fail', CASE WHEN ? THEN 0
+                             ELSE COALESCE(
+                                json_extract(extras,'$.pub_fail'),0)+1 END)
+            WHERE id=?
+            """, arguments: [m.reached, m.reached, eid])
     }
 
     /// Itens sem match externo viram edição "esquelética" com o que o payload
@@ -1176,8 +1244,13 @@ extension LibraryDatabase {
                     isbn13=COALESCE(?, isbn13), isbn10=COALESCE(?, isbn10),
                     pages=?, place=?, language=?, kind=? WHERE id=?
                 """, arguments: [n(publisher), n(pubDate),
-                                 n(isbn13).flatMap(Self.normalizeISBN),
-                                 n(isbn10).flatMap(Self.normalizeISBN),
+                                 // cada campo só aceita o comprimento dele —
+                                 // isbn-10 digitado no campo de 13 não grava
+                                 // errado, é ignorado mantendo o valor atual
+                                 n(isbn13).flatMap(Self.normalizeISBN)
+                                     .flatMap { $0.count == 13 ? $0 : nil },
+                                 n(isbn10).flatMap(Self.normalizeISBN)
+                                     .flatMap { $0.count == 10 ? $0 : nil },
                                  pages, n(place), n(language),
                                  n(kind) == "print" ? "print" : "digital", id])
         }
@@ -1479,18 +1552,43 @@ public enum PublisherMeta {
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
         req.setValue("HumbleBundleSearch/1.0", forHTTPHeaderField: "User-Agent")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200 else {
+        guard let (data, resp) = try? await URLSession.shared.data(for: req)
+        else {
             Log.write("publisher", "\(host): fetch falhou")
             return Result()
         }
-        // meta tags ficam no <head> — 200 KB cobrem sem baixar o resto
-        let html = String(data: data.prefix(200_000), encoding: .utf8) ?? ""
-        var r = Result(); r.reached = true
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        var r = Result()
+        // só 404/410 são morte definitiva → pub_try imediato. 403
+        // (Cloudflare/anti-bot) e 429 (rate limit) são transitórios —
+        // o contador de falhas para depois de 3 tentativas em vez de
+        // nunca mais retentar
+        if code == 404 || code == 410 {
+            r.reached = true
+            Log.write("publisher", "\(host): HTTP \(code) — URL morta")
+            return r
+        }
+        guard code == 200 else {
+            Log.write("publisher", "\(host): fetch falhou (HTTP \(code))")
+            return r
+        }
+        r.reached = true
+        // meta tags ficam no <head> — 200 KB cobrem sem baixar o resto.
+        // `decoding:as:` tolera corte no meio de um caractere multibyte;
+        // `encoding:` devolvia nil e o reached=true ficava sem nada
+        let html = String(decoding: data.prefix(200_000), as: UTF8.self)
         // og("image") já cobre og:image e twitter:image; secure_url/url
         // são variantes que No Starch usa no lugar do og:image simples
         r.cover = og("image", in: html) ?? og("image:secure_url", in: html)
             ?? og("image:url", in: html)
+        // og:image relativo ("/img/x.jpg", "//cdn/x.jpg") quebrava a capa
+        if let c = r.cover,
+           let abs = URL(string: c, relativeTo: url)?.absoluteURL,
+           abs.scheme?.hasPrefix("http") == true {
+            r.cover = abs.absoluteString
+        } else {
+            r.cover = nil
+        }
         if let c = r.cover, isGenericSocial(c) { r.cover = nil }
         r.description = og("description", in: html)
         return r
@@ -1508,16 +1606,38 @@ public enum PublisherMeta {
         return false
     }
 
-    /// &#039; &quot; &amp; — editoras escapam entidades no meta content.
+    /// &#039; &quot; &amp; &#8217; — editoras escapam entidades no meta
+    /// content. Numéricas decimais/hex também saem cruas sem isso;
+    /// &amp; por último pra não decodificar duas vezes.
     private static func unescape(_ s: String) -> String {
         var out = s
             .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&#039;", with: "'")
             .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&apos;", with: "'")
-        out = out.replacingOccurrences(of: #"&#x27;|&#x27;"#,
-                                       with: "'", options: .regularExpression)
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+        out = numericEntitiesDecoded(out)
+        return out.replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    /// &#8217; → ' — substitui codepoints decimais/hex por caracteres.
+    private static func numericEntitiesDecoded(_ s: String) -> String {
+        var out = s
+        for pat in ["&#x([0-9a-fA-F]+);", "&#(\\d+);"] {
+            guard let re = try? NSRegularExpression(pattern: pat) else { continue }
+            let matches = re.matches(in: out,
+                                     range: NSRange(out.startIndex..., in: out))
+            for m in matches.reversed() {
+                guard let r = Range(m.range(at: 1), in: out),
+                      let cp = UInt32(out[r],
+                                      radix: pat.hasPrefix("&#x") ? 16 : 10),
+                      let scalar = Unicode.Scalar(cp) else { continue }
+                out.replaceSubrange(Range(m.range, in: out)!,
+                                    with: String(scalar))
+            }
+        }
         return out
     }
 
@@ -1526,21 +1646,29 @@ public enum PublisherMeta {
     /// Valor de um atributo respeitando a aspa de abertura —
     /// `content="It's a guide"` para no '"' certo (a versão com
     /// `[^'"]+` truncava em apóstrofo e gravava "It" como sinopse).
+    /// Sem percent-decode: og:image com %2F no path quebrava a URL.
     private static func attrValue(_ name: String, in tag: String) -> String? {
-        guard let r = tag.range(of: "\(name)=[\"']",
-                                options: .regularExpression) else { return nil }
+        // \\s antes do nome: sem ele "content=" casava dentro de
+        // "data-content=" e gravava o atributo errado
+        guard let r = tag.range(of: "\\s\(name)\\s*=\\s*[\"']",
+                                options: [.regularExpression, .caseInsensitive])
+        else { return nil }
         let q = tag[tag.index(before: r.upperBound)]
         guard let end = tag[r.upperBound...].firstIndex(of: q) else { return nil }
-        let raw = String(tag[r.upperBound..<end])
-        let val = unescape(raw.removingPercentEncoding ?? raw)
+        let val = unescape(String(tag[r.upperBound..<end]))
         return val.isEmpty ? nil : val
     }
 
     private static func og(_ prop: String, in html: String) -> String? {
+        // atributos podem conter '>' literal — [^>]* cortava a tag no
+        // primeiro '>' do content; a alternação casa aspas balanceadas.
+        // \\s*=\\s* e caseInsensitive: "PROPERTY = 'og:image'" é válido
+        let attr = "(?:[^>\"']|\"[^\"]*\"|'[^']*')*"
         for kind in ["og:\(prop)", "twitter:\(prop)"] {
-            for attr in ["property", "name"] {
-                let pat = "<meta[^>]*\(attr)=['\"]\(kind)['\"][^>]*>"
-                if let m = html.range(of: pat, options: .regularExpression),
+            for a in ["property", "name"] {
+                let pat = "<meta\\b\(attr)\(a)\\s*=\\s*['\"]\(kind)['\"]\(attr)>"
+                if let m = html.range(of: pat, options: [.regularExpression,
+                                                         .caseInsensitive]),
                    let v = attrValue("content", in: String(html[m])) {
                     return v
                 }
@@ -1626,9 +1754,14 @@ public enum OpenLibrary {
             if preferredISBN.count == 13 { d.isbn13 = preferredISBN }
             else { d.isbn10 = preferredISBN }
         }
-        for isbn in (d0["isbn"] as? [String]) ?? [] {
-            if isbn.count == 13 && d.isbn13 == nil { d.isbn13 = isbn }
-            if isbn.count == 10 && d.isbn10 == nil { d.isbn10 = isbn }
+        // o outro formato vem SÓ de derivação determinística (978↔10),
+        // nunca de um ISBN qualquer da lista — a busca retorna OBRAS e
+        // cada isbn ali pode ser de edição diferente (e-book vs. print);
+        // aceitar um deles ligava o item à edição errada no dedup
+        if let i13 = d.isbn13, d.isbn10 == nil {
+            d.isbn10 = LibraryDatabase.isbn10Of13(i13)
+        } else if let i10 = d.isbn10, d.isbn13 == nil {
+            d.isbn13 = LibraryDatabase.isbn13Of10(i10)
         }
         if let ci = d0["cover_i"] as? Int {
             d.cover = "https://covers.openlibrary.org/b/id/\(ci)-L.jpg"

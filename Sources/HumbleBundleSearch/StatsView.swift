@@ -8,12 +8,15 @@ enum StatFilter {
     case format(String), store(String)
 }
 
-/// Paleta categórica: vizinhos nunca repetem; índice estável = mesma
-/// categoria sempre com a mesma cor entre os gráficos.
-private let categorical: [Color] = [
-    .indigo, .pink, .teal, .purple, .mint, .orange,
-    .cyan, .green, .blue, .red, .yellow, .brown,
-]
+/// Valor compacto em cima de barra de dinheiro ("$1.2k") — a etiqueta
+/// completa fica no tooltip do hover.
+private func compactMoney(_ v: Double) -> String {
+    if v >= 1000 {
+        return "$" + (v / 1000).formatted(
+            .number.precision(.fractionLength(1))) + "k"
+    }
+    return "$\(Int(v))"
+}
 
 /// Hover + clique num gráfico de barras de StatPoint.
 /// `axis: .x` = barras verticais (categoria no eixo x), `.y` = horizontais.
@@ -85,6 +88,13 @@ private struct YearBars: View {
                 .foregroundStyle(barGrad(color))
                 .cornerRadius(4)
                 .opacity(hover == nil || hover?.label == points[i].label ? 1 : 0.45)
+                // número real no topo da barra — antes só aparecia no hover
+                .annotation(position: .top) {
+                    Text(money ? compactMoney(points[i].value)
+                               : "\(Int(points[i].value))")
+                        .font(.system(size: 8 * uiScale(), weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
             if let h = hover { HoverMark(point: h, axis: .x, money: money) }
         }
@@ -106,7 +116,9 @@ private struct CatBars: View {
             ForEach(points.indices, id: \.self) { i in
                 let p = points[i]
                 BarMark(x: .value("v", p.value), y: .value("c", p.label))
-                .foregroundStyle(barGrad(categorical[i % categorical.count], .y))
+                // barras horizontais já vêm rotuladas por linha — cor
+                // categórica não acrescentava nada, monocromático segue o tema
+                .foregroundStyle(barGrad(Palette.accent, .y))
                 .cornerRadius(4)
                 .opacity(hover == nil || hover?.label == p.label ? 1 : 0.45)
             }
@@ -145,6 +157,11 @@ private struct FormatBars: View {
                 .foregroundStyle(barGrad(Palette.format(p.label)))
                 .cornerRadius(4)
                 .opacity(hover == nil || hover?.label == p.label ? 1 : 0.45)
+                .annotation(position: .top) {
+                    Text("\(Int(p.value))")
+                        .font(.system(size: 9 * uiScale(), weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
             if let h = hover { HoverMark(point: h, axis: .x, money: false) }
         }
@@ -193,18 +210,20 @@ struct StatsContent: View {
         VStack(alignment: .leading, spacing: 20) {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()),
                                 GridItem(.flexible())], spacing: 10) {
+                // monocromático no accent do tema — cores por métrica
+                // quebravam o padrão laranja do app
                 StatCard(title: "Livros", value: "\(stats.totalItems)",
-                         icon: "book.fill", tint: .blue)
+                         icon: "book.fill", tint: Palette.accent)
                 StatCard(title: "Obras", value: "\(stats.totalWorks)",
-                         icon: "square.on.square", tint: .indigo)
+                         icon: "square.on.square", tint: Palette.accent)
                 StatCard(title: "Compras", value: "\(stats.totalPurchases)",
-                         icon: "bag.fill", tint: .teal)
+                         icon: "bag.fill", tint: Palette.accent)
                 StatCard(title: "Arquivos", value: "\(stats.totalDownloads)",
-                         icon: "doc.fill", tint: .green)
+                         icon: "doc.fill", tint: Palette.accent)
                 StatCard(title: "Tamanho",
                          value: ByteCountFormatter.string(
                             fromByteCount: stats.totalBytes, countStyle: .file),
-                         icon: "internaldrive.fill", tint: .orange)
+                         icon: "internaldrive.fill", tint: Palette.accent)
                 StatCard(title: "Sem sinopse",
                          value: "\(stats.worksWithoutDescription)",
                          icon: "text.alignleft", tint: .secondary)
@@ -213,14 +232,15 @@ struct StatsContent: View {
             chartsRow(
                 SectionCard(title: "Compras por ano — clique filtra",
                             icon: "calendar") {
-                    YearBars(points: stats.purchasesPerYear, color: .orange) {
+                    YearBars(points: stats.purchasesPerYear,
+                             color: Palette.accent) {
                         onFilter?(.year($0.label))
                     }
                 },
                 SectionCard(title: "Gasto por ano — clique filtra",
                             icon: "dollarsign.circle") {
-                    YearBars(points: stats.spendPerYear, color: .teal,
-                             money: true) {
+                    YearBars(points: stats.spendPerYear,
+                             color: Palette.accent, money: true) {
                         // label pode ser "2020 BRL" — o filtro é o ano
                         onFilter?(.year(String($0.label.prefix(4))))
                     }
@@ -229,7 +249,8 @@ struct StatsContent: View {
             if !stats.editionsPerPubYear.isEmpty {
                 SectionCard(title: "Edições por ano de publicação — clique filtra",
                             icon: "books.vertical") {
-                    YearBars(points: stats.editionsPerPubYear, color: .purple) {
+                    YearBars(points: stats.editionsPerPubYear,
+                             color: Palette.accent) {
                         onFilter?(.pubYear($0.label))
                     }
                 }
