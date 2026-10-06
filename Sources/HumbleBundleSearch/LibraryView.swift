@@ -350,7 +350,7 @@ struct LibraryView: View {
                         }
                     }
             }
-            .navigationSplitViewColumnWidth(min: 340, ideal: 460)
+            .navigationSplitViewColumnWidth(min: 400, ideal: 520, max: 700)
             .searchable(text: $model.searchText, prompt: "Título ou autor")
             .overlay {
                 if model.works.isEmpty && !model.searchText.isEmpty {
@@ -388,7 +388,7 @@ struct LibraryView: View {
                         }
                     }
             }
-            .navigationSplitViewColumnWidth(min: 440, ideal: 560)
+            .navigationSplitViewColumnWidth(min: 480, ideal: 620, max: 800)
             .onKeyPress(.delete) {
                 guard !selectedItems.isEmpty else { return .ignored }
                 deleteItemsConfirm = selectedItems

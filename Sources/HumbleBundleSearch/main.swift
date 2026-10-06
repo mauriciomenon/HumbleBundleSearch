@@ -198,7 +198,7 @@ struct HumbleBundleSearchApp: App {
     var body: some Scene {
         WindowGroup(id: "main") {
             LibraryView(model: model)
-                .frame(minWidth: 900, minHeight: 560)
+                .frame(minWidth: 1180, minHeight: 640)
                 .task {
                     appDelegate.reopenMainWindow = { openWindow(id: "main") }
                     await model.load()
@@ -211,7 +211,7 @@ struct HumbleBundleSearchApp: App {
                 .preferredColorScheme(colorScheme)
                 .tint(Palette.accent)
         }
-        .defaultSize(width: 1100, height: 700)
+        .defaultSize(width: 1500, height: 880)
         Settings {
             SettingsView { url in
                 await model.linkLocalFolder(url)
