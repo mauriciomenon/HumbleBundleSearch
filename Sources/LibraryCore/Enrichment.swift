@@ -736,10 +736,10 @@ extension LibraryDatabase {
                 cursor = max(cursor, e.id)
                 if let d = try? await fetch(e.title) {
                     // ISBN novo pode colidir com edição existente → funde
-                    if let dup = try await editionIdByISBN(isbn13: d.isbn13,
+                    if let dup = try editionIdByISBN(isbn13: d.isbn13,
                                                            isbn10: d.isbn10),
                        dup != e.id {
-                        try await relinkItems(fromEdition: e.id, to: dup)
+                        try relinkItems(fromEdition: e.id, to: dup)
                         try mergeEditionData(dup, cover: d.cover, toc: d.toc,
                                              place: d.place)
                     } else {
