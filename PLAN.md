@@ -30,10 +30,11 @@ Requisitos:
 - **Estratégia plugável** — um protocolo `OrderSource` com implementações:
   1. **M1 (agora)**: snippet JS no console do Safari (sessão já logada)
      baixa `humble-export.json`; app importa o arquivo.
-  2. **M2/M3 (feito no C9)**: `HumbleSync.fetchOrders` faz os mesmos fetchs
-     da API com o cookie `_simpleauth_sess` guardado no Keychain (Ajustes);
-     botão Sincronizar no app + flag `--sync` no CLI. Agendamento real
-     (launchd) ficou como upgrade — hoje é sob demanda.
+  2. **M2/M3 (feito no C9 + launchd)**: `HumbleSync.fetchOrders` faz os
+     mesmos fetchs da API com o cookie `_simpleauth_sess` (sessão capturada
+     do Safari/Keychain, persistida no app). Botão Sincronizar, flag
+     `--sync`, e **agendamento real**: launchd `com.menon.humblebundlesearch.sync`
+     roda sync+enrich diário às 09:00 — instalável pelo toggle em Ajustes.
   3. **Outras lojas**: `importCSV` — CSV com `title` obrigatório + colunas
      bibliográficas opcionais (isbn10/13, publisher, pubdate, pages,
      author…) que já criam work/edition e deduplicam por ISBN.

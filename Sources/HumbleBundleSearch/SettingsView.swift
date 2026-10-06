@@ -8,6 +8,8 @@ struct SettingsView: View {
     var onLink: ((URL) async -> Void)?
     @State private var cookie = ""
     @State private var saved = false
+    @State private var agentOn = SyncAgent.installed
+    @State private var agentError: String?
 
     var body: some View {
         Form {
@@ -47,6 +49,25 @@ struct SettingsView: View {
                 Text("Depois de capturada, a sessão fica num arquivo do app "
                      + "(0600) — sync diário não depende do Safari. "
                      + "Se expirar, re-captura automática no próximo login Safari.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Sincronização automática") {
+                Toggle("Sync + enriquecimento diários (09:00)", isOn: $agentOn)
+                    .onChange(of: agentOn) { _, on in
+                        do {
+                            if on { try SyncAgent.install() }
+                            else { try SyncAgent.uninstall() }
+                            agentError = nil
+                        } catch {
+                            agentOn = SyncAgent.installed
+                            agentError = error.localizedDescription
+                        }
+                    }
+                if let agentError {
+                    Text(agentError).font(.caption).foregroundStyle(.red)
+                }
+                Text("launchd roda o app em segundo plano: baixa compras novas "
+                     + "e cobre metadados pendentes. Log: \(SyncAgent.logURL.path)")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Arquivos locais") {
