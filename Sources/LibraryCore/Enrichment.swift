@@ -63,6 +63,18 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
             ($0 as? [String: Any])?["title"] as? String ?? $0 as? String
         } ?? []
     }
+    /// Assuntos/categorias declarados pela fonte (Google Books).
+    public var categories: [String] {
+        (extrasDict?["categories"] as? [String]) ?? []
+    }
+    /// Link da fonte externa (volume do Google Books) pra conferir de onde
+    /// veio o metadado.
+    public var sourceURL: URL? {
+        guard let sid = extrasDict?["source_id"] as? String, !sid.isEmpty
+        else { return nil }
+        return URL(string: "https://books.google.com/books?id=\(sid)")
+    }
+    public var series: String?
 }
 
 public enum GoogleBooks {
@@ -484,6 +496,7 @@ extension LibraryDatabase {
         _ = try await backfillItemIcons()
         _ = try await backfillEditionISBNs()
         _ = try await upgradeSkeletalEditions()
+        _ = try await enrichDescriptions()
         let covers = try backfillCovers() + (await prefetchCovers())
         let ol = try await enrichOpenLibrary()
         return (r, covers, ol)
@@ -890,6 +903,9 @@ extension LibraryDatabase {
                        (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = w.id) AS authors,
+                       (SELECT GROUP_CONCAT(s.name, ', ') FROM work_series ws
+                          JOIN series s ON s.id = ws.series_id
+                          WHERE ws.work_id = w.id) AS series,
                        e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.place,
                        e.kind, e.language, w.description, e.extras
                 FROM items i
@@ -960,6 +976,107 @@ extension LibraryDatabase {
             return n
         }
     }
+
+    /// Sinopses: obras sem description com edição com ISBN → fetch por ISBN
+    /// traz description + categories + source_id (GB sabe o volume). Quando
+    /// o draft vem sem descrição (OL search, GB sem quota), o registro de
+    /// edição do OpenLibrary cobre via description/subjects. Marca
+    /// extras.desc=1 pra não re-tentar edição já coberta.
+    @discardableResult
+    public func enrichDescriptions(
+        limit: Int = 50,
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
+            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
+            return try await OpenLibrary.searchISBN(isbn)
+        },
+        olFetch: @Sendable (String) async throws -> OpenLibraryData? = OpenLibrary.fetch
+    ) async throws -> Int {
+        struct E: Sendable { var id: Int64; var workId: Int64; var isbn: String }
+        var updated = 0
+        var cursor: Int64 = 0
+        while true {
+            let after = cursor
+            let eds = try await db.read { d in
+                try Row.fetchAll(d, sql: """
+                    SELECT e.id, e.work_id, COALESCE(e.isbn13, e.isbn10) AS isbn
+                    FROM editions e
+                    JOIN works w ON w.id = e.work_id
+                    WHERE e.id > ?
+                      AND COALESCE(w.description, '') = ''
+                      AND COALESCE(e.isbn13, e.isbn10) IS NOT NULL
+                      AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 0
+                      AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.desc'),0) = 0
+                    ORDER BY e.id LIMIT ?
+                    """, arguments: [after, limit])
+                .map { E(id: $0["id"], workId: $0["work_id"], isbn: $0["isbn"]!) }
+            }
+            if eds.isEmpty { break }
+            for e in eds {
+                cursor = max(cursor, e.id)
+                if let d = try? await isbnFetch(e.isbn) {
+                    var mDesc = d.description
+                    var mCats = d.categories
+                    // OL search não traz descrição/assuntos; o registro de
+                    // edição (/isbn/{isbn}.json) cobre quando o draft vem vazio
+                    if (mDesc?.isEmpty ?? true) || mCats.isEmpty,
+                       let ol = try? await olFetch(e.isbn) {
+                        if mDesc?.isEmpty ?? true { mDesc = ol.description }
+                        if mCats.isEmpty { mCats = ol.subjects }
+                    }
+                    let desc = mDesc
+                    let cats = mCats
+                    let wrote = try await db.write { db -> Bool in
+                        var u = false
+                        if let desc, !desc.isEmpty {
+                            try db.execute(sql: """
+                                UPDATE works SET description = ? WHERE id = ?
+                                AND COALESCE(description,'') = ''
+                                """, arguments: [desc, e.workId])
+                            u = true
+                        }
+                        if !cats.isEmpty {
+                            let catsJson = String(
+                                data: (try? JSONSerialization.data(
+                                    withJSONObject: cats)) ?? Data(),
+                                encoding: .utf8) ?? "[]"
+                            try db.execute(sql: """
+                                UPDATE editions SET extras = json_set(
+                                    COALESCE(extras,'{}'),
+                                    '$.categories', json(?))
+                                WHERE id = ?
+                                  AND COALESCE(json_extract(COALESCE(extras,'{}'),
+                                    '$.categories'),'[]') = '[]'
+                                """, arguments: [catsJson, e.id])
+                        }
+                        if let sid = d.sourceId, !sid.isEmpty {
+                            try db.execute(sql: """
+                                UPDATE editions SET extras = json_set(
+                                    COALESCE(extras,'{}'),'$.source_id',?)
+                                WHERE id = ?
+                                  AND COALESCE(json_extract(COALESCE(extras,'{}'),
+                                    '$.source_id'),'') = ''
+                                """, arguments: [sid, e.id])
+                        }
+                        // só marca quando veio dado de verdade: draft sem
+                        // descrição nem categorias não conta — retenta no
+                        // próximo run
+                        if u || !cats.isEmpty {
+                            try db.execute(sql: """
+                                UPDATE editions SET extras = json_set(
+                                    COALESCE(extras,'{}'),'$.desc',1)
+                                WHERE id = ?
+                                """, arguments: [e.id])
+                        }
+                        return u
+                    }
+                    if wrote { updated += 1 }
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+        return updated
+    }
+
     /// `fetch` injetável. Re-rodável.
     public func enrichOpenLibrary(
         limit: Int = 50,
@@ -1007,6 +1124,8 @@ extension LibraryDatabase {
 /// OpenLibrary /isbn/{isbn}.json → lugar de publicação + sumário.
 public struct OpenLibraryData: Sendable {
     public var place: String?
+    public var description: String?
+    public var subjects: [String] = []
     public var toc: [String] = []
 }
 
@@ -1082,9 +1201,14 @@ public enum OpenLibrary {
         var out = OpenLibraryData()
         out.place = (obj["publish_places"] as? [[String: Any]])?.first?["name"] as? String
             ?? (obj["publish_place"] as? [String])?.first
+        // description pode ser string ou {"type":..., "value": "..."}
+        if let s = obj["description"] as? String { out.description = s }
+        else { out.description = (obj["description"] as? [String: Any])?["value"] as? String }
+        out.subjects = ((obj["subjects"] as? [String]) ?? []).prefix(6).map { $0 }
         out.toc = (obj["table_of_contents"] as? [Any])?.compactMap {
             ($0 as? [String: Any])?["title"] as? String ?? $0 as? String
         } ?? []
-        return out.place == nil && out.toc.isEmpty ? nil : out
+        return out.place == nil && out.toc.isEmpty && out.description == nil
+            && out.subjects.isEmpty ? nil : out
     }
 }

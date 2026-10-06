@@ -325,6 +325,72 @@ import Testing
         == "https://covers.openlibrary.org/b/isbn/9788500608696-L.jpg")
 }
 
+@Test func enrichDescriptionsStoresDescCatsAndSource() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    let i1 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Book"))
+    _ = try await lib.enrichMissing { _ in
+        var d = EditionDraft()
+        d.title = "Some Book"
+        d.isbn13 = "9781234567890"
+        return d
+    }
+
+    let n = try await lib.enrichDescriptions { isbn in
+        #expect(isbn == "9781234567890")
+        var d = EditionDraft()
+        d.description = "Um livro sobre coisas."
+        d.categories = ["Computers", "Programming"]
+        d.sourceId = "gbVol123"
+        return d
+    }
+    #expect(n == 1)
+    let info = try await lib.editionInfo(itemId: i1)
+    #expect(info?.description == "Um livro sobre coisas.")
+    #expect(info?.categories == ["Computers", "Programming"])
+    #expect(info?.sourceURL?.absoluteString
+        == "https://books.google.com/books?id=gbVol123")
+
+    // edição marcada (desc=1) não re-busca na segunda passada
+    let again = try await lib.enrichDescriptions { _ -> EditionDraft? in
+        Issue.record("edição marcada não deve re-buscar")
+        return nil
+    }
+    #expect(again == 0)
+
+    // draft sem descrição (GB sem quota / OL search) → o registro de edição
+    // do OpenLibrary cobre via description + subjects
+    let i2 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Other",
+                                          machineName: "other"))
+    _ = try await lib.enrichMissing { _ in
+        var d = EditionDraft()
+        d.title = "Other"
+        d.isbn13 = "9788500608696"
+        return d
+    }
+    let pre = try await lib.editionInfo(itemId: i2)
+    #expect(pre?.isbn13 == "9788500608696")
+    let n2 = try await lib.enrichDescriptions(
+        isbnFetch: { _ in
+            var d = EditionDraft()
+            d.title = "Other"
+            d.isbn13 = "9788500608696"
+            return d // sem description/categories — GB sem quota
+        },
+        olFetch: { isbn in
+            #expect(isbn == "9788500608696")
+            var o = OpenLibraryData()
+            o.description = "Sinopse via OpenLibrary."
+            o.subjects = ["Technology", "Java"]
+            return o
+        })
+    #expect(n2 == 1)
+    let info2 = try await lib.editionInfo(itemId: i2)
+    #expect(info2?.description == "Sinopse via OpenLibrary.")
+    #expect(info2?.categories == ["Technology", "Java"])
+}
+
 @Test func safariCookiesParser() {
     // blob binário sintético no formato Cookies.binarycookies:
     // header "cook" + nº de páginas BE + tamanhos BE; página: 0x00000100,

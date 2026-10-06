@@ -35,7 +35,17 @@ enum Snapshot {
         }.frame(width: 380), "\(dir)/works.png")
 
         // detalhe de um item enriquecido (edição/downloads/cópias pré-carregados)
-        if let row = model.items.first(where: { $0.cover != nil }) ?? model.items.first {
+        // — prefere um com descrição pra cobrir a tela cheia de dados
+        var detailRow = model.items.first(where: { $0.cover != nil })
+            ?? model.items.first
+        for cand in model.items.prefix(40) {
+            if let ed = try? await db.editionInfo(itemId: cand.id),
+               !(ed.description ?? "").isEmpty {
+                detailRow = cand
+                break
+            }
+        }
+        if let row = detailRow {
             let edition = try? await db.editionInfo(itemId: row.id)
             let downloads = (try? await db.downloads(itemId: row.id)) ?? []
             let sibs = ((try? await db.copiesOfWork(edition?.workId ?? 0)) ?? [])
@@ -59,7 +69,7 @@ enum Snapshot {
         .background(Color(nsColor: .windowBackgroundColor)),
         "\(dir)/items-dark.png")
 
-        if let row = model.items.first(where: { $0.cover != nil }) ?? model.items.first {
+        if let row = detailRow {
             let edition = try? await db.editionInfo(itemId: row.id)
             let downloads = (try? await db.downloads(itemId: row.id)) ?? []
             save(ItemDetailContent(row: row, downloads: downloads, edition: edition)

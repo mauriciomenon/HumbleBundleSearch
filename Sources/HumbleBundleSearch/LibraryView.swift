@@ -757,6 +757,9 @@ struct ItemDetailContent: View {
                                           value: k == "print" ? "Físico" : "Digital")
                             }
                             if let l = e.language { MetaField(label: "Idioma", value: l) }
+                            if let s = e.series {
+                                MetaField(label: "Série", value: s)
+                            }
                         }
                         if let payee = extrasValue(row.extras, "payee"),
                            edition?.publisher == nil {
@@ -781,8 +784,30 @@ struct ItemDetailContent: View {
                             }
                         }
                     }
+                    if let cats = edition?.categories, !cats.isEmpty {
+                        FlowLayout(spacing: 6) {
+                            ForEach(cats, id: \.self) { cat in
+                                Text(cat)
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(.teal.opacity(0.15), in: .capsule)
+                                    .foregroundStyle(.teal)
+                            }
+                        }
+                    }
                     if edition != nil {
                         HStack(spacing: 14) {
+                            if let src = edition?.sourceURL {
+                                Button {
+                                    NSWorkspace.shared.open(src)
+                                } label: {
+                                    Label("Fonte: Google Books",
+                                          systemImage: "arrow.up.right.square")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .help("Abre o volume que originou estes metadados")
+                            }
                             if let onEditEdition {
                                 Button {
                                     onEditEdition()
@@ -1199,5 +1224,35 @@ struct AddBookSheet: View {
         }
         .padding()
         .frame(width: 400)
+    }
+}
+
+/// Chips que quebram de linha quando estouram a largura (ex.: categorias).
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
+                      cache: inout ()) -> CGSize {
+        var w: CGFloat = 0, h: CGFloat = 0, rowH: CGFloat = 0
+        let maxW = proposal.width ?? .infinity
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if w > 0, w + s.width > maxW { w = 0; h += rowH + spacing; rowH = 0 }
+            w += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
+        return CGSize(width: proposal.width ?? w, height: h + rowH)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + s.width > bounds.maxX {
+                x = bounds.minX; y += rowH + spacing; rowH = 0
+            }
+            v.place(at: CGPoint(x: x, y: y), proposal: .init(s))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
     }
 }
