@@ -47,7 +47,7 @@ struct LibraryView: View {
                     HSplitView {
                         middleColumn
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .frame(minWidth: 560, idealWidth: 700, maxWidth: 960)
+                            .frame(minWidth: 480, idealWidth: 560, maxWidth: 760)
                         detailColumn
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minWidth: 380)
@@ -255,7 +255,7 @@ struct LibraryView: View {
                     .textCase(.uppercase)
             }
         }
-        .navigationSplitViewColumnWidth(min: 210, ideal: 260)
+        .navigationSplitViewColumnWidth(min: 270, ideal: 340, max: 460)
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 if model.sessionExpired {
