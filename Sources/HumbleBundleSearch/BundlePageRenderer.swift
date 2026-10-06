@@ -11,7 +11,17 @@ enum BundlePageRenderer {
     /// montar os itens. Retorna [] se nada aparecer (pagina fora, login
     /// exigido, Turnstile) — o chamador decide a mensagem.
     static func fetchTitles(_ url: URL) async -> [String] {
-        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 900))
+        // so http(s) — file:///etc/passwd renderizado num webview
+        // nao e algo que a ferramenta deva fazer
+        guard url.scheme == "https" || url.scheme == "http"
+        else { return [] }
+        // nao-persistente: cookies/trackers da pagina nao acumulam
+        // entre renders nem encostam na sessao do usuario
+        let conf = WKWebViewConfiguration()
+        conf.websiteDataStore = .nonPersistent()
+        let web = WKWebView(
+            frame: NSRect(x: 0, y: 0, width: 1280, height: 900),
+            configuration: conf)
         web.load(URLRequest(url: url))
         // o WKWebView precisa continuar vivo ate o fim do loop
         defer { web.stopLoading(); _ = web }

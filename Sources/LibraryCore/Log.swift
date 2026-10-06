@@ -37,7 +37,7 @@ public enum Log {
         let line = "\(fmt.string(from: Date())) \(category): \(message)\n"
         guard let data = line.data(using: .utf8) else { return }
         // O_APPEND: create+append atômico, sem truncar arquivo existente
-        let fd = open(file.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
         guard fd >= 0 else { return }
         defer { close(fd) }
         // LOCK_EX serializa app + agente de sync; EINTR repete em vez

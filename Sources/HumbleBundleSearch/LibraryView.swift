@@ -11,6 +11,13 @@ private func extrasValue(_ extras: String?, _ key: String) -> String? {
     return dict[key] as? String
 }
 
+/// Data aceita nos sheets: ano, ano-mês ou completa (texto solto
+/// quebrava ordenação por ano sem aviso).
+private func pubDateIsValid(_ s: String) -> Bool {
+    s.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
+            options: .regularExpression) != nil
+}
+
 /// Largura medida de cada coluna pra persistir entre sessões.
 private struct ColWidthKey: PreferenceKey {
     static let defaultValue: [String: CGFloat] = [:]
@@ -1437,9 +1444,7 @@ struct EditEditionSheet: View {
             }
             // data aceita: ano, ano-mês ou completa — texto solto quebrava
             // ordenação/filtragem por ano sem aviso
-            if !pubDate.isEmpty,
-               pubDate.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
-                             options: .regularExpression) == nil {
+            if !pubDate.isEmpty, !pubDateIsValid(pubDate) {
                 Label("Data inválida — use 2024, 2024-03 ou 2024-03-15",
                       systemImage: "exclamationmark.triangle")
                     .font(uiStyle(.caption)).foregroundStyle(.orange)
@@ -1516,9 +1521,7 @@ struct EditEditionSheet: View {
                     dismiss()
                 }
                 .disabled((!pages.isEmpty && Int(pages) == nil)
-                          || (!pubDate.isEmpty
-                              && pubDate.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
-                                               options: .regularExpression) == nil))
+                          || (!pubDate.isEmpty && !pubDateIsValid(pubDate)))
                 .buttonStyle(.borderedProminent).tint(Palette.accent)
                 .keyboardShortcut(.defaultAction)
             }
@@ -1622,9 +1625,7 @@ struct AddBookSheet: View {
             }
             // mesma regra do EditEditionSheet — texto solto grava cru e
             // some do filtro/ordenação por ano sem aviso
-            if !pubDate.isEmpty,
-               pubDate.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
-                             options: .regularExpression) == nil {
+            if !pubDate.isEmpty, !pubDateIsValid(pubDate) {
                 Label("Data inválida — use 2024, 2024-03 ou 2024-03-15",
                       systemImage: "exclamationmark.triangle")
                     .font(uiStyle(.caption)).foregroundStyle(.orange)
@@ -1652,9 +1653,7 @@ struct AddBookSheet: View {
                 .tint(Palette.accent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty
-                          || (!pubDate.isEmpty
-                              && pubDate.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
-                                               options: .regularExpression) == nil))
+                          || (!pubDate.isEmpty && !pubDateIsValid(pubDate)))
             }
         }
         .padding()

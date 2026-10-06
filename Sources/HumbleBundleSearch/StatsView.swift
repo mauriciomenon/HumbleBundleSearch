@@ -159,7 +159,7 @@ private struct FormatBars: View {
                 .opacity(hover == nil || hover?.label == p.label ? 1 : 0.45)
                 .annotation(position: .top) {
                     Text("\(Int(p.value))")
-                        .font(.system(size: 9 * uiScale(), weight: .medium))
+                        .font(.system(size: 8 * uiScale(), weight: .medium))
                         .foregroundStyle(.secondary)
                 }
             }
