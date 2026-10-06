@@ -322,7 +322,7 @@ import Testing
     #expect(covers >= 1)
     let ob = try await lib.items(purchaseId: p).first { $0.remoteName == "Other Book" }!
     #expect(try await lib.editionInfo(itemId: ob.id!)?.coverURL?.absoluteString
-        == "https://covers.openlibrary.org/b/isbn/9788500608696-M.jpg")
+        == "https://covers.openlibrary.org/b/isbn/9788500608696-L.jpg")
 }
 
 @Test func safariCookiesParser() {
@@ -689,4 +689,59 @@ import Testing
     let ed = try await lib.editionInfo(itemId: try #require(item.id))!
     #expect(ed.coverURL?.scheme == "custom")
     #expect(CoverStore.cached(ed.coverURL!) == img)
+}
+
+@Test func titleMatchRejectsWrongBookAndAcceptsSubtitles() {
+    let m = LibraryDatabase.titleMatches
+    // o bug real: slug "a functional approach" prefixava livro nada a ver
+    #expect(!m("a functional approach",
+               "A functional approach to African communication systems"))
+    #expect(!m("Net Zeros and Ones: How Data Erasure Promotes Sustainability",
+               "Data Sanitization"))
+    #expect(!m("RESTful Web API Patterns & Practices Cookbook",
+               "RESTful Web APIs: Services for a Changing World"))
+    // query curta: todo token importa — "java" sumir = livro errado
+    #expect(!m("A Functional Approach to Java",
+               "Biology, A Functional Approach"))
+    #expect(!m("Hacking, 2nd edition", "Hacking for Dummies"))
+    // título de palavra única exato casa; ampliado fica pendente
+    #expect(m("Metasploit", "Metasploit") && m("Rust", "Rust"))
+    #expect(!m("FastAPI", "FastAPI Cookbook"))
+    // legitimos: titulo igual, subtitulo adicionado, sufixo de edicao
+    #expect(m("A Functional Approach to Java", "A Functional Approach to Java"))
+    #expect(m("Mastering Python Networking - Fourth Edition",
+              "Mastering Python Networking"))
+    #expect(m("Python Cookbook",
+              "Python Cookbook: Recipes for Mastering Python 3"))
+    #expect(m("sed and awk Pocket Reference", "sed & awk"))
+    // query curta enterrada no meio do resultado: rejeita mesmo sendo o mesmo
+    // livro — pendente seguro, recupera por ISBN da URL quando houver
+    #expect(!m("Think Java, 2nd Edition",
+               "Think Java: How to Think Like a Computer Scientist"))
+    #expect(m("Software Transparency: Supply Chain Security in an Era of a Decade",
+              "Software Transparency"))
+}
+
+@Test func quarantineReturnsWrongEditionsToQueue() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    var good = Item(purchaseId: p, remoteName: "Think Java", machineName: "a")
+    var bad = Item(purchaseId: p, remoteName: "A Functional Approach to Java",
+                   machineName: "b")
+    good.id = try await lib.upsertItem(good)
+    bad.id = try await lib.upsertItem(bad)
+    var dg = EditionDraft(); dg.title = "Think Java"
+    var db = EditionDraft()
+    db.title = "A functional approach to African communication systems"
+    try await lib.apply(dg, to: good)
+    try await lib.apply(db, to: bad)
+
+    let bad2 = try await lib.quarantineMismatchedEditions()
+    #expect(bad2.count == 1)
+    #expect(bad2[0].id == bad.id)
+    // item errado volta pra fila; o certo fica
+    let pend = try await lib.pendingItemIds()
+    #expect(pend.contains(bad.id!) && !pend.contains(good.id!))
+    #expect(try await lib.editionInfo(itemId: good.id!) != nil)
 }

@@ -89,20 +89,23 @@ public enum GoogleBooks {
         }
     }
 
-    /// Primeiro volume cujo título casa com o do item (prefixo normalizado).
-    /// ponytail: heurística de match ingênua — upgrade = score/Levenshtein se der falso positivo.
+    /// Primeiro volume cujo título casa com o do item — ver `titleMatches`.
     public static func fetch(title: String) async throws -> EditionDraft? {
         try await fetchQuery("intitle:\(title)") { v in
-            let cand = LibraryDatabase.normalizeTitle(v.title ?? "")
-            let wanted = LibraryDatabase.normalizeTitle(title)
-            return cand.count >= 8
-                && (cand == wanted || cand.hasPrefix(wanted) || wanted.hasPrefix(cand))
+            LibraryDatabase.titleMatches(title, v.title ?? "")
         }
     }
 
     /// ISBN indexado no GB cobre o que o OL ainda não catalogou (Packt novos).
+    /// O `q=isbn:` do GB é fuzzy — pode devolver livro com ISBN DIFERENTE
+    /// (Wiley pq=1119866162 → "Data Sanitization" 9781119866176). Só aceita
+    /// volume que liste o ISBN buscado nos identificadores.
     public static func fetch(isbn: String) async throws -> EditionDraft? {
-        try await fetchQuery("isbn:\(isbn)") { _ in true }
+        try await fetchQuery("isbn:\(isbn)") { v in
+            (v.industryIdentifiers ?? []).contains {
+                LibraryDatabase.isbnEq($0.identifier ?? "", isbn)
+            }
+        }
     }
 
     private static func fetchQuery(
@@ -129,8 +132,12 @@ public enum GoogleBooks {
             d.description = v.description
             d.categories = v.categories ?? []
             d.sourceId = entry.id
+            // zoom=1 ~128px (thumbnail); zoom=3 ~500px e sem edge=curl (artefato
+            // de "página dobrada" que a Google injeta na imagem)
             d.cover = (v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail)?
                 .replacingOccurrences(of: "http://", with: "https://")
+                .replacingOccurrences(of: "zoom=1", with: "zoom=3")
+                .replacingOccurrences(of: "&edge=curl", with: "")
             for idf in v.industryIdentifiers ?? [] {
                 switch idf.type {
                 case "ISBN_13": d.isbn13 = idf.identifier
@@ -188,9 +195,21 @@ extension LibraryDatabase {
                         draft = try await isbnFetch(isbn)
                     }
                     if draft == nil {
-                        for q in Self.searchVariants(item.remoteName)
-                            + Self.slugVariants(item.extras) {
+                        for q in Self.searchVariants(item.remoteName) {
                             if let d = try await fetch(q) { draft = d; break }
+                        }
+                    }
+                    if draft == nil {
+                        // slug da URL é ambíguo — prefixo de títulos alheios
+                        // ("a functional approach" casa "…to neuroanatomy").
+                        // Só aceita se o resultado também casar com o
+                        // remoteName original do item.
+                        for q in Self.slugVariants(item.extras) {
+                            if let d = try await fetch(q),
+                               let t = d.title,
+                               Self.titleMatches(item.remoteName, t) {
+                                draft = d; break
+                            }
                         }
                     }
                     if let draft {
@@ -205,6 +224,62 @@ extension LibraryDatabase {
         }
         try rebuildFTS()
         return r
+    }
+
+    /// Stopwords e termos de edição não entram no cômputo de tokens.
+    /// ("C" e "R" são tokens legítimos — números puros não, senão edições
+    /// inflam a similaridade.)
+    static func sigTokens(_ s: String) -> Set<String> {
+        let stop: Set<String> = ["the", "a", "an", "and", "or", "of", "to", "in",
+                                 "for", "with", "on", "by", "edition", "ed", "vol"]
+        var out = Set<String>()
+        for t in s.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                           locale: nil)
+            .split(whereSeparator: { !($0.isLetter || $0.isNumber) })
+            .map(String.init)
+        where !stop.contains(t) && !t.allSatisfy(\.isNumber)
+            // ordinais de edição ("2nd", "3rd") não são conteúdo
+            && !["st", "nd", "rd", "th"].contains(t.drop(while: \.isNumber)) {
+            out.insert(t)
+        }
+        return out
+    }
+
+    /// O título buscado casa com o resultado? Prefixo normalizado sozinho é
+    /// fraco demais — um slug genérico ("a functional approach") é prefixo de
+    /// livro nada a ver ("…to African communication systems"). Exige:
+    /// Jaccard >= 0.5 nos tokens significativos, OU mesma raiz (contenção /
+    /// subconjunto) com no máximo 2 tokens novos — "Python Cookbook" →
+    /// "Python Cookbook: Recipes for Mastering Python 3" passa, subtítulo
+    /// inventado de outro assunto não.
+    public static func titleMatches(_ query: String, _ result: String) -> Bool {
+        let wanted = normalizeTitle(query), cand = normalizeTitle(result)
+        // títulos reais curtos existem ("sed & awk" -> "sedawk")
+        guard cand.count >= 4, wanted.count >= 4 else { return false }
+        let q = sigTokens(query), c = sigTokens(result)
+        // igualdade normalizada é suficiente até com 1 token ("Rust" == "Rust")
+        if cand == wanted { return true }
+        guard !q.isEmpty, !c.isEmpty else { return false }
+        let sameRoot = cand.hasPrefix(wanted) || wanted.hasPrefix(cand)
+            || c.isSubset(of: q) || q.isSubset(of: c)
+        let extras = max(q.subtracting(c).count, c.subtracting(q).count)
+        // direcao do excesso separa legítimo de ambíguo:
+        //  - query é prefixo literal do resultado (slug curto de URL casa com
+        //    qualquer título que comece igual): cap apertado
+        //  - resultado é prefixo da query (subtítulo descartado): cap solto
+        //  - query curta enterrada no resultado ("a functional approach" em
+        //    "Biology, A Functional Approach"): quase nunca é o mesmo livro
+        let cap: Int
+        if cand.hasPrefix(wanted) { cap = 2 }
+        else if wanted.hasPrefix(cand) { cap = 6 }
+        else if q.count <= 2 { cap = 0 }
+        else { cap = 6 }
+        if sameRoot && min(q.count, c.count) >= 2 && extras <= cap { return true }
+        // fora da mesma raiz exige Jaccard >= 0.5; query curta (<=3 tokens)
+        // exige que TODOS os seus tokens estejam no resultado — "Java" não
+        // pode sumir ("…approach to Java" x "Biology, A Functional Approach")
+        return 2 * q.intersection(c).count >= q.union(c).count
+            && (q.count > 3 || (q.count == 3 && q.isSubset(of: c)))
     }
 
     /// Sufixos de edição ("Python Cookbook, 3E", "- Fourth Edition") afogam a
@@ -280,6 +355,14 @@ extension LibraryDatabase {
         return sum % 10 == 0
     }
 
+    /// Igualdade de ISBN ignorando hífens/caso (check digit "X" preservado).
+    static func isbnEq(_ a: String, _ b: String) -> Bool {
+        func norm(_ s: String) -> String {
+            s.uppercased().filter { $0.isNumber || $0 == "X" }
+        }
+        return norm(a) == norm(b)
+    }
+
     static func isValidISBN10(_ s: String) -> Bool {
         guard s.count == 10 else { return false }
         var sum = 0
@@ -353,8 +436,18 @@ extension LibraryDatabase {
             draft = try await isbnFetch(isbn)
         }
         if draft == nil {
-            for q in Self.searchVariants(item.remoteName) + Self.slugVariants(item.extras) {
+            for q in Self.searchVariants(item.remoteName) {
                 if let d = try await fetch(q) { draft = d; break }
+            }
+        }
+        if draft == nil {
+            // idem enrichMissing: slug só vale confirmado pelo remoteName
+            for q in Self.slugVariants(item.extras) {
+                if let d = try await fetch(q),
+                   let t = d.title,
+                   Self.titleMatches(item.remoteName, t) {
+                    draft = d; break
+                }
             }
         }
         guard let draft else { return false }
@@ -854,15 +947,19 @@ extension LibraryDatabase {
             try d.execute(sql: """
                 UPDATE editions SET extras = json_set(COALESCE(extras,'{}'),'$.cover',
                     'https://covers.openlibrary.org/b/isbn/'
-                    || COALESCE(isbn13, isbn10) || '-M.jpg')
+                    || COALESCE(isbn13, isbn10) || '-L.jpg')
                 WHERE COALESCE(isbn13, isbn10) IS NOT NULL
                   AND COALESCE(json_extract(COALESCE(extras,'{}'),'$.cover'),'') = ''
                 """)
-            return d.changesCount
+            let n = d.changesCount
+            // palpites -M (128px) viram -L (~800px); o prefetch baixa de novo
+            try d.execute(sql: """
+                UPDATE editions SET extras = replace(extras,'-M.jpg','-L.jpg')
+                WHERE extras LIKE '%covers.openlibrary.org%-M.jpg%'
+                """)
+            return n
         }
     }
-
-    /// Segunda fonte de enriquecimento: edições com ISBN mas sem local/sumário.
     /// `fetch` injetável. Re-rodável.
     public func enrichOpenLibrary(
         limit: Int = 50,
@@ -919,20 +1016,25 @@ public enum OpenLibrary {
     public static func search(title: String) async throws -> EditionDraft? {
         guard let docs = try await searchDocs(param: "title", value: title)
         else { return nil }
-        let wanted = LibraryDatabase.normalizeTitle(title)
         for d0 in docs {
-            let cand = LibraryDatabase.normalizeTitle(d0["title"] as? String ?? "")
-            guard cand.count >= 8,
-                  cand == wanted || cand.hasPrefix(wanted) || wanted.hasPrefix(cand)
+            guard LibraryDatabase.titleMatches(title, d0["title"] as? String ?? "")
             else { continue }
             return draft(from: d0)
         }
         return nil
     }
 
-    /// Busca exata por ISBN — usado quando a URL da editora embute o código.
+    /// Busca por ISBN — usado quando a URL da editora embute o código.
+    /// O OL também pode aproximar; só aceita doc que liste o ISBN exato.
     public static func searchISBN(_ isbn: String) async throws -> EditionDraft? {
-        try await searchDocs(param: "isbn", value: isbn)?.first.flatMap(draft(from:))
+        for d0 in try await searchDocs(param: "isbn", value: isbn) ?? [] {
+            if (d0["isbn"] as? [String])?.contains(where: {
+                LibraryDatabase.isbnEq($0, isbn)
+            }) == true {
+                return draft(from: d0)
+            }
+        }
+        return nil
     }
 
     private static func searchDocs(param: String, value: String)
@@ -966,7 +1068,7 @@ public enum OpenLibrary {
             if isbn.count == 10 && d.isbn10 == nil { d.isbn10 = isbn }
         }
         if let ci = d0["cover_i"] as? Int {
-            d.cover = "https://covers.openlibrary.org/b/id/\(ci)-M.jpg"
+            d.cover = "https://covers.openlibrary.org/b/id/\(ci)-L.jpg"
         }
         return d
     }

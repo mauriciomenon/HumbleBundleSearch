@@ -92,6 +92,8 @@ public struct ItemRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var cover: String?
     public var displayTitle: String?
     public var authors: String?
+    /// Editora da edição (ou payee do bundle quando esquelética).
+    public var publisher: String?
     public var store: String?
     /// Sem edição ou edição esquelética — candidato a "Tentar de novo".
     public var needsEnrich: Bool
@@ -373,6 +375,8 @@ public actor LibraryDatabase {
                        (SELECT GROUP_CONCAT(a.name, '; ') FROM work_authors wa
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = ed.work_id) AS authors,
+                       COALESCE(ed.publisher,
+                                json_extract(i.extras,'$.payee')) AS publisher,
                        CASE WHEN ed.id IS NULL
                             OR json_extract(ed.extras,'$.skeleton') = 1
                             THEN 1 ELSE 0 END AS needs_enrich
@@ -445,6 +449,40 @@ public actor LibraryDatabase {
                 ORDER BY i.id
                 """)
         }
+    }
+
+    /// Itens cuja edição enriquecida não passaria no `titleMatches` de hoje
+    /// (ex.: slug genérico casou com livro errado) — volta pra fila de
+    /// pendências; a poda recolhe edição/obra órfãs. Retorna os nomes para
+    /// relatório. Curadoria manual (`updateWork`) que renomeou a obra também
+    /// falha no match — o chamador deve revisar a lista antes de agir.
+    @discardableResult
+    public func quarantineMismatchedEditions() throws -> [(id: Int64, item: String, work: String)] {
+        struct Row: Decodable, FetchableRecord {
+            static let databaseColumnDecodingStrategy =
+                DatabaseColumnDecodingStrategy.convertFromSnakeCase
+            var id: Int64; var remoteName: String; var workTitle: String
+        }
+        let rows = try db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT i.id, i.remote_name, w.title AS work_title
+                FROM items i
+                JOIN editions e ON e.id = i.edition_id
+                JOIN works w ON w.id = e.work_id
+                WHERE json_extract(COALESCE(e.extras,'{}'),'$.skeleton') IS NULL
+                """)
+        }
+        let bad = rows.filter { !Self.titleMatches($0.remoteName, $0.workTitle) }
+        guard !bad.isEmpty else { return [] }
+        try db.write { d in
+            for r in bad {
+                try d.execute(sql: "UPDATE items SET edition_id = NULL WHERE id = ?",
+                              arguments: [r.id])
+            }
+            try Self.pruneOrphans(d)
+        }
+        try rebuildFTS()
+        return bad.map { ($0.id, $0.remoteName, $0.workTitle) }
     }
 
     /// Quantos itens ainda faltam metadados (sem edição ou esquelética).

@@ -350,7 +350,7 @@ struct LibraryView: View {
                         }
                     }
             }
-            .navigationSplitViewColumnWidth(min: 280, ideal: 380)
+            .navigationSplitViewColumnWidth(min: 340, ideal: 460)
             .searchable(text: $model.searchText, prompt: "Título ou autor")
             .overlay {
                 if model.works.isEmpty && !model.searchText.isEmpty {
@@ -388,7 +388,7 @@ struct LibraryView: View {
                         }
                     }
             }
-            .navigationSplitViewColumnWidth(min: 360, ideal: 480)
+            .navigationSplitViewColumnWidth(min: 440, ideal: 560)
             .onKeyPress(.delete) {
                 guard !selectedItems.isEmpty else { return .ignored }
                 deleteItemsConfirm = selectedItems
@@ -617,6 +617,16 @@ struct WorkRowView: View {
 /// Linha de livro na coluna do meio: capa + título + autores + bundle/formatos.
 struct ItemRowView: View {
     let row: ItemRow
+
+    /// "Bundle · Loja · 2024" — contexto de aquisição na 3a linha.
+    private var footer: String {
+        let bundle = row.store.map {
+            $0 == "humble" ? row.bundle : "\(row.bundle) · \($0)"
+        } ?? row.bundle
+        return [bundle, row.purchasedAt.map { String($0.prefix(4)) }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             CoverBadge(cover: row.cover.flatMap(URL.init(string:)),
@@ -627,14 +637,12 @@ struct ItemRowView: View {
                 Text(row.displayTitle ?? row.remoteName)
                     .font(rounded(.callout, weight: .semibold))
                     .lineLimit(2)
-                if let sub = row.authors
-                    ?? extrasValue(row.extras, "payee").map(canonicalPublisher) {
+                if let sub = row.authors ?? row.publisher.map(canonicalPublisher) {
                     Text(sub).font(.caption)
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 HStack(spacing: 6) {
-                    Text(row.store.map { $0 == "humble" ? row.bundle : "\(row.bundle) · \($0)" }
-                             ?? row.bundle)
+                    Text(footer)
                         .font(.caption)
                         .foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)

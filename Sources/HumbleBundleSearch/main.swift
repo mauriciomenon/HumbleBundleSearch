@@ -34,6 +34,7 @@ struct HumbleBundleSearchApp: App {
               --import <arquivo>  importa humble-export.json ou CSV de outra loja
               --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
+              --repair            devolve pra fila itens com metadados de outro livro
               --compare <url>     compara um bundle com a biblioteca (tenho/parecido/novo)
               --linkfiles <dir>   vincula arquivos locais aos downloads (md5 do Humble)
               --export <arquivo>  exporta a biblioteca em CSV (re-importável)
@@ -73,6 +74,24 @@ struct HumbleBundleSearchApp: App {
                 _ = RunLoop.current.run(mode: .default,
                                         before: Date(timeIntervalSinceNow: 0.05))
             }
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--repair") {
+            let sema = DispatchSemaphore(value: 0)
+            Task.detached {
+                do {
+                    let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
+                    let bad = try await db.quarantineMismatchedEditions()
+                    for b in bad {
+                        print("repair: '\(b.item.prefix(60))' <- era '\(b.work.prefix(60))'")
+                    }
+                    print("repair: \(bad.count) itens devolvidos pra fila")
+                } catch {
+                    print("repair failed: \(error)")
+                }
+                sema.signal()
+            }
+            sema.wait()
             exit(0)
         }
         if CommandLine.arguments.contains("--enrich") {
