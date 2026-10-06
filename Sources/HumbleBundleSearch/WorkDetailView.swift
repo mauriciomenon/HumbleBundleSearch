@@ -11,6 +11,8 @@ struct WorkDetailView: View {
     @State private var mergeTarget: Int64 = 0
     @State private var moveCopy: CopyRow?
     @State private var moveSearch = ""
+    @State private var editTitle = ""
+    @State private var editAuthors = ""
 
     /// Cópias agrupadas por edição, na ordem em que aparecem.
     private var groupedCopies: [(Int64, String, [CopyRow])] {
@@ -61,6 +63,29 @@ struct WorkDetailView: View {
                 }
                 if let b = work.bundles {
                     Text(b).font(.caption).foregroundStyle(.secondary)
+                }
+
+                SectionCard(title: "Editar obra", icon: "pencil") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField("Título", text: $editTitle)
+                            .textFieldStyle(.roundedBorder)
+                        HStack {
+                            TextField("Autores (separados por ;)", text: $editAuthors)
+                                .textFieldStyle(.roundedBorder)
+                            Button("Salvar") {
+                                Task {
+                                    await model.updateWork(
+                                        work.id, title: editTitle,
+                                        authors: editAuthors
+                                            .split(separator: ";")
+                                            .map(String.init))
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Palette.accent)
+                            .disabled(editTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    }
                 }
 
                 SectionCard(title: "Coleção / série", icon: "books.vertical") {
@@ -151,6 +176,13 @@ struct WorkDetailView: View {
         .task(id: model.dataVersion) {
             copies = (try? await model.db?.copiesOfWork(work.id)) ?? []
             if seriesName.isEmpty { seriesName = work.series ?? "" }
+            if editTitle.isEmpty {
+                editTitle = work.title
+                // authors vêm do GROUP_CONCAT em ", " — converte pra "; "
+                editAuthors = (work.authors ?? "")
+                    .components(separatedBy: ", ")
+                    .joined(separator: "; ")
+            }
         }
     }
 }

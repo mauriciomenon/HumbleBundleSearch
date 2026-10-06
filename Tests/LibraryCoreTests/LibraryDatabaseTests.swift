@@ -570,3 +570,22 @@ import Testing
     #expect(works[0].title == "Obra Certa")
     #expect(works[0].copies == 2)
 }
+
+@Test func updateWorkEditsTitleAndAuthors() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+
+    var item = Item(purchaseId: p, remoteName: "Titulo Errdo", machineName: "x")
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft(); d.title = "Titulo Errdo"; d.authors = ["Autor A", "Autor B"]
+    try await lib.apply(d, to: item)
+    let wid = try await lib.workRows()[0].id
+
+    try await lib.updateWork(wid, title: "Título Certo",
+                             authors: ["Autor C", "Autor D"])
+
+    let w = try await lib.workRows()[0]
+    #expect(w.title == "Título Certo")
+    #expect(w.authors == "Autor C, Autor D")
+}

@@ -153,6 +153,29 @@ extension LibraryDatabase {
         try rebuildFTS()
     }
 
+    /// Edita título e autores de uma obra — correção manual de dedup.
+    /// Autores vazios na lista limpam os vínculos; título vazio é ignorado.
+    public func updateWork(_ id: Int64, title: String, authors: [String]) throws {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        try db.write { d in
+            if !t.isEmpty {
+                try d.execute(sql: "UPDATE works SET title=? WHERE id=?",
+                              arguments: [t, id])
+            }
+            try d.execute(sql: """
+                DELETE FROM work_authors WHERE work_id=? AND role='author'
+                """, arguments: [id])
+        }
+        for (i, name) in authors
+            .map({ $0.trimmingCharacters(in: .whitespaces) })
+            .filter({ !$0.isEmpty }).enumerated() {
+            try linkWorkAuthor(workId: id,
+                               authorId: try upsertAuthor(name: name),
+                               position: i)
+        }
+        try rebuildFTS()
+    }
+
     /// Define coleção/série de uma obra; nome vazio remove todas.
     public func assignSeries(workId: Int64, name: String, volume: String? = nil) throws {
         try db.write { d in

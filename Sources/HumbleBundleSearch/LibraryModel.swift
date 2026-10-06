@@ -219,6 +219,13 @@ final class LibraryModel {
         } catch { alertMessage = "Apagar falhou: \(error.localizedDescription)" }
     }
 
+    func updateWork(_ id: Int64, title: String, authors: [String]) async {
+        do {
+            try await db?.updateWork(id, title: title, authors: authors)
+            await load()
+        } catch { alertMessage = "Editar falhou: \(error.localizedDescription)" }
+    }
+
     func moveItem(_ itemId: Int64, toWork workId: Int64) async {
         do {
             try await db?.moveItemToWork(itemId, workId: workId)
