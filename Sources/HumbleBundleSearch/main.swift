@@ -3,8 +3,30 @@ import Foundation
 import SwiftUI
 import LibraryCore
 
+/// Reabre a janela principal no clique no Dock depois de fechada.
+/// (WindowGroup não recria janela sozinho — sem isso o app fica
+/// rodando invisível, "recolheu e nunca mais abriu".)
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var reopenMainWindow: (() -> Void)?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication,
+                                       hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            if let reopen = reopenMainWindow {
+                reopen()
+            } else {
+                sender.windows.forEach { $0.makeKeyAndOrderFront(nil) }
+            }
+        }
+        return true
+    }
+}
+
 @main
 struct HumbleBundleSearchApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
+
     init() {
         if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
             print("""
@@ -155,10 +177,11 @@ struct HumbleBundleSearchApp: App {
     @AppStorage("appearance") private var appearance = 0
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             LibraryView(model: model)
                 .frame(minWidth: 900, minHeight: 560)
                 .task {
+                    appDelegate.reopenMainWindow = { openWindow(id: "main") }
                     await model.load()
                     // frame restaurado pode ficar fora da tela (monitor desconectado) — recentraliza
                     for w in NSApp.windows
