@@ -519,3 +519,30 @@ import Testing
     #expect(works[0].title == "Shared Book")
     #expect(works[0].copies == 1)
 }
+
+@Test func deleteItemPrunesOrphanEdition() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+
+    var solo = Item(purchaseId: p, remoteName: "Solo Book", machineName: "solo")
+    solo.id = try await lib.upsertItem(solo)
+    var d1 = EditionDraft(); d1.title = "Solo Book"
+    try await lib.apply(d1, to: solo)
+
+    var shared = Item(purchaseId: p, remoteName: "Shared Book", machineName: "sh")
+    shared.id = try await lib.upsertItem(shared)
+    var d2 = EditionDraft(); d2.title = "Shared Book"
+    try await lib.apply(d2, to: shared)
+
+    // apagar o solo remove edição e obra órfãs
+    try await lib.deleteItem(try #require(solo.id))
+    var works = try await lib.workRows()
+    #expect(works.map(\.title) == ["Shared Book"])
+
+    // apagar a última cópia remove a obra também
+    try await lib.deleteItem(try #require(shared.id))
+    works = try await lib.workRows()
+    #expect(works.isEmpty)
+    #expect(try await lib.items(purchaseId: p).isEmpty)
+}

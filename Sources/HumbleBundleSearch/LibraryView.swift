@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var selectedWork: Int64?
     @State private var showImporter = false
     @State private var deleteConfirm: PurchaseRow?
+    @State private var deleteItemConfirm: ItemRow?
 
     var body: some View {
         Group {
@@ -230,6 +231,22 @@ struct LibraryView: View {
             Text("Remove a compra, seus itens e arquivos da biblioteca. "
                  + "Edições compartilhadas com outras compras são preservadas.")
         }
+        .confirmationDialog("Apagar \"\(deleteItemConfirm?.displayTitle ?? "")\"?",
+                            isPresented: Binding(
+                                get: { deleteItemConfirm != nil },
+                                set: { if !$0 { deleteItemConfirm = nil } }),
+                            titleVisibility: .visible) {
+            Button("Apagar item", role: .destructive) {
+                if let r = deleteItemConfirm {
+                    if selectedItem == r.id { selectedItem = nil }
+                    Task { await model.deleteItem(r.id) }
+                }
+            }
+            Button("Cancelar", role: .cancel) { deleteItemConfirm = nil }
+        } message: {
+            Text("Remove o item e seus arquivos da biblioteca. "
+                 + "A edição só some se nenhuma outra cópia a usar.")
+        }
     }
 
     @ViewBuilder
@@ -248,6 +265,13 @@ struct LibraryView: View {
         } else {
             List(model.items, selection: $selectedItem) { row in
                 ItemRowView(row: row)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            deleteItemConfirm = row
+                        } label: {
+                            Label("Apagar item", systemImage: "trash")
+                        }
+                    }
             }
             .navigationSplitViewColumnWidth(min: 360, ideal: 480)
             .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")

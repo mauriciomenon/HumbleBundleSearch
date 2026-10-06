@@ -22,6 +22,9 @@ public struct CopyRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var bundle: String
     public var purchasedAt: String?
     public var editionId: Int64?
+    public var publisher: String?
+    public var isbn13: String?
+    public var pubDate: String?
 }
 
 extension LibraryDatabase {
@@ -57,7 +60,8 @@ extension LibraryDatabase {
         try db.read { d in
             try CopyRow.fetchAll(d, sql: """
                 SELECT i.id, i.remote_name, i.edition_id,
-                       p.title AS bundle, p.purchased_at
+                       p.title AS bundle, p.purchased_at,
+                       e.publisher, e.isbn13, e.pub_date
                 FROM items i
                 JOIN editions e ON e.id = i.edition_id
                 JOIN purchases p ON p.id = i.purchase_id

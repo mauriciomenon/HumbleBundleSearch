@@ -10,6 +10,27 @@ struct WorkDetailView: View {
     @State private var seriesVolume = ""
     @State private var mergeTarget: Int64 = 0
 
+    /// Cópias agrupadas por edição, na ordem em que aparecem.
+    private var groupedCopies: [(Int64, String, [CopyRow])] {
+        var order: [Int64] = []
+        var map: [Int64: [CopyRow]] = [:]
+        for c in copies {
+            let k = c.editionId ?? 0
+            if map[k] == nil { order.append(k) }
+            map[k, default: []].append(c)
+        }
+        return order.map { k in
+            let group = map[k] ?? []
+            let first = group[0]
+            let label = [
+                first.publisher.map(canonicalPublisher),
+                first.pubDate.flatMap { Int($0.prefix(4)).map(String.init) },
+                first.isbn13.map { "ISBN \($0)" },
+            ].compactMap { $0 }.joined(separator: " · ")
+            return (k, label, group)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -60,30 +81,38 @@ struct WorkDetailView: View {
                 }
 
                 SectionCard(title: "Cópias", icon: "square.on.square") {
-                    ForEach(copies) { c in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.remoteName).font(.callout.weight(.medium))
-                                Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if let onOpenItem {
-                                Button {
-                                    onOpenItem(c.id)
-                                } label: {
-                                    Image(systemName: "arrow.right.circle")
+                    ForEach(groupedCopies, id: \.0) { (_, label, group) in
+                        if !label.isEmpty || groupedCopies.count > 1 {
+                            Text(label.isEmpty ? "Edição sem metadados" : label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 6)
+                        }
+                        ForEach(group) { c in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.remoteName).font(.callout.weight(.medium))
+                                    Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let onOpenItem {
+                                    Button {
+                                        onOpenItem(c.id)
+                                    } label: {
+                                        Image(systemName: "arrow.right.circle")
+                                    }
+                                    .controlSize(.small)
+                                    .help("Abre esta cópia na lista de livros")
+                                }
+                                Button("Desvincular") {
+                                    Task { await model.unlinkItem(c.id) }
                                 }
                                 .controlSize(.small)
-                                .help("Abre esta cópia na lista de livros")
+                                .help("Tira a cópia da edição — volta para a fila de enriquecimento")
                             }
-                            Button("Desvincular") {
-                                Task { await model.unlinkItem(c.id) }
-                            }
-                            .controlSize(.small)
-                            .help("Tira a cópia da edição — volta para a fila de enriquecimento")
+                            if c.id != group.last?.id { Divider() }
                         }
-                        if c.id != copies.last?.id { Divider() }
                     }
                 }
 

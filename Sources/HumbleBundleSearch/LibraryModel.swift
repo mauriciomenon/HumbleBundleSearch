@@ -203,6 +203,13 @@ final class LibraryModel {
         }
     }
 
+    func deleteItem(_ id: Int64) async {
+        do {
+            try await db?.deleteItem(id)
+            await load()
+        } catch { alertMessage = "Apagar falhou: \(error.localizedDescription)" }
+    }
+
     func deletePurchase(_ id: Int64) async {
         do {
             try await db?.deletePurchase(id)

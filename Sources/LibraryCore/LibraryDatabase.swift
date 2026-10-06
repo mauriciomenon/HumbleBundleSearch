@@ -282,19 +282,32 @@ public actor LibraryDatabase {
         }
     }
 
-    /// Apaga uma compra: itens e downloads caem em cascata; depois poda
-    /// edições sem nenhum item e obras sem edição (uma edição dividida
-    /// por itens de outras compras é preservada).
+    /// Poda edições sem nenhum item e obras sem edição. Uma edição
+    /// dividida por itens de outras compras é preservada.
+    private func pruneOrphans(_ d: Database) throws {
+        try d.execute(sql: """
+            DELETE FROM editions WHERE id NOT IN
+                (SELECT DISTINCT edition_id FROM items WHERE edition_id IS NOT NULL)
+            """)
+        try d.execute(sql: """
+            DELETE FROM works WHERE id NOT IN (SELECT DISTINCT work_id FROM editions)
+            """)
+    }
+
+    /// Apaga uma compra: itens e downloads caem em cascata; depois poda órfãos.
     public func deletePurchase(_ id: Int64) throws {
         try db.write { d in
             try d.execute(sql: "DELETE FROM purchases WHERE id=?", arguments: [id])
-            try d.execute(sql: """
-                DELETE FROM editions WHERE id NOT IN
-                    (SELECT DISTINCT edition_id FROM items WHERE edition_id IS NOT NULL)
-                """)
-            try d.execute(sql: """
-                DELETE FROM works WHERE id NOT IN (SELECT DISTINCT work_id FROM editions)
-                """)
+            try pruneOrphans(d)
+        }
+        try rebuildFTS()
+    }
+
+    /// Apaga um item: downloads caem em cascata; depois poda órfãos.
+    public func deleteItem(_ id: Int64) throws {
+        try db.write { d in
+            try d.execute(sql: "DELETE FROM items WHERE id=?", arguments: [id])
+            try pruneOrphans(d)
         }
         try rebuildFTS()
     }
