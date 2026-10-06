@@ -335,14 +335,26 @@ extension LibraryDatabase {
             }
         }
         guard let draft else { return false }
+        // durante os awaits de rede o usuário pode ter movido/desvinculado
+        // o item — aborta em vez de desfazer a correção manual
+        let cur = try await db.read { try Item.fetchOne($0, key: itemId) }
+        guard cur?.editionId == item.editionId else { return false }
         try apply(draft, to: item)
         try await db.write { d in
-            // casou com a própria esquelética (mesmo ISBN)? desmarca
+            // casou com a própria esquelética (mesmo ISBN)? preenche os
+            // campos que faltam e desmarca — senão fica "resolvida" sem dados
             try d.execute(sql: """
-                UPDATE editions
-                SET extras=json_remove(COALESCE(extras,'{}'),'$.skeleton')
+                UPDATE editions SET
+                  isbn13=COALESCE(NULLIF(isbn13,''),?),
+                  isbn10=COALESCE(NULLIF(isbn10,''),?),
+                  publisher=COALESCE(NULLIF(publisher,''),?),
+                  pub_date=COALESCE(NULLIF(pub_date,''),?),
+                  pages=COALESCE(pages,?),
+                  place=COALESCE(NULLIF(place,''),?),
+                  extras=json_remove(COALESCE(extras,'{}'),'$.skeleton')
                 WHERE id=(SELECT edition_id FROM items WHERE id=?)
-                """, arguments: [itemId])
+                """, arguments: [draft.isbn13, draft.isbn10, draft.publisher,
+                               draft.pubDate, draft.pages, draft.place, itemId])
             try Self.pruneOrphans(d)
         }
         try rebuildFTS()
@@ -523,7 +535,12 @@ extension LibraryDatabase {
                     }
                 }
                 if let d = draft {
-                    try await db.write { db in
+                    let did = try await db.write { db -> Bool in
+                        // edicao pode ter sido podada (item/compra apagado)
+                        // durante o await de rede — pula em vez de crashar
+                        guard let workId = try Int64.fetchOne(db, sql:
+                            "SELECT work_id FROM editions WHERE id=?",
+                            arguments: [e.id]) else { return false }
                         try db.execute(sql: """
                             UPDATE editions SET
                               isbn13=COALESCE(NULLIF(isbn13,''),?),
@@ -536,9 +553,6 @@ extension LibraryDatabase {
                             WHERE id=?
                             """, arguments: [d.isbn13, d.isbn10, d.publisher,
                                            d.pubDate, d.pages, d.place, e.id])
-                        let workId = try Int64.fetchOne(db, sql:
-                            "SELECT work_id FROM editions WHERE id=?",
-                            arguments: [e.id])!
                         for (i, name) in d.authors.enumerated() {
                             try db.execute(sql:
                                 "INSERT OR IGNORE INTO authors(name) VALUES(?)",
@@ -553,10 +567,13 @@ extension LibraryDatabase {
                                 DO UPDATE SET position=excluded.position
                                 """, arguments: [workId, aid, i])
                         }
+                        return true
                     }
-                    try mergeEditionData(e.id, cover: d.cover, toc: d.toc,
-                                         place: d.place)
-                    upgraded += 1
+                    if did {
+                        try mergeEditionData(e.id, cover: d.cover, toc: d.toc,
+                                             place: d.place)
+                        upgraded += 1
+                    }
                 }
                 try? await Task.sleep(for: .milliseconds(300))
             }
@@ -643,7 +660,8 @@ extension LibraryDatabase {
         ])).flatMap { String(data: $0, encoding: .utf8) }
         let eid: Int64
         if let existing = try editionId(workId: workId, isbn13: d.isbn13, isbn10: d.isbn10,
-                                        publisher: d.publisher, pubDate: d.pubDate) {
+                                        publisher: d.publisher, pubDate: d.pubDate,
+                                        kind: kind) {
             eid = existing
             // edição já existia — aproveita pra preencher capa/toc/lugar ausentes
             try mergeEditionData(eid, cover: d.cover, toc: d.toc, place: d.place)
@@ -693,8 +711,11 @@ extension LibraryDatabase {
     }
 
     /// Dedup de edição: ISBN vence; sem ISBN, casa (work, editora, data).
+    /// kind='print' so casa edicao fisica — livro de papel nao vira copia da
+    /// edicao digital; 'digital' casa qualquer coisa (nao fragmenta enrich).
     func editionId(workId: Int64, isbn13: String?, isbn10: String?,
-                   publisher: String?, pubDate: String?) throws -> Int64? {
+                   publisher: String?, pubDate: String?,
+                   kind: String = "digital") throws -> Int64? {
         try db.read { d in
             if isbn13 != nil || isbn10 != nil {
                 return try Int64.fetchOne(d, sql: """
@@ -705,8 +726,9 @@ extension LibraryDatabase {
                 SELECT id FROM editions WHERE work_id=?
                   AND COALESCE(publisher,'')=COALESCE(?,'')
                   AND COALESCE(pub_date,'')=COALESCE(?,'')
+                  AND (? != 'print' OR COALESCE(kind,'') = 'print')
                 LIMIT 1
-                """, arguments: [workId, publisher, pubDate])
+                """, arguments: [workId, publisher, pubDate, kind])
         }
     }
 

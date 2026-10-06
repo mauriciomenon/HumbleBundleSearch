@@ -46,10 +46,6 @@ struct LibraryView: View {
                 }
             }
         }
-        .onChange(of: model.selection) {
-            selectedItems = []
-            selectedWorks = []
-        }
         .task(id: model.filterKey) {
             await model.reloadItems()
         }
@@ -378,6 +374,7 @@ struct LibraryView: View {
                     model.selection = .all
                     selectedItems = [itemId]
                 }
+                .id(w.id) // @State de edicao nao pode vazar pra outra obra
             } else {
                 ContentUnavailableView("Selecione uma obra",
                                        systemImage: "square.on.square")

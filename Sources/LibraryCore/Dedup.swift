@@ -69,7 +69,8 @@ extension LibraryDatabase {
                 args.append(format)
             }
             if let publisher {
-                conds.append("json_extract(i.extras,'$.payee') = ?")
+                // mesmo COALESCE do SELECT — senao editora corrigida "some" do filtro
+                conds.append("COALESCE(e.publisher, json_extract(i.extras,'$.payee')) = ?")
                 args.append(publisher)
             }
             if let year {

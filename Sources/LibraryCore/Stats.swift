@@ -32,7 +32,8 @@ extension LibraryDatabase {
                 GROUP BY label ORDER BY label
                 """)
             s.spendPerYear = try StatPoint.fetchAll(d, sql: """
-                SELECT substr(purchased_at,1,4) AS label, SUM(total_cents)/100.0 AS value
+                SELECT substr(purchased_at,1,4) AS label,
+                       COALESCE(SUM(total_cents),0)/100.0 AS value
                 FROM purchases WHERE purchased_at IS NOT NULL
                 GROUP BY label ORDER BY label
                 """)
