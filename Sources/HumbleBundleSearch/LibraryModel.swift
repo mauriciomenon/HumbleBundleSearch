@@ -248,21 +248,38 @@ final class LibraryModel {
         }
     }
 
+    /// Task do enriquecimento em lote — a status bar oferece Cancelar.
+    var enrichTask: Task<Void, Never>?
+
+    /// Enriquece a fila inteira de pendentes (sem edição ou esqueléticas).
+    func enrichPending() {
+        enrichTask = Task {
+            let ids = (try? await db?.pendingItemIds()) ?? []
+            await enrichItems(Set(ids))
+        }
+    }
+
     /// Re-enriquece os itens selecionados que ainda são pendentes.
+    /// FTS e capas são refeitos uma vez no fim — não a cada item.
     func enrichItems(_ ids: Set<Int64>) async {
         isBusy = true
         var ok = 0, n = 0
-        for id in ids {
+        for id in ids.sorted() {
+            if Task.isCancelled { break }
             n += 1
             enrichProgress = "Enriquecendo \(n)/\(ids.count)…"
-            if (try? await db?.enrichItem(id)) == true { ok += 1 }
+            if (try? await db?.enrichItemCore(id)) == true { ok += 1 }
+            try? await Task.sleep(for: .milliseconds(300)) // educado com a API
         }
         enrichProgress = nil
+        try? await db?.rebuildFTS()
+        _ = await db?.prefetchCovers()
         await load()
         isBusy = false
+        let done = Task.isCancelled ? " (cancelado)" : ""
         alertMessage = ok == 0
-            ? "Sem resultados — as fontes externas não indexaram estes títulos."
-            : "Enriquecimento: \(ok)/\(ids.count) itens atualizados."
+            ? "Sem resultados\(done) — as fontes externas não indexaram estes títulos."
+            : "Enriquecimento: \(ok)/\(n) itens atualizados\(done)."
     }
 
     func setCover(_ editionId: Int64, imageData: Data) async {

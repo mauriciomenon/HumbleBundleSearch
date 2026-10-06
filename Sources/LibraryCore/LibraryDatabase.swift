@@ -434,6 +434,19 @@ public actor LibraryDatabase {
         }
     }
 
+    /// Ids dos itens pendentes de metadados (sem edição ou esquelética).
+    public func pendingItemIds() throws -> [Int64] {
+        try db.read { d in
+            try Int64.fetchAll(d, sql: """
+                SELECT i.id FROM items i
+                LEFT JOIN editions e ON e.id = i.edition_id
+                WHERE i.edition_id IS NULL
+                   OR json_extract(e.extras,'$.skeleton') = 1
+                ORDER BY i.id
+                """)
+        }
+    }
+
     /// Quantos itens ainda faltam metadados (sem edição ou esquelética).
     public func pendingCount() throws -> Int {
         try db.read { d in

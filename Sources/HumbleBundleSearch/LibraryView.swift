@@ -66,6 +66,12 @@ struct LibraryView: View {
                            + (model.pendingCount > 0
                               ? " (\(model.pendingCount))" : ""),
                            isOn: $model.pendingOnly)
+                    if model.pendingCount > 0 {
+                        Button("Enriquecer pendentes (\(model.pendingCount))…") {
+                            model.enrichPending()
+                        }
+                        .disabled(model.isBusy)
+                    }
                     Toggle("Só obras duplicadas", isOn: $model.dupOnly)
                     Divider()
                     Picker("Formato", selection: $model.formatFilter) {
@@ -147,6 +153,9 @@ struct LibraryView: View {
                         ProgressView().controlSize(.small)
                         if let p = model.enrichProgress {
                             Text(p).font(.caption).foregroundStyle(.secondary)
+                            Button("Cancelar") { model.enrichTask?.cancel() }
+                                .buttonStyle(.plain).font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -341,7 +350,9 @@ struct LibraryView: View {
                             .map(\.id)
                         if !retryable.isEmpty {
                             Button {
-                                Task { await model.enrichItems(Set(retryable)) }
+                                model.enrichTask = Task {
+                                    await model.enrichItems(Set(retryable))
+                                }
                             } label: {
                                 Label(retryable.count > 1
                                       ? "Tentar enriquecer \(retryable.count) itens"

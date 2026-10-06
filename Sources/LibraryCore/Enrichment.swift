@@ -316,6 +316,29 @@ extension LibraryDatabase {
             return try await OpenLibrary.searchISBN(isbn)
         }
     ) async throws -> Bool {
+        let ok = try await enrichItemCore(itemId, fetch: fetch,
+                                          isbnFetch: isbnFetch)
+        if ok {
+            try rebuildFTS()
+            _ = await prefetchCovers()
+        }
+        return ok
+    }
+
+    /// Núcleo do re-enriquecimento sem rebuild de FTS nem prefetch — pra laços
+    /// em lote (o chamador reconstrói o índice e baixa capas uma vez no fim).
+    @discardableResult
+    public func enrichItemCore(
+        _ itemId: Int64,
+        fetch: @Sendable (String) async throws -> EditionDraft? = { t in
+            if let d = try? await GoogleBooks.fetch(title: t) { return d }
+            return try await OpenLibrary.search(title: t)
+        },
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
+            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
+            return try await OpenLibrary.searchISBN(isbn)
+        }
+    ) async throws -> Bool {
         guard let item = try await db.read({ d in
             try Item.fetchOne(d, key: itemId)
         }) else { return false }
@@ -357,8 +380,6 @@ extension LibraryDatabase {
                                draft.pubDate, draft.pages, draft.place, itemId])
             try Self.pruneOrphans(d)
         }
-        try rebuildFTS()
-        _ = await prefetchCovers()
         return true
     }
 
