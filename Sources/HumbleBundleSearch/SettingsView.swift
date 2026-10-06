@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var saved = false
     @State private var agentOn = SyncAgent.installed
     @State private var agentError: String?
+    @State private var gbKey = ""
+    @State private var gbKeySaved = false
 
     var body: some View {
         Form {
@@ -51,6 +53,31 @@ struct SettingsView: View {
                      + "Se expirar, re-captura automática no próximo login Safari.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Google Books") {
+                SecureField("Chave de API (opcional)", text: $gbKey)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Button("Salvar chave") {
+                        Keychain.set(gbKey, account: "google_books_key")
+                        gbKeySaved = true
+                    }
+                    .disabled(gbKey.isEmpty)
+                    if gbKeySaved { Text("salvo").foregroundStyle(.secondary) }
+                    Spacer()
+                    if Keychain.get(account: "google_books_key") != nil {
+                        Button("Apagar chave", role: .destructive) {
+                            Keychain.set("", account: "google_books_key")
+                            gbKey = ""
+                        }
+                    }
+                }
+                Text("O Google zerou a quota de chamadas sem chave — sem ela "
+                     + "o enriquecimento depende só do OpenLibrary. Crie uma "
+                     + "grátis no Google Cloud (API Books, ~1000 req/dia). "
+                     + "No agente diário funciona pela variável "
+                     + "GOOGLE_BOOKS_API_KEY.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Sincronização automática") {
                 Toggle("Sync + enriquecimento diários (09:00)", isOn: $agentOn)
                     .onChange(of: agentOn) { _, on in
@@ -89,7 +116,10 @@ struct SettingsView: View {
         }
         .padding()
         .frame(width: 460)
-        .onAppear { cookie = Keychain.get(account: "humble_session") ?? "" }
+        .onAppear {
+            cookie = Keychain.get(account: "humble_session") ?? ""
+            gbKey = Keychain.get(account: "google_books_key") ?? ""
+        }
     }
 
     private func pickFolder() {

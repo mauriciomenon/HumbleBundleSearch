@@ -142,6 +142,19 @@ public enum GoogleBooks {
         }
     }
 
+    /// Chave de API opcional — o Google zerou a quota diária do projeto
+    /// anônimo compartilhado (ErroInfo: quota_limit_value=0 em
+    /// projects/624717413613, não é por IP nem reseta). Com uma chave de
+    /// projeto próprio (grátis, ~1000 req/dia) a API volta a responder.
+    /// Lê env GOOGLE_BOOKS_API_KEY (CLI/launchd) e o Keychain (app/Ajustes).
+    public static var apiKey: String? {
+        if let k = ProcessInfo.processInfo.environment["GOOGLE_BOOKS_API_KEY"],
+           !k.isEmpty { return k }
+        if let k = Keychain.get(account: "google_books_key"),
+           !k.isEmpty { return k }
+        return nil
+    }
+
     private static func fetchQuery(
         _ q: String,
         match: (Response.Entry.Volume) -> Bool
@@ -151,6 +164,9 @@ public enum GoogleBooks {
             URLQueryItem(name: "q", value: q),
             URLQueryItem(name: "maxResults", value: "5"),
         ]
+        if let key = apiKey {
+            c.queryItems?.append(URLQueryItem(name: "key", value: key))
+        }
         let (data, _) = try await URLSession.shared.data(from: c.url!)
         let resp = try JSONDecoder().decode(Response.self, from: data)
         for entry in resp.items ?? [] {
@@ -1236,6 +1252,17 @@ extension LibraryDatabase {
             try mergeEditionData(id, cover: nil, toc: olData.toc,
                                  place: olData.place)
         }
+        // a busca OL indexa first_publish_year (ano da OBRA) como data da
+        // edição; quando o registro de edição traz publish_date real, ele
+        // prevalece — mas só sobre ano solto, nunca sobre data completa.
+        if let pd = olData?.pubDate {
+            try await db.write { db in
+                try db.execute(sql: """
+                    UPDATE editions SET pub_date = ? WHERE id = ?
+                    AND (pub_date IS NULL OR length(pub_date) <= 4)
+                    """, arguments: [pd, id])
+            }
+        }
         return (wroteDesc, olData != nil)
     }
 
@@ -1343,6 +1370,9 @@ public struct OpenLibraryData: Sendable {
     public var key: String?
     public var place: String?
     public var description: String?
+    /// publish_date do registro de EDIÇÃO — substitui o first_publish_year
+    /// (ano da obra) que a busca indexa como se fosse data da edição.
+    public var pubDate: String?
     public var subjects: [String] = []
     public var toc: [String] = []
 }
@@ -1430,6 +1460,16 @@ public enum OpenLibrary {
         out.key = obj["key"] as? String
         out.place = (obj["publish_places"] as? [[String: Any]])?.first?["name"] as? String
             ?? (obj["publish_place"] as? [String])?.first
+        // "May 8, 2018" / "2018" / "2018-05" — o filtro de ano usa os 4
+        // primeiros chars; datas com mês por extenso viram só o ano.
+        if let pd = obj["publish_date"] as? String {
+            if pd.hasPrefix("20") || pd.hasPrefix("19"), pd.count >= 4 {
+                out.pubDate = pd
+            } else if let r = pd.range(of: #"(19|20)\d{2}"#,
+                                       options: .regularExpression) {
+                out.pubDate = String(pd[r])
+            }
+        }
         // description pode ser string ou {"type":..., "value": "..."}
         if let s = obj["description"] as? String { out.description = s }
         else { out.description = (obj["description"] as? [String: Any])?["value"] as? String }

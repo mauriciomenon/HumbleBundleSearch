@@ -70,18 +70,23 @@ struct LibraryView: View {
         .toolbar {
             ToolbarItem {
                 Menu {
-                    Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
-                    Toggle("Só pendentes de metadados"
-                           + (model.pendingCount > 0
-                              ? " (\(model.pendingCount))" : ""),
-                           isOn: $model.pendingOnly)
-                    if model.pendingCount > 0 {
-                        Button("Enriquecer pendentes (\(model.pendingCount))…") {
-                            model.enrichPending()
+                    // toggles por modo — cada um só aparece onde é aplicado:
+                    // fuzzy/pendentes filtram itens, "duplicadas" filtra obras
+                    if case .works = model.selection {
+                        Toggle("Só obras duplicadas", isOn: $model.dupOnly)
+                    } else {
+                        Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
+                        Toggle("Só pendentes de metadados"
+                               + (model.pendingCount > 0
+                                  ? " (\(model.pendingCount))" : ""),
+                               isOn: $model.pendingOnly)
+                        if model.pendingCount > 0 {
+                            Button("Enriquecer pendentes (\(model.pendingCount))…") {
+                                model.enrichPending()
+                            }
+                            .disabled(model.isBusy)
                         }
-                        .disabled(model.isBusy)
                     }
-                    Toggle("Só obras duplicadas", isOn: $model.dupOnly)
                     Divider()
                     Picker("Formato", selection: $model.formatFilter) {
                         Text("Todos").tag(String?.none)
