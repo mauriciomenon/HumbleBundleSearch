@@ -118,7 +118,8 @@ struct WorkDetailView: View {
                                 .padding(.top, 6)
                         }
                         ForEach(group) { c in
-                            HStack {
+                            // ações ao topo — mesma régua do "⋯" dos cards
+                            HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(c.remoteName).font(uiStyle(.callout, weight: .medium))
                                     Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")

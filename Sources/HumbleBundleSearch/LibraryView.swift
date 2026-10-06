@@ -1078,7 +1078,9 @@ struct ItemDetailContent: View {
                 if !siblings.isEmpty {
                     SectionCard(title: "Outras cópias", icon: "square.on.square") {
                         ForEach(siblings) { c in
-                            HStack {
+                            // ações alinhadas ao topo da linha — mesma régua
+                            // do "⋯" dos cabeçalhos de card
+                            HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(c.remoteName).font(uiStyle(.callout, weight: .medium))
                                     Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
