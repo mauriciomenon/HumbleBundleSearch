@@ -536,6 +536,36 @@ struct PurchaseDetailContent: View {
                     }
                 }
             }
+            SectionCard(title: "Livros (\(items.count))", icon: "books.vertical") {
+                ForEach(items) { it in
+                    Button {
+                        onSelectItem?(it.id)
+                    } label: {
+                        HStack(spacing: 10) {
+                            CoverBadge(cover: it.cover.flatMap(URL.init(string:)),
+                                       format: it.formats?.split(separator: ",")
+                                           .first.map(String.init) ?? "book",
+                                       size: 36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(it.displayTitle ?? it.remoteName)
+                                    .font(.callout).lineLimit(1)
+                                if let a = it.authors {
+                                    Text(a).font(.caption)
+                                        .foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            ForEach(it.formats?.split(separator: ",")
+                                .map { String($0) } ?? [], id: \.self) {
+                                FormatChip(format: $0)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 2)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
