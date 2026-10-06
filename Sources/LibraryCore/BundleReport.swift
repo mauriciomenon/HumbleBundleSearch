@@ -31,10 +31,20 @@ public struct BundleReportRow: Sendable, Identifiable {
     public var ownedWorkIds: [Int64] = []
 }
 
+/// Resultado da pagina de bundle — distingue "sem itens porque e pagina
+/// nova em React" (vale renderizar) de "bundle encerrado" (sem grid).
+public struct BundlePage {
+    public let entries: [BundleEntry]
+    /// Bundle encerrado — o site substitui o grid por "bundle is over".
+    public let ended: Bool
+    /// "Aug 31, 2026 – Oct 5, 2026" quando a pagina informa o periodo.
+    public let liveRange: String?
+}
+
 /// Extrai títulos de páginas de bundle/loja.
 public enum BundleScraper {
-    /// Baixa a página e extrai títulos.
-    public static func fetch(_ url: URL) async throws -> [BundleEntry] {
+    /// Baixa a página, extrai títulos e detecta bundle encerrado.
+    public static func fetch(_ url: URL) async throws -> BundlePage {
         var req = URLRequest(url: url)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605.1.15 "
                      + "(KHTML, like Gecko) Version/18.0 Safari/605.1.15",
@@ -43,7 +53,29 @@ public enum BundleScraper {
         guard (resp as? HTTPURLResponse)?.statusCode == 200,
               let html = String(data: data, encoding: .utf8)
         else { throw ImportError.invalidExport }
-        return parse(html: html)
+        return BundlePage(entries: parse(html: html),
+                          ended: isEndedPage(html: html),
+                          liveRange: liveRange(html: html))
+    }
+
+    /// Pagina de bundle encerrado — "The bundle you're looking for is
+    /// over" + bloco overpage, sem grid de itens.
+    public static func isEndedPage(html: String) -> Bool {
+        html.contains("overpage")
+            || html.contains("looking for is over")
+    }
+
+    /// "was live from <strong>A</strong> to <strong>B</strong>" → "A – B".
+    static func liveRange(html: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern:
+                #"was live from\s*<strong>([^<]+)</strong>\s*to\s*<strong>([^<]+)</strong>"#),
+              let m = re.firstMatch(in: html, range: NSRange(
+                  html.startIndex..., in: html)),
+              let a = Range(m.range(at: 1), in: html),
+              let b = Range(m.range(at: 2), in: html)
+        else { return nil }
+        return htmlUnescape(String(html[a])) + " – "
+             + htmlUnescape(String(html[b]))
     }
 
     /// Extrai títulos do HTML. Ordem: JSON do Humble → JSON-LD → og:title.
@@ -52,11 +84,45 @@ public enum BundleScraper {
     public static func parse(html: String) -> [BundleEntry] {
         var out = humbleEntries(html: html) + ldJsonEntries(html: html)
         if out.isEmpty, let t = metaContent(html: html, property: "og:title") {
-            out = [BundleEntry(title: htmlUnescape(t))]
+            let title = htmlUnescape(t)
+            // og:title de pagina nova e o NOME DO BUNDLE, nao um livro —
+            // reportar 1 "titulo" inventado e pior que dizer que falhou
+            if !isBundleName(title) { out = [BundleEntry(title: title)] }
         }
-        // dedup por título normalizado
+        // dedup por título normalizado + filtro de lixo (caridade/nav)
         var seen = Set<String>()
-        return out.filter { seen.insert(LibraryDatabase.normalizeTitle($0.title)).inserted }
+        return out.filter {
+            !isJunk($0.title)
+                && seen.insert(LibraryDatabase.normalizeTitle($0.title)).inserted
+        }
+    }
+
+    /// og:title tipo "Humble Tech Book Bundle: X" — nome do bundle,
+    /// nao de um livro.
+    public static func isBundleName(_ s: String) -> Bool {
+        let n = LibraryDatabase.normalizeTitle(s)
+        return n.contains("bundle") || n.contains("humble")
+    }
+
+    /// Caridades e ruido de navegacao que entram como "item" do bundle
+    /// (tier_item_data inclui a entidade beneficiada) — nao sao livros.
+    private static let junkNeedles = [
+        "codeforamerica", "feedingamerica", "americanredcross",
+        "childsplay", "wikimedia", "gamesaid", "charitywater",
+        "makeawish", "directrelief", "specialeffect", "roomtoread",
+        "bookaid", "worldreader", "united24", "girlswrite", "razom",
+        "savethechildren", "doctorswithoutborders", "medecinssansfrontieres",
+        "internationalrescue", "soschildren", "globalgiving", "careorg",
+        "foodbank", "girlswhocode", "electronicfrontier", "civilliberties",
+        "stopaapi", "unicef", "unhcr", "worldcentralkitchen",
+    ]
+
+    /// True se o "titulo" e caridade/ruido conhecido ou curto demais
+    /// pra ser livro — usado no parse e na saida do render JS.
+    public static func isJunk(_ title: String) -> Bool {
+        let n = LibraryDatabase.normalizeTitle(title)
+        if n.count < 6 { return true }
+        return junkNeedles.contains { n.contains($0) }
     }
 
     // MARK: extratores

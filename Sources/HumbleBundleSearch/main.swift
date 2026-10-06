@@ -5,7 +5,10 @@ import LibraryCore
 
 /// Exit code mutável compartilhado com a Task.detached do CLI — o
 /// semáforo garante a leitura só depois do signal.
-private final class ExitBox: @unchecked Sendable { var code: Int32 = 0 }
+private final class ExitBox: @unchecked Sendable {
+    var code: Int32 = 0
+    var done = false
+}
 
 /// Reabre a janela principal no clique no Dock depois de fechada.
 /// (WindowGroup não recria janela sozinho — sem isso o app fica
@@ -126,7 +129,19 @@ struct HumbleBundleSearchApp: App {
             let box = ExitBox()
             Task.detached {
                 do {
-                    let entries = try await BundleScraper.fetch(url)
+                    let page = try await BundleScraper.fetch(url)
+                    var entries = page.entries
+                    if page.ended {
+                        print("bundle encerrado"
+                              + (page.liveRange.map { " (ativo de \($0))" } ?? ""))
+                        box.done = true; sema.signal(); return
+                    }
+                    // pagina nova (React): itens so existem renderizados —
+                    // WKWebView escondido entrega o DOM montado
+                    if entries.count < 2 {
+                        let titles = await BundlePageRenderer.fetchTitles(url)
+                        entries = titles.map { BundleEntry(title: $0) }
+                    }
                     print("compare: \(entries.count) títulos na página")
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
                     for row in try await db.bundleReport(entries) {
@@ -145,7 +160,14 @@ struct HumbleBundleSearchApp: App {
                     print("compare failed: \(error)")
                     box.code = 1
                 }
+                box.done = true
                 sema.signal()
+            }
+            // WKWebView entrega callbacks na main queue — sema.wait() puro
+            // bloqueava a main e matava o render; RunLoop bombeia enquanto
+            // espera a task terminar
+            while !box.done {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
             }
             sema.wait()
             exit(box.code)

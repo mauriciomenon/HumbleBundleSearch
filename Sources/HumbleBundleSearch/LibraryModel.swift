@@ -291,7 +291,7 @@ final class LibraryModel {
         reportError = nil
         await withBusy("report") {
             do {
-                let entries: [BundleEntry]
+                var entries: [BundleEntry]
                 if !reportPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     entries = reportPaste
                         .split(separator: "\n")
@@ -299,7 +299,30 @@ final class LibraryModel {
                         .filter { !$0.isEmpty }
                         .map { BundleEntry(title: $0) }
                 } else if let url = URL(string: reportURL.trimmingCharacters(in: .whitespaces)) {
-                    entries = try await BundleScraper.fetch(url)
+                    let page = try await BundleScraper.fetch(url)
+                    entries = page.entries
+                    // bundle encerrado nao tem grid — diz isso em vez de
+                    // esperar 15s de render pra achar nada
+                    if page.ended {
+                        reportRows = []
+                        reportError = "Bundle encerrado"
+                            + (page.liveRange.map { " (ativo de \($0))." }
+                               ?? " — a página não lista mais os itens.")
+                        return
+                    }
+                    // pagina nova do Humble (React): HTML veio sem itens —
+                    // renderiza num WKWebView escondido e le o DOM
+                    if entries.count < 2 {
+                        let rendered = await BundlePageRenderer.fetchTitles(url)
+                        if !rendered.isEmpty {
+                            entries = rendered.map { BundleEntry(title: $0) }
+                        } else if entries.isEmpty {
+                            reportError = "A página não listou itens no "
+                                + "HTML nem renderizada — cole os títulos "
+                                + "abaixo, um por linha."
+                            return
+                        }
+                    }
                 } else {
                     reportError = "URL inválida"
                     return
