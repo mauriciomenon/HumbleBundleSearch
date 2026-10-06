@@ -38,19 +38,36 @@ public enum BookCoverExtractor {
         // e comum ("cover%20art.jpg") — unzip quer o nome literal
         let rel = coverRel.removingPercentEncoding ?? coverRel
         let dir = (opf as NSString).deletingLastPathComponent
-        let entry = dir.isEmpty ? rel : dir + "/" + rel
+        // href pode ter ".." ("../Images/cover.jpg") — unzip nao resolve
+        // segmentos, entao normaliza antes; o que escapar da raiz e lixo
+        let raw = dir.isEmpty ? rel : dir + "/" + rel
+        let entry = (raw as NSString).standardizingPath
+        guard !entry.hasPrefix("/"), !entry.hasPrefix("..") else { return nil }
         return unzipRead(path, entry)
+    }
+
+    /// Assinatura JPEG/PNG/GIF — extensão de zip não garante nada.
+    private static func isImage(_ d: Data) -> Bool {
+        d.count > 4 && (d.starts(with: [0xFF, 0xD8])
+            || d.starts(with: [0x89, 0x50, 0x4E, 0x47])
+            || d.starts(with: [0x47, 0x49, 0x46, 0x38]))
     }
 
     /// CBZ = zip com imagens em ordem — a primeira imagem e a capa.
     static func cbzCover(_ path: String) -> Data? {
         guard let list = unzipList(path) else { return nil }
         let imgs = list.filter {
-            let ext = ($0 as NSString).pathExtension.lowercased()
-            return ["jpg", "jpeg", "png", "webp"].contains(ext)
+            // __MACOSX/._*.jpg do zip do Finder ordena antes e nao e imagem
+            !$0.contains("__MACOSX/")
+                && !($0 as NSString).lastPathComponent.hasPrefix("._")
+                && ["jpg", "jpeg", "png", "webp"].contains(
+                    ($0 as NSString).pathExtension.lowercased())
         }.sorted()
-        guard let first = imgs.first else { return nil }
-        return unzipRead(path, first)
+        // confere a assinatura — extensao nao garante bytes de imagem
+        for img in imgs.prefix(5) {
+            if let d = unzipRead(path, img), isImage(d) { return d }
+        }
+        return nil
     }
 
     /// `unzip -Z1` lista entradas; `unzip -p` extrai pro stdout.
@@ -173,11 +190,6 @@ public enum BookCoverExtractor {
             guard offs[i] < end, end <= raw.count else { return nil }
             return raw.subdata(in: offs[i] ..< end)
         }
-        func isImage(_ d: Data) -> Bool {
-            d.count > 4 && (d.starts(with: [0xFF, 0xD8])
-                || d.starts(with: [0x89, 0x50, 0x4E, 0x47])
-                || d.starts(with: [0x47, 0x49, 0x46, 0x38]))
-        }
         guard let r0 = rec(0), r0.count > 132,
               r0[16 ..< 20].elementsEqual("MOBI".utf8) else { return nil }
         let firstImg = u32(r0, 108)
@@ -233,8 +245,12 @@ public enum BookCoverExtractor {
         let bounds = page.bounds(for: .mediaBox)
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let w: CGFloat = 900
+        // aspecto absurdo (media box estreita e alta) pedia bitmap
+        // gigante — teto de altura e de proporcao
+        let h = w * bounds.height / bounds.width
+        guard h <= w * 4 else { return nil }
         let img = page.thumbnail(of: CGSize(
-            width: w, height: w * bounds.height / bounds.width), for: .mediaBox)
+            width: w, height: min(h, 1600)), for: .mediaBox)
         return img.tiffRepresentation
             .flatMap { NSBitmapImageRep(data: $0) }?
             .representation(using: .png, properties: [:])

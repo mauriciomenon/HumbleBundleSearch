@@ -273,18 +273,29 @@ extension LibraryDatabase {
     /// Número da edição no título: "…, 2nd Edition", "Fourth Edition",
     /// "3rd ed." — pra comparar com a edição que já possuo.
     static func editionOrdinal(_ s: String) -> Int? {
-        if let m = s.range(of: #"(\d+)(st|nd|rd|th)"#,
-                           options: [.regularExpression, .caseInsensitive]),
+        // ordinal só conta no fim do título ou colado a "edition" —
+        // "3rd party…, 2nd Edition" pegava o primeiro numero que achava
+        if let m = s.range(
+            of: #"(\d+)(st|nd|rd|th)\s*(edition|ed\.?)?\s*\)?\s*$"#,
+            options: [.regularExpression, .caseInsensitive]),
            let digits = s[m].range(of: #"\d+"#, options: .regularExpression) {
             return Int(s[digits])
         }
+        if let m = s.range(
+            of: #"(\d+)(st|nd|rd|th)\s+edition"#,
+            options: [.regularExpression, .caseInsensitive]),
+           let digits = s[m].range(of: #"\d+"#, options: .regularExpression) {
+            return Int(s[digits])
+        }
+        // "Second Editorial"/"First Education" — \b exige fim de palavra
         let words = ["first": 1, "second": 2, "third": 3, "fourth": 4,
                      "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
                      "ninth": 9, "tenth": 10]
-        let low = s.lowercased()
-        for (w, n) in words where low.contains(w + " edition")
-                                   || low.contains(w + " ed") {
-            return n
+        if let m = s.range(
+            of: #"(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(edition|ed)\b"#,
+            options: [.regularExpression, .caseInsensitive]),
+           let w = words.first(where: { s[m].lowercased().hasPrefix($0.key) }) {
+            return w.value
         }
         return nil
     }

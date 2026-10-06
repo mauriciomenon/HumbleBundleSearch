@@ -427,6 +427,10 @@ final class LibraryModel {
                        ? " (\(r.netErrors) erros de rede — retentar depois)" : "")
                     + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
                 await load()
+            } catch is CancellationError {
+                // cancelar no meio: as mudancas ja commitadas valem —
+                // recarrega em vez de mostrar "falha" com dados velhos
+                await load()
             } catch {
                 alertTitle = "Falha no enriquecimento"
                 alertMessage = error.localizedDescription

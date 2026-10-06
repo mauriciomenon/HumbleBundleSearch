@@ -732,10 +732,15 @@ public actor LibraryDatabase {
         }
     }
 
+    /// O banner "sync parado" usa isso — um import CSV ou conferência
+    /// de pedido não provam que o agente diário está vivo, então não
+    /// contam como "última sync" pra efeito de staleness.
     public func lastSync() throws -> (source: String, finishedAt: String, purchasesSeen: Int)? {
         try db.read { d in
             try Row.fetchOne(d, sql: """
-                SELECT source, finished_at, purchases_seen FROM sync_runs ORDER BY id DESC LIMIT 1
+                SELECT source, finished_at, purchases_seen FROM sync_runs
+                WHERE source NOT IN ('csv', 'humble-order-check')
+                ORDER BY id DESC LIMIT 1
                 """).map { ($0["source"], $0["finished_at"], $0["purchases_seen"]) }
         }
     }

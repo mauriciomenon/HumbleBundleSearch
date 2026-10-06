@@ -49,10 +49,13 @@ struct SettingsView: View {
                 HStack {
                     Button("Salvar sessão") {
                         // "salvo" so se as DUAS gravacoes confirmaram —
-                        // o arquivo e o que o agente launchd le de fato
-                        saved = Keychain.set(cookie, account: "humble_session")
-                            && (try? SessionStore.save(cookie)) != nil
-                        onSessionSaved?()
+                        // o arquivo e o que o agente launchd le de fato.
+                        // && curto-circuito pulava o arquivo quando o
+                        // Keychain falhava (sessao ia pro limbo)
+                        let k = Keychain.set(cookie, account: "humble_session")
+                        let f = (try? SessionStore.save(cookie)) != nil
+                        saved = k && f
+                        if saved { onSessionSaved?() }
                     }
                     .disabled(cookie.isEmpty)
                     if saved { Text("salvo").foregroundStyle(.secondary) }

@@ -130,10 +130,13 @@ struct HumbleBundleSearchApp: App {
                     return
                 }
                 // pagina nova (React): itens so existem renderizados —
-                // WKWebView escondido entrega o DOM montado
+                // WKWebView escondido entrega o DOM montado. Renderer
+                // vazio nao descarta um entry raspado valido
                 if entries.count < 2 {
                     let titles = await BundlePageRenderer.fetchTitles(url)
-                    entries = titles.map { BundleEntry(title: $0) }
+                    if !titles.isEmpty {
+                        entries = titles.map { BundleEntry(title: $0) }
+                    }
                 }
                 print("compare: \(entries.count) títulos na página")
                 for row in try await db.bundleReport(entries) {

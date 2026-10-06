@@ -24,16 +24,22 @@ public enum SessionStore {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // nasce com 0600: write(atomically:) criava 0644 e o chmod
         // depois abria janela legivel — tmp com attrs + rename atomico
-        let tmp = dir.appendingPathComponent(".humble_session.tmp")
-        // tmp velho de crash: createFile falha sem truncar e o move
-        // instalaria conteudo/perm antigos como sessao nova
-        try? FileManager.default.removeItem(at: tmp)
+        // tmp unico: app e agente salvando juntos nao roubam o tmp
+        // um do outro; replaceItemAt e atomico — apagar o arquivo antes
+        // abria janela em que a sessao sumia se o move falhasse
+        let tmp = dir.appendingPathComponent(
+            ".humble_session-\(ProcessInfo.processInfo.globallyUniqueString)")
         guard FileManager.default.createFile(
             atPath: tmp.path, contents: cookie.data(using: .utf8),
             attributes: [.posixPermissions: 0o600])
         else { throw CocoaError(.fileWriteUnknown) }
-        _ = try? FileManager.default.removeItem(at: fileURL)
-        try FileManager.default.moveItem(at: tmp, to: fileURL)
+        do {
+            _ = try FileManager.default.replaceItemAt(fileURL,
+                                                      withItemAt: tmp)
+        } catch {
+            // arquivo ainda nao existia — move simples
+            try FileManager.default.moveItem(at: tmp, to: fileURL)
+        }
     }
 
     public static func clear() {

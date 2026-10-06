@@ -36,8 +36,9 @@ enum BundlePageRenderer {
             let titles = raw.split(separator: "\n")
                 .map { String($0).trimmingCharacters(in: .whitespaces) }
                 .filter {
+                    // isBundleName so vale pro og:title — aqui derrubava
+                    // livro de verdade ("Humble Pi", "Bundle of Trouble")
                     !$0.isEmpty && !BundleScraper.isJunk($0)
-                        && !BundleScraper.isBundleName($0)
                         && seen.insert(LibraryDatabase.normalizeTitle($0)).inserted
                 }
             if titles.count > best.count { best = titles }

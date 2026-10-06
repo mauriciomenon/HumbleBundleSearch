@@ -43,18 +43,27 @@ extension LibraryDatabase {
             // só hasheia se algum download (do item, se escopado) tem esse tamanho
             guard let md5 = Self.md5Hex(of: url) else { continue }
             matched += try await db.write { d in
-                // md5 casa → repara vínculo de arquivo movido também
-                // (local_path IS NOT ? pega NULL e caminho diferente)
-                let sql = """
-                    UPDATE downloads SET local_path=?
-                    WHERE md5=? AND local_path IS NOT ?
-                    \(itemId == nil ? "" : "AND item_id=?")
+                var sql = """
+                    SELECT id, local_path FROM downloads WHERE md5=?
                     """
+                if itemId != nil { sql += " AND item_id=?" }
                 let args: StatementArguments = itemId == nil
-                    ? [url.path, md5, url.path]
-                    : [url.path, md5, url.path, itemId!]
-                try d.execute(sql: sql, arguments: args)
-                return Int(d.changesCount)
+                    ? [md5] : [md5, itemId!]
+                let rows = try Row.fetchAll(d, sql: sql, arguments: args)
+                var n = 0
+                for r in rows {
+                    let cur = r["local_path"] as String?
+                    // vínculo que ainda existe no disco fica — mesmo
+                    // md5 em 2 pastas nao pode ficar trocando de copia
+                    if let cur, FileManager.default.fileExists(atPath: cur) {
+                        continue
+                    }
+                    try d.execute(
+                        sql: "UPDATE downloads SET local_path=? WHERE id=?",
+                        arguments: [url.path, r["id"] as Int64])
+                    n += 1
+                }
+                return n
             }
         }
         Log.write("files", "vincular \(directory.path): \(matched) arquivos")

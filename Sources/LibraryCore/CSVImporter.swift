@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import GRDB
 
 /// Importador CSV genérico para compras de outras lojas.
@@ -36,9 +37,12 @@ extension LibraryDatabase {
         var result = ImportResult()
         var purchaseIds: [String: Int64] = [:]
         // dois títulos que normalizam igual no mesmo bundle ("Java" e
-        // "Java!") colidem no (purchase_id, machine_name) e fundiam num
-        // item só — sufixo por ocorrência mantém distintos e idempotente
-        var machineSeen: [String: Int] = [:]
+        // "Java!") colidem no (purchase_id, machine_name). O sufixo por
+        // ocorrência dependia da ORDEM do arquivo — reimport reordenado
+        // trocava os livros entre si. Sufixo determinístico: hash do
+        // remote_name, só quando o nome normalizado já tem outro dono.
+        // purchaseId -> (machine_name -> remote_name)
+        var machineOwners: [Int64: [String: String]] = [:]
 
         for row in rows.dropFirst() {
             guard let title = v(row, "title") else { continue }
@@ -57,20 +61,27 @@ extension LibraryDatabase {
                 purchaseId = try upsertPurchase(Purchase(
                     storeId: storeId, remoteKey: remoteKey, title: bundle,
                     purchasedAt: date,
-                    // "19,99" (decimal BR) caia em Double("")→0→0 cents
+                    // "19,99" (decimal BR) caia em Double("")→0→0 cents.
+                    // export escapa formula com ' — "-9.90" vira "'-9.90"
+                    // e o Double falhava (total sumia no reimport)
                     totalCents: v(row, "total").flatMap {
-                        Double($0.replacingOccurrences(of: ",", with: "."))
+                        let t = $0.hasPrefix("'") ? String($0.dropFirst()) : $0
+                        return Double(t.replacingOccurrences(of: ",", with: "."))
                             .map { Int(($0 * 100).rounded()) } },
                     currency: v(row, "currency")))
                 purchaseIds[remoteKey] = purchaseId
                 result.ordersSeen += 1
             }
 
-            var machine = Self.normalizeTitle(title)
-            let seenKey = remoteKey + "|" + machine
-            let nth = machineSeen[seenKey, default: 0] + 1
-            machineSeen[seenKey] = nth
-            if nth > 1 { machine += "-\(nth)" }
+            if machineOwners[purchaseId] == nil {
+                machineOwners[purchaseId] = Dictionary(
+                    ((try? items(purchaseId: purchaseId)) ?? [])
+                        .map { ($0.machineName, $0.remoteName) },
+                    uniquingKeysWith: { a, _ in a })
+            }
+            let machine = Self.disambiguatedMachine(
+                Self.normalizeTitle(title), remoteName: title,
+                owners: &machineOwners[purchaseId]!)
             let item = Item(purchaseId: purchaseId, remoteName: title,
                             machineName: machine)
             let itemId = try upsertItem(item)
@@ -120,6 +131,36 @@ extension LibraryDatabase {
         try rebuildFTS()
         try recordSync(source: source, purchasesSeen: result.ordersSeen)
         return result
+    }
+
+    /// machine_name determinístico: o mesmo remote_name sempre cai no
+    /// mesmo slot, não importa a ordem do CSV — um nome normalizado já
+    /// ocupado por outro título ganha sufixo estável (md5 do remoto).
+    private static func disambiguatedMachine(
+        _ base: String, remoteName: String,
+        owners: inout [String: String]
+    ) -> String {
+        // remote já registrado sob QUALQUER machine (ex.: sufixo antigo
+        // "-2" de import anterior) — reusa o slot em vez de duplicar
+        if let old = owners.first(where: { $0.value == remoteName })?.key {
+            return old
+        }
+        var m = base
+        if owners[m] != nil { m = base + "-" + md5Prefix(remoteName) }
+        var i = 2
+        while owners[m] != nil {
+            m = "\(base)-\(md5Prefix(remoteName))x\(i)"
+            i += 1
+        }
+        owners[m] = remoteName
+        return m
+    }
+
+    /// 6 hex do md5 — sufixo curto e estável entre execuções
+    /// (String.hash é seeded por processo e não serviria).
+    private static func md5Prefix(_ s: String) -> String {
+        String(Insecure.MD5.hash(data: Data(s.utf8))
+            .map { String(format: "%02x", $0) }.joined().prefix(6))
     }
 
     /// Exporta a biblioteca: uma linha por item, nas colunas que o

@@ -1290,12 +1290,12 @@ struct ItemDetailView: View {
             if let e = edition, let eid = e.id {
                 EditEditionSheet(edition: e,
                     onChangeCover: { data in
-                        Task {
-                            await model.setCover(eid, imageData: data)
-                            coverVersions = await model.coverVersions(eid)
-                            edition = try? await model.db?
-                                .editionInfo(itemId: row.id)
-                        }
+                        await model.setCover(eid, imageData: data)
+                        let vs = await model.coverVersions(eid)
+                        coverVersions = vs
+                        edition = try? await model.db?
+                            .editionInfo(itemId: row.id)
+                        return vs
                     },
                     coverVersions: coverVersions,
                     onSelectCover: { url in
@@ -1358,7 +1358,8 @@ struct ItemDetailView: View {
 struct EditEditionSheet: View {
     let edition: EditionInfo
     /// Troca de capa mora aqui dentro — era um botão solto no card.
-    var onChangeCover: ((Data) -> Void)? = nil
+    /// Devolve a lista atualizada pra o sheet marcar a nova como atual.
+    var onChangeCover: ((Data) async -> [EditionCover])? = nil
     /// Versões registradas da capa (google/OL/editora/arquivo/manual) —
     /// callbacks devolvem a lista atualizada pra refletir a seleção.
     var coverVersions: [EditionCover] = []
@@ -1532,7 +1533,11 @@ struct EditEditionSheet: View {
         .fileImporter(isPresented: $pickCover, allowedContentTypes: [.image]) {
             if case .success(let url) = $0,
                let data = try? Data(contentsOf: url) {
-                onChangeCover?(data)
+                Task {
+                    if let vs = await onChangeCover?(data) {
+                        versions = vs
+                    }
+                }
             }
         }
         .onAppear {

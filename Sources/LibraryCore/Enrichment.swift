@@ -1778,6 +1778,11 @@ public enum PublisherMeta {
     }
 
     private static func og(_ prop: String, in html: String) -> String? {
+        // limita a busca ao <head> — a alternação de aspas balanceadas
+        // em pagina patologica (200KB de aspas sem match) pode
+        // backtrackar exponencial e travar o enrich
+        let head = html.range(of: "</head>", options: .caseInsensitive)
+            .map { String(html[..<$0.lowerBound]) } ?? html
         // atributos podem conter '>' literal — [^>]* cortava a tag no
         // primeiro '>' do content; a alternação casa aspas balanceadas.
         // \\s*=\\s* e caseInsensitive: "PROPERTY = 'og:image'" é válido
@@ -1785,9 +1790,9 @@ public enum PublisherMeta {
         for kind in ["og:\(prop)", "twitter:\(prop)"] {
             for a in ["property", "name"] {
                 let pat = "<meta\\b\(attr)\(a)\\s*=\\s*['\"]\(kind)['\"]\(attr)>"
-                if let m = html.range(of: pat, options: [.regularExpression,
+                if let m = head.range(of: pat, options: [.regularExpression,
                                                          .caseInsensitive]),
-                   let v = attrValue("content", in: String(html[m])) {
+                   let v = attrValue("content", in: String(head[m])) {
                     return v
                 }
             }
