@@ -9,6 +9,8 @@ struct WorkDetailView: View {
     @State private var seriesName = ""
     @State private var seriesVolume = ""
     @State private var mergeTarget: Int64 = 0
+    @State private var unlinkConfirm: CopyRow?
+    @State private var mergeConfirm = false
     @State private var moveCopy: CopyRow?
     @State private var moveSearch = ""
     @State private var editTitle = ""
@@ -139,7 +141,7 @@ struct WorkDetailView: View {
                                 .controlSize(.small)
                                 .help("Religa esta cópia a outra obra")
                                 Button("Desvincular") {
-                                    Task { await model.unlinkItem(c.id) }
+                                    unlinkConfirm = c
                                 }
                                 .controlSize(.small)
                                 .help("Tira a cópia da edição — volta para a fila de enriquecimento")
@@ -158,7 +160,7 @@ struct WorkDetailView: View {
                             }
                         }
                         Button("Absorver nesta") {
-                            Task { await model.mergeWork(from: mergeTarget, into: work.id) }
+                            mergeConfirm = true
                         }
                         .disabled(mergeTarget == 0)
                     }
@@ -173,9 +175,43 @@ struct WorkDetailView: View {
                 Task { await model.moveItem(c.id, toWork: target) }
             }
         }
+        .confirmationDialog("Desvincular esta cópia?",
+                            isPresented: Binding(
+                                get: { unlinkConfirm != nil },
+                                set: { if !$0 { unlinkConfirm = nil } }),
+                            titleVisibility: .visible) {
+            Button("Desvincular") {
+                if let c = unlinkConfirm {
+                    Task { await model.unlinkItem(c.id) }
+                }
+            }
+            Button("Cancelar", role: .cancel) { unlinkConfirm = nil }
+        } message: {
+            Text("A cópia sai da edição e volta para a fila de "
+                 + "enriquecimento — a próxima passada tenta casá-la de novo.")
+        }
+        .confirmationDialog("Absorver a obra nesta?",
+                            isPresented: $mergeConfirm,
+                            titleVisibility: .visible) {
+            Button("Absorver") {
+                let from = mergeTarget
+                mergeTarget = 0
+                Task { await model.mergeWork(from: from, into: work.id) }
+            }
+            Button("Cancelar", role: .cancel) { mergeConfirm = false }
+        } message: {
+            let t = model.works.first(where: { $0.id == mergeTarget })?.title ?? ""
+            Text("\"\(t)\" é absorvida por \"\(work.title)\" — edições, autores "
+                 + "e séries migram. Não tem desfazer.")
+        }
         .task(id: model.dataVersion) {
             copies = (try? await model.db?.copiesOfWork(work.id)) ?? []
-            if seriesName.isEmpty { seriesName = work.series ?? "" }
+            if seriesName.isEmpty, let s = await model.workSeries(work.id).first {
+                seriesName = s.name
+                seriesVolume = s.volume ?? "" // volume guardado — sem isso salvar apagava
+            } else if seriesName.isEmpty {
+                seriesName = work.series ?? ""
+            }
             if editTitle.isEmpty {
                 editTitle = work.title
                 // authors vêm do GROUP_CONCAT em ", " — converte pra "; "

@@ -3,6 +3,10 @@ import Foundation
 import SwiftUI
 import LibraryCore
 
+/// Exit code mutável compartilhado com a Task.detached do CLI — o
+/// semáforo garante a leitura só depois do signal.
+private final class ExitBox: @unchecked Sendable { var code: Int32 = 0 }
+
 /// Reabre a janela principal no clique no Dock depois de fechada.
 /// (WindowGroup não recria janela sozinho — sem isso o app fica
 /// rodando invisível, "recolheu e nunca mais abriu".)
@@ -48,6 +52,7 @@ struct HumbleBundleSearchApp: App {
            CommandLine.arguments.indices.contains(i + 1) {
             let path = CommandLine.arguments[i + 1]
             let sema = DispatchSemaphore(value: 0)
+            let box = ExitBox()
             Task.detached { // detached: init() é @MainActor — Task comum travaria a main thread
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
@@ -58,11 +63,12 @@ struct HumbleBundleSearchApp: App {
                     print("import: \(r.ordersSeen) orders, \(r.itemsUpserted) items, \(r.downloadsUpserted) downloads")
                 } catch {
                     print("import failed: \(error)")
+                    box.code = 1
                 }
                 sema.signal()
             }
             sema.wait()
-            exit(0)
+            exit(box.code)
         }
         if CommandLine.arguments.contains("--shot") {
             var done = false
@@ -78,6 +84,7 @@ struct HumbleBundleSearchApp: App {
         }
         if CommandLine.arguments.contains("--repair") {
             let sema = DispatchSemaphore(value: 0)
+            let box = ExitBox()
             Task.detached {
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
@@ -88,31 +95,35 @@ struct HumbleBundleSearchApp: App {
                     print("repair: \(bad.count) itens devolvidos pra fila")
                 } catch {
                     print("repair failed: \(error)")
+                    box.code = 1
                 }
                 sema.signal()
             }
             sema.wait()
-            exit(0)
+            exit(box.code)
         }
         if CommandLine.arguments.contains("--enrich") {
             let sema = DispatchSemaphore(value: 0)
+            let box = ExitBox()
             Task.detached {
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
-                    let (r, covers, ol) = try await db.enrichAll()
-                    print("enrich: \(r.matched)/\(r.checked) matched, \(r.failed) failed, \(covers) covers, ol:\(ol)")
+                    let (r, covers, ol, descs) = try await db.enrichAll()
+                    print("enrich: \(r.matched)/\(r.checked) matched, \(r.failed) failed, \(r.netErrors) net, \(covers) covers, \(descs) sinopses, ol:\(ol)")
                 } catch {
                     print("enrich failed: \(error)")
+                    box.code = 1
                 }
                 sema.signal()
             }
             sema.wait()
-            exit(0)
+            exit(box.code)
         }
         if let i = CommandLine.arguments.firstIndex(of: "--compare"),
            CommandLine.arguments.indices.contains(i + 1),
            let url = URL(string: CommandLine.arguments[i + 1]) {
             let sema = DispatchSemaphore(value: 0)
+            let box = ExitBox()
             Task.detached {
                 do {
                     let entries = try await BundleScraper.fetch(url)
@@ -132,16 +143,18 @@ struct HumbleBundleSearchApp: App {
                     }
                 } catch {
                     print("compare failed: \(error)")
+                    box.code = 1
                 }
                 sema.signal()
             }
             sema.wait()
-            exit(0)
+            exit(box.code)
         }
         if let i = CommandLine.arguments.firstIndex(of: "--linkfiles"),
            CommandLine.arguments.indices.contains(i + 1) {
             let dir = URL(fileURLWithPath: CommandLine.arguments[i + 1])
             let sema = DispatchSemaphore(value: 0)
+            let box = ExitBox()
             Task.detached {
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
@@ -149,16 +162,18 @@ struct HumbleBundleSearchApp: App {
                     print("linkfiles: \(n) arquivos vinculados")
                 } catch {
                     print("linkfiles failed: \(error)")
+                    box.code = 1
                 }
                 sema.signal()
             }
             sema.wait()
-            exit(0)
+            exit(box.code)
         }
         if let i = CommandLine.arguments.firstIndex(of: "--export"),
            CommandLine.arguments.indices.contains(i + 1) {
             let out = URL(fileURLWithPath: CommandLine.arguments[i + 1])
             let sema = DispatchSemaphore(value: 0)
+            let box = ExitBox()
             Task.detached {
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
@@ -167,28 +182,36 @@ struct HumbleBundleSearchApp: App {
                     print("export: \(out.path)")
                 } catch {
                     print("export failed: \(error)")
+                    box.code = 1
                 }
                 sema.signal()
             }
             sema.wait()
-            exit(0)
+            exit(box.code)
         }
         if CommandLine.arguments.contains("--sync") {
             let sema = DispatchSemaphore(value: 0)
+            let box = ExitBox()
             Task.detached {
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
                     let r = try await db.syncHumbleAuto()
                     print("sync: \(r.ordersSeen) orders, \(r.itemsUpserted) items, \(r.downloadsUpserted) downloads")
+                    if r.ordersFailed > 0 {
+                        print("sync: \(r.ordersFailed) orders falharam na API — sync parcial")
+                        box.code = 1
+                    }
                 } catch is LibraryDatabase.SyncAuthError {
                     print("sync: sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes")
+                    box.code = 1
                 } catch {
                     print("sync failed: \(error)")
+                    box.code = 1
                 }
                 sema.signal()
             }
             sema.wait()
-            exit(0)
+            exit(box.code)
         }
     }
 

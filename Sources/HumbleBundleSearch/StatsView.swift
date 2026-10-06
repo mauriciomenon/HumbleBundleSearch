@@ -4,8 +4,8 @@ import LibraryCore
 
 /// Filtro disparado ao clicar numa barra — a view-mãe aplica na biblioteca.
 enum StatFilter {
-    case year(String), publisher(String), author(String), format(String)
-    case store(String)
+    case year(String), pubYear(String), publisher(String), author(String)
+    case format(String), store(String)
 }
 
 /// Paleta categórica: vizinhos nunca repetem; índice estável = mesma
@@ -43,7 +43,8 @@ private struct BarInteract: ViewModifier {
 
     private func hit(_ loc: CGPoint, _ geo: GeometryProxy,
                      _ proxy: ChartProxy) -> StatPoint? {
-        let plot = geo[proxy.plotAreaFrame]
+        guard let anchor = proxy.plotFrame else { return nil }
+        let plot = geo[anchor]
         let rel = CGPoint(x: loc.x - plot.origin.x, y: loc.y - plot.origin.y)
         let label: String? = axis == .x
             ? proxy.value(atX: rel.x, as: String.self)
@@ -71,7 +72,11 @@ private struct HoverMark: ChartContent {
     }
     private var formatted: String {
         if money {
-            return point.value.formatted(.currency(code: "USD").precision(.fractionLength(0)))
+            // label "2020 BRL" — a moeda viaja no sufixo do rótulo
+            let cur = point.label.count > 5
+                ? String(point.label.suffix(3)) : "USD"
+            return point.value.formatted(
+                .currency(code: cur).precision(.fractionLength(0)))
         }
         return point.value == point.value.rounded()
             ? "\(Int(point.value))" : point.value.formatted(.number.precision(.fractionLength(1)))
@@ -107,41 +112,52 @@ struct StatsContent: View {
                          value: ByteCountFormatter.string(
                             fromByteCount: stats.totalBytes, countStyle: .file),
                          icon: "internaldrive.fill", tint: .orange)
+                StatCard(title: "Sem sinopse",
+                         value: "\(stats.worksWithoutDescription)",
+                         icon: "text.alignleft", tint: .secondary)
             }
 
             chartsRow(
-                SectionCard(title: "Compras por ano", icon: "calendar") {
+                SectionCard(title: "Compras por ano — clique filtra",
+                            icon: "calendar") {
                     yearChart(stats.purchasesPerYear, color: .orange) {
                         onFilter?(.year($0.label))
                     }
                 },
-                SectionCard(title: "Gasto por ano", icon: "dollarsign.circle") {
+                SectionCard(title: "Gasto por ano — clique filtra",
+                            icon: "dollarsign.circle") {
                     yearChart(stats.spendPerYear, color: .teal, money: true) {
-                        onFilter?(.year($0.label))
+                        // label pode ser "2020 BRL" — o filtro é o ano
+                        onFilter?(.year(String($0.label.prefix(4))))
                     }
                 })
 
             if !stats.editionsPerPubYear.isEmpty {
-                SectionCard(title: "Edições por ano de publicação — clique filtra a biblioteca",
+                SectionCard(title: "Edições por ano de publicação — clique filtra",
                             icon: "books.vertical") {
-                    yearChart(stats.editionsPerPubYear, color: .purple) { _ in }
+                    yearChart(stats.editionsPerPubYear, color: .purple) {
+                        onFilter?(.pubYear($0.label))
+                    }
                 }
             }
 
             chartsRow(
-                SectionCard(title: "Autores (top 12)", icon: "person.2") {
+                SectionCard(title: "Autores (top 12) — clique filtra",
+                            icon: "person.2") {
                     catChart(stats.itemsPerAuthor, height: 280) {
                         onFilter?(.author($0.label))
                     }
                 },
-                SectionCard(title: "Livros por editora (top 15)", icon: "building.2") {
+                SectionCard(title: "Livros por editora (top 15) — clique filtra",
+                            icon: "building.2") {
                     catChart(stats.itemsPerPublisher, height: 280) {
                         onFilter?(.publisher($0.label))
                     }
                 })
 
             chartsRow(
-                SectionCard(title: "Arquivos por formato", icon: "doc.on.doc") {
+                SectionCard(title: "Arquivos por formato — clique filtra",
+                            icon: "doc.on.doc") {
                     Chart {
                         ForEach(stats.filesPerFormat.indices, id: \.self) { i in
                             let p = stats.filesPerFormat[i]
@@ -156,7 +172,8 @@ struct StatsContent: View {
                     .modifier(BarInteract(axis: .x, points: stats.filesPerFormat,
                                           hover: $hover) { onFilter?(.format($0.label)) })
                 },
-                SectionCard(title: "Livros por loja", icon: "storefront") {
+                SectionCard(title: "Livros por loja — clique filtra",
+                            icon: "storefront") {
                     catChart(stats.itemsPerStore, height: 160) {
                         onFilter?(.store($0.label))
                     }

@@ -29,6 +29,8 @@ final class LibraryModel {
     var formats: [String] = []
     var publishers: [String] = []
     var years: [String] = []
+    /// Anos de publicação das edições — filtro separado do ano de compra.
+    var pubYears: [String] = []
     var stores: [String] = []
     var lastSync: String = ""
     var syncRuns: [SyncRunRow] = []
@@ -47,6 +49,8 @@ final class LibraryModel {
     }
     var isBusy = false
     var alertMessage: String?
+    /// Título do alerta — "Importação" genérico escondia erros de sync/export.
+    var alertTitle = "Aviso"
     var dataVersion = 0
 
     var searchText = ""
@@ -54,6 +58,10 @@ final class LibraryModel {
     var formatFilter: String?
     var publisherFilter: String?
     var yearFilter: String?
+    /// Ano de PUBLICAÇÃO da edição (stats clicam aqui), não o de compra.
+    var pubYearFilter: String?
+    /// Autor exato vindo das barras de stats — não polui a caixa de busca.
+    var authorFilter: String?
     var storeFilter: String?
     var sortMode: LibraryDatabase.ItemSort = .title
     var pendingOnly = false
@@ -70,7 +78,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)"
+        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -83,6 +91,7 @@ final class LibraryModel {
     func clearFilters() {
         searchText = ""; fuzzyMode = false
         formatFilter = nil; publisherFilter = nil; yearFilter = nil
+        pubYearFilter = nil; authorFilter = nil
         storeFilter = nil; pendingOnly = false; dupOnly = false
     }
 
@@ -97,6 +106,7 @@ final class LibraryModel {
         formats = (try? await db?.distinctFormats()) ?? []
         publishers = (try? await db?.distinctPublishers()) ?? []
         years = (try? await db?.distinctYears()) ?? []
+        pubYears = (try? await db?.distinctPubYears()) ?? []
         stores = (try? await db?.distinctStores()) ?? []
         stats = try? await db?.stats()
         await reloadItems()
@@ -114,6 +124,7 @@ final class LibraryModel {
                 var rows = (try await db?.workRows(
                     search: searchText, format: formatFilter,
                     publisher: publisherFilter, year: yearFilter,
+                    pubYear: pubYearFilter, author: authorFilter,
                     store: storeFilter, sort: sortMode)) ?? []
                 if dupOnly { rows.removeAll { $0.copies < 2 } }
                 works = rows
@@ -127,12 +138,17 @@ final class LibraryModel {
                     purchaseId: selectedPurchaseId,
                     search: fuzzy ? "" : searchText, format: formatFilter,
                     publisher: publisherFilter, year: yearFilter,
+                    pubYear: pubYearFilter, author: authorFilter,
                     store: storeFilter, pendingOnly: pendingOnly,
                     sort: sortMode) ?? []
                 if fuzzy {
                     rows = rows
                         .compactMap { row -> (ItemRow, Int)? in
-                            Fuzzy.score(searchText, in: row.remoteName + " " + row.bundle)
+                            // título enriquecido + autores entram no alvo —
+                            // só remoteName+bundle ignorava metadados
+                            Fuzzy.score(searchText,
+                                in: "\(row.displayTitle ?? row.remoteName) "
+                                    + "\(row.authors ?? "") \(row.bundle)")
                                 .map { (row, $0) }
                         }
                         .sorted { $0.1 < $1.1 }
@@ -152,10 +168,12 @@ final class LibraryModel {
             let r = url.pathExtension.lowercased() == "csv"
                 ? try await db.importCSV(data, source: url.lastPathComponent)
                 : try await db.importHumbleExport(data)
+            alertTitle = "Importação"
             alertMessage = "\(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
             await load()
         } catch {
-            alertMessage = "Falha na importação: \(error.localizedDescription)"
+            alertTitle = "Falha na importação"
+            alertMessage = error.localizedDescription
         }
     }
 
@@ -166,13 +184,19 @@ final class LibraryModel {
         do {
             let r = try await db.syncHumbleAuto()
             sessionExpired = false
+            alertTitle = "Sincronização"
             alertMessage = "Sync: \(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
+                + (r.ordersFailed > 0
+                   ? " — \(r.ordersFailed) orders falharam na API (parcial)"
+                   : "")
             await load()
         } catch is LibraryDatabase.SyncAuthError {
             sessionExpired = true
+            alertTitle = "Sincronização"
             alertMessage = "Sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes (⌘,)"
         } catch {
-            alertMessage = "Sync falhou: \(error.localizedDescription)"
+            alertTitle = "Falha na sincronização"
+            alertMessage = error.localizedDescription
         }
     }
 
@@ -206,13 +230,17 @@ final class LibraryModel {
         isBusy = true
         defer { isBusy = false }
         do {
-            let (r, covers, ol) = try await db.enrichAll()
+            let (r, covers, ol, descs) = try await db.enrichAll()
+            alertTitle = "Enriquecimento"
             alertMessage = "Enriquecidos: \(r.matched)/\(r.checked)"
                 + (r.failed > 0 ? " (\(r.failed) falhas)" : "")
-                + " · \(covers) capas · OL: \(ol)"
+                + (r.netErrors > 0
+                   ? " (\(r.netErrors) erros de rede — retentar depois)" : "")
+                + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
             await load()
         } catch {
-            alertMessage = "Falha no enriquecimento: \(error.localizedDescription)"
+            alertTitle = "Falha no enriquecimento"
+            alertMessage = error.localizedDescription
         }
     }
 
@@ -236,10 +264,19 @@ final class LibraryModel {
     }
 
     func deleteItem(_ id: Int64) async {
+        await deleteItems([id])
+    }
+
+    /// Apaga vários itens numa transação só — um FTS rebuild no fim,
+    /// não um por item (apagar 50 travava a UI por ~30s).
+    func deleteItems(_ ids: [Int64]) async {
         do {
-            try await db?.deleteItem(id)
+            try await db?.deleteItems(ids)
             await load()
-        } catch { alertMessage = "Apagar falhou: \(error.localizedDescription)" }
+        } catch {
+            alertTitle = "Falha ao apagar"
+            alertMessage = error.localizedDescription
+        }
     }
 
     func deletePurchase(_ id: Int64) async {
@@ -258,7 +295,8 @@ final class LibraryModel {
             if ok { await load() }
             return ok
         } catch {
-            alertMessage = "Enriquecer falhou: \(error.localizedDescription)"
+            alertTitle = "Falha ao enriquecer"
+            alertMessage = error.localizedDescription
             return false
         }
     }
@@ -266,11 +304,25 @@ final class LibraryModel {
     /// Task do enriquecimento em lote — a status bar oferece Cancelar.
     var enrichTask: Task<Void, Never>?
 
-    /// Enriquece a fila inteira de pendentes (sem edição ou esqueléticas).
+    /// Enriquece a fila inteira de pendentes (sem edição, esqueléticas
+    /// ou sem sinopse). Guard: um enriquecimento por vez — o context menu
+    /// podia disparar uma segunda passada concorrente na API.
     func enrichPending() {
+        guard enrichTask == nil else { return }
         enrichTask = Task {
+            defer { enrichTask = nil }
             let ids = (try? await db?.pendingItemIds()) ?? []
             await enrichItems(Set(ids))
+        }
+    }
+
+    /// Re-enriquece os itens selecionados — mesmo guard do enrichPending
+    /// (um enriquecimento por vez).
+    func enrichSelected(_ ids: Set<Int64>) {
+        guard enrichTask == nil else { return }
+        enrichTask = Task {
+            defer { enrichTask = nil }
+            await enrichItems(ids)
         }
     }
 
@@ -369,6 +421,15 @@ final class LibraryModel {
 
     func assignSeries(workId: Int64, name: String, volume: String?) async {
         do { try await db?.assignSeries(workId: workId, name: name, volume: volume); await load() }
-        catch { alertMessage = "Coleção falhou: \(error.localizedDescription)" }
+        catch {
+            alertTitle = "Falha na coleção"
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    /// Séries da obra com volume — o form de série precisa do volume
+    /// guardado, senão salvar apaga o que já existia.
+    func workSeries(_ workId: Int64) async -> [(name: String, volume: String?)] {
+        (try? await db?.workSeries(workId)) ?? []
     }
 }

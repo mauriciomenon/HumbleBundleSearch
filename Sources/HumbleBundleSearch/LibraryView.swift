@@ -91,9 +91,18 @@ struct LibraryView: View {
                         Text("Todas").tag(String?.none)
                         ForEach(model.publishers, id: \.self) { Text($0).tag(String?($0)) }
                     }
-                    Picker("Ano", selection: $model.yearFilter) {
+                    Picker("Ano de compra", selection: $model.yearFilter) {
                         Text("Todos").tag(String?.none)
                         ForEach(model.years, id: \.self) { Text($0).tag(String?($0)) }
+                    }
+                    Picker("Ano de publicação", selection: $model.pubYearFilter) {
+                        Text("Todos").tag(String?.none)
+                        ForEach(model.pubYears, id: \.self) { Text($0).tag(String?($0)) }
+                    }
+                    if model.authorFilter != nil {
+                        Button("Autor: \(model.authorFilter ?? "") ✕") {
+                            model.authorFilter = nil
+                        }
                     }
                     Picker("Loja", selection: $model.storeFilter) {
                         Text("Todas").tag(String?.none)
@@ -118,7 +127,13 @@ struct LibraryView: View {
                     if p.runModal() == .OK, let url = p.url {
                         Task {
                             if let csv = await model.exportCSV() {
-                                try? csv.write(to: url, atomically: true, encoding: .utf8)
+                                do {
+                                    try csv.write(to: url, atomically: true,
+                                                  encoding: .utf8)
+                                } catch {
+                                    model.alertTitle = "Falha na exportação"
+                                    model.alertMessage = error.localizedDescription
+                                }
                             }
                         }
                     }
@@ -178,7 +193,7 @@ struct LibraryView: View {
                 Task { await model.importFile(url) }
             }
         }
-        .alert("Importação", isPresented: Binding(
+        .alert(model.alertTitle, isPresented: Binding(
             get: { model.alertMessage != nil },
             set: { if !$0 { model.alertMessage = nil } })
         ) {
@@ -191,12 +206,13 @@ struct LibraryView: View {
     private func applyStatFilter(_ f: StatFilter) {
         switch f {
         case .year(let y): model.yearFilter = y
+        case .pubYear(let y): model.pubYearFilter = y
         case .format(let fmt): model.formatFilter = fmt
-        case .author(let a): model.searchText = a
+        case .author(let a): model.authorFilter = a
         case .publisher(let label):
-            // stats mostram o nome canônico; o filtro casa o payee cru
-            model.publisherFilter = model.publishers
-                .first { canonicalPublisher($0) == label } ?? label
+            // stats e picker falam o nome canônico — o filtro resolve
+            // todas as variantes cruas, incluindo "(sem editora)"
+            model.publisherFilter = label
         case .store(let s): model.storeFilter = s
         }
         model.selection = .all
@@ -338,9 +354,7 @@ struct LibraryView: View {
                    role: .destructive) {
                 let ids = deleteItemsConfirm
                 selectedItems.subtract(ids)
-                Task {
-                    for id in ids { await model.deleteItem(id) }
-                }
+                Task { await model.deleteItems(Array(ids)) }
             }
             Button("Cancelar", role: .cancel) { deleteItemsConfirm = [] }
         } message: {
@@ -404,9 +418,7 @@ struct LibraryView: View {
                             .map(\.id)
                         if !retryable.isEmpty {
                             Button {
-                                model.enrichTask = Task {
-                                    await model.enrichItems(Set(retryable))
-                                }
+                                model.enrichSelected(Set(retryable))
                             } label: {
                                 Label(retryable.count > 1
                                       ? "Tentar enriquecer \(retryable.count) itens"
@@ -466,13 +478,18 @@ struct LibraryView: View {
                                selectedWorks = [wid]
                            },
                            onSelectItem: {
+                               // a cópia pode ser de OUTRO bundle — sem
+                               // voltar pra .all a lista filtrada esconde
+                               // o alvo e o detalhe vira placeholder
                                model.clearFilters()
+                               model.selection = .all
                                selectedItems = [$0]
                            })
         } else if case .purchase(let pid) = model.selection,
                   let p = model.purchases.first(where: { $0.id == pid }) {
             PurchaseDetailView(purchase: p, items: model.items) {
                 model.clearFilters()
+                model.selection = .all
                 selectedItems = [$0]
             }
         } else if (model.stats?.totalItems ?? 0) == 0 {
@@ -735,6 +752,9 @@ struct ItemDetailContent: View {
     var onEditEdition: (() -> Void)? = nil
     var onChangeCover: (() -> Void)? = nil
     var onRetry: (() -> Void)? = nil
+    /// True enquanto um enrich em lote roda — evita retentativa manual
+    /// concorrente com a passada global.
+    var retryDisabled = false
     var onLinkFolder: (() -> Void)? = nil
 
     private var primaryFormat: String {
@@ -817,6 +837,7 @@ struct ItemDetailContent: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(Palette.accent)
                                     .help("Busca metadados agora (Google Books + OpenLibrary)")
+                                    .disabled(retryDisabled)
                             }
                         }
                     }
@@ -837,7 +858,7 @@ struct ItemDetailContent: View {
                                 Button {
                                     NSWorkspace.shared.open(src)
                                 } label: {
-                                    Label("Fonte: Google Books",
+                                    Label("Fonte: \(edition?.sourceName ?? "externa")",
                                           systemImage: "arrow.up.right.square")
                                         .font(.caption.weight(.semibold))
                                 }
@@ -1014,12 +1035,14 @@ struct ItemDetailView: View {
                                       edition = try? await model.db?
                                           .editionInfo(itemId: row.id)
                                       if !ok {
+                                          model.alertTitle = "Enriquecimento"
                                           model.alertMessage =
                                               "Sem resultado ainda — as fontes "
                                               + "externas não indexaram este título."
                                       }
                                   }
                               },
+                              retryDisabled: model.isBusy,
                               onLinkFolder: {
                                   let p = NSOpenPanel()
                                   p.canChooseDirectories = true
@@ -1058,7 +1081,9 @@ struct ItemDetailView: View {
                 }
             }
         }
-        .task(id: row.id) {
+        // id inclui dataVersion: enrich em lote/sync mudam o banco sem
+        // trocar row.id — sem a versão o detalhe ficava desatualizado
+        .task(id: "\(row.id)-\(model.dataVersion)") {
             let db = model.db
             downloads = (try? await db?.downloads(itemId: row.id)) ?? []
             edition = try? await db?.editionInfo(itemId: row.id)
@@ -1136,6 +1161,16 @@ struct EditEditionSheet: View {
             Text("Campos vazios viram em branco. Vale pra corrigir metadados "
                  + "errados vindos da fonte externa.")
                 .font(.caption).foregroundStyle(.secondary)
+            if !isbn13.isEmpty, LibraryDatabase.normalizeISBN(isbn13) == nil {
+                Label("ISBN-13 inválido — será ignorado ao salvar",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if !isbn10.isEmpty, LibraryDatabase.normalizeISBN(isbn10) == nil {
+                Label("ISBN-10 inválido — será ignorado ao salvar",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 Spacer()
                 Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -1233,6 +1268,11 @@ struct AddBookSheet: View {
             Text("Entra como compra na loja \"manual\" — aparece na sidebar, "
                  + "exporta em CSV e pode ser apagado como qualquer compra.")
                 .font(.caption).foregroundStyle(.secondary)
+            if !isbn13.isEmpty, LibraryDatabase.normalizeISBN(isbn13) == nil {
+                Label("ISBN inválido — será ignorado ao salvar",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 Spacer()
                 Button("Cancelar") { dismiss() }
