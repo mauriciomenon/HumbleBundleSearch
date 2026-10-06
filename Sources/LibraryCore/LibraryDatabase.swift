@@ -325,6 +325,7 @@ public actor LibraryDatabase {
     public func itemRows(purchaseId: Int64? = nil, search: String = "",
                          format: String? = nil, publisher: String? = nil,
                          year: String? = nil, store: String? = nil,
+                         unlinkedOnly: Bool = false,
                          sort: ItemSort = .title) throws -> [ItemRow] {
         try db.read { d in
             var sql = """
@@ -365,6 +366,9 @@ public actor LibraryDatabase {
             if let store {
                 conds.append("s.name = ?")
                 args.append(store)
+            }
+            if unlinkedOnly {
+                conds.append("i.edition_id IS NULL")
             }
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
             sql += " GROUP BY i.id"

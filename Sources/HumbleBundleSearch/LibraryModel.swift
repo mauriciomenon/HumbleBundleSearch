@@ -43,6 +43,7 @@ final class LibraryModel {
     var yearFilter: String?
     var storeFilter: String?
     var sortMode: LibraryDatabase.ItemSort = .title
+    var pendingOnly = false
     var selection: SidebarSel = .all
 
     var reportURL = ""
@@ -52,7 +53,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(storeFilter ?? "")|\(sortMode.rawValue)"
+        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(sortMode.rawValue)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -97,7 +98,8 @@ final class LibraryModel {
                     purchaseId: selectedPurchaseId,
                     search: fuzzy ? "" : searchText, format: formatFilter,
                     publisher: publisherFilter, year: yearFilter,
-                    store: storeFilter, sort: sortMode) ?? []
+                    store: storeFilter, unlinkedOnly: pendingOnly,
+                    sort: sortMode) ?? []
                 if fuzzy {
                     rows = rows
                         .compactMap { row -> (ItemRow, Int)? in
@@ -222,6 +224,20 @@ final class LibraryModel {
             try await db?.moveItemToWork(itemId, workId: workId)
             await load()
         } catch { alertMessage = "Mover falhou: \(error.localizedDescription)" }
+    }
+
+    /// Mescla N obras: sobrevive a de título alfabeticamente primeiro.
+    func mergeWorks(_ ids: Set<Int64>) async {
+        guard ids.count > 1 else { return }
+        let target = works.filter { ids.contains($0.id) }
+            .min { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            .map(\.id) ?? ids.min()!
+        do {
+            for id in ids where id != target {
+                try await db?.mergeWork(from: id, into: target)
+            }
+            await load()
+        } catch { alertMessage = "Mesclar falhou: \(error.localizedDescription)" }
     }
 
     func mergeWork(from: Int64, into: Int64) async {

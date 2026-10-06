@@ -13,7 +13,8 @@ struct LibraryView: View {
     @Bindable var model: LibraryModel
     @State private var selectedItems: Set<Int64> = []
     @State private var deleteItemsConfirm: Set<Int64> = []
-    @State private var selectedWork: Int64?
+    @State private var selectedWorks: Set<Int64> = []
+    @State private var mergeConfirm: Set<Int64> = []
     @State private var showImporter = false
     @State private var deleteConfirm: PurchaseRow?
 
@@ -43,7 +44,7 @@ struct LibraryView: View {
         }
         .onChange(of: model.selection) {
             selectedItems = []
-            selectedWork = nil
+            selectedWorks = []
         }
         .task(id: model.filterKey) {
             await model.reloadItems()
@@ -52,6 +53,7 @@ struct LibraryView: View {
             ToolbarItem {
                 Menu {
                     Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
+                    Toggle("Só pendentes de metadados", isOn: $model.pendingOnly)
                     Divider()
                     Picker("Formato", selection: $model.formatFilter) {
                         Text("Todos").tag(String?.none)
@@ -231,6 +233,21 @@ struct LibraryView: View {
             Text("Remove a compra, seus itens e arquivos da biblioteca. "
                  + "Edições compartilhadas com outras compras são preservadas.")
         }
+        .confirmationDialog("Mesclar \(mergeConfirm.count) obras?",
+                            isPresented: Binding(
+                                get: { !mergeConfirm.isEmpty },
+                                set: { if !$0 { mergeConfirm = [] } }),
+                            titleVisibility: .visible) {
+            Button("Mesclar") {
+                let ids = mergeConfirm
+                Task { await model.mergeWorks(ids) }
+            }
+            Button("Cancelar", role: .cancel) { mergeConfirm = [] }
+        } message: {
+            Text("As outras obras são absorvidas pela obra de título "
+                 + "alfabeticamente primeiro. Edições, autores e séries migram. "
+                 + "Não tem desfazer.")
+        }
         .confirmationDialog(deleteItemsConfirm.count > 1
                             ? "Apagar \(deleteItemsConfirm.count) itens?"
                             : "Apagar este item?",
@@ -260,8 +277,19 @@ struct LibraryView: View {
     @ViewBuilder
     private var middleColumn: some View {
         if model.selection == .works {
-            List(model.works, selection: $selectedWork) { w in
+            List(model.works, selection: $selectedWorks) { w in
                 WorkRowView(work: w)
+                    .tag(w.id)
+                    .contextMenu {
+                        if selectedWorks.count > 1 && selectedWorks.contains(w.id) {
+                            Button {
+                                mergeConfirm = selectedWorks
+                            } label: {
+                                Label("Mesclar \(selectedWorks.count) obras",
+                                      systemImage: "arrow.triangle.merge")
+                            }
+                        }
+                    }
             }
             .navigationSplitViewColumnWidth(min: 280, ideal: 380)
             .searchable(text: $model.searchText, prompt: "Título ou autor")
@@ -301,7 +329,8 @@ struct LibraryView: View {
     @ViewBuilder
     private var detailColumn: some View {
         if model.selection == .works {
-            if let wid = selectedWork, let w = model.works.first(where: { $0.id == wid }) {
+            if let wid = selectedWorks.sorted().first,
+               let w = model.works.first(where: { $0.id == wid }) {
                 WorkDetailView(work: w, model: model) { itemId in
                     model.selection = .all
                     selectedItems = [itemId]
@@ -315,7 +344,7 @@ struct LibraryView: View {
             ItemDetailView(row: row, db: model.db,
                            onShowWork: { wid in
                                model.selection = .works
-                               selectedWork = wid
+                               selectedWorks = [wid]
                            },
                            onSelectItem: { selectedItems = [$0] })
         } else if case .purchase(let pid) = model.selection,
