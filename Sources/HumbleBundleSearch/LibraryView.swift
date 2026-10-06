@@ -1119,9 +1119,6 @@ struct ItemDetailContent: View {
                         if let d = row.purchasedAt {
                             MetaField(label: "Comprado em", value: String(d.prefix(10)))
                         }
-                        if !row.machineName.isEmpty {
-                            MetaField(label: "ID remoto", value: row.machineName)
-                        }
                     }
                     if let link = extrasValue(row.extras, "url"),
                        let url = URL(string: link),
