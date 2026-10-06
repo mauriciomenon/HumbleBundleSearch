@@ -3,10 +3,12 @@ import AppKit
 import LibraryCore
 
 private func extrasValue(_ extras: String?, _ key: String) -> String? {
+    // cast [String: String] quebrava quando extras tinha chave não-string
+    // (categories/toc/flags) — parseava nil e sumia payee/url do card
     guard let data = extras?.data(using: .utf8),
-          let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String]
+          let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { return nil }
-    return dict[key]
+    return dict[key] as? String
 }
 
 /// Largura medida de cada coluna pra persistir entre sessões.
@@ -52,7 +54,11 @@ struct LibraryView: View {
                         }
                     }
                 }
+                .id(colResetID)
             } else {
+                // .id remonta o split INTEIRO ao "Restaurar proporção" —
+                // .id só na List da sidebar recriava as células mas o
+                // divider ficava onde estava
                 NavigationSplitView {
                     sidebar
                 } detail: {
@@ -78,6 +84,7 @@ struct LibraryView: View {
                             .layoutPriority(1)
                     }
                 }
+                .id(colResetID)
             }
         }
         .task(id: model.filterKey) {
@@ -186,7 +193,7 @@ struct LibraryView: View {
                 }
                 .disabled(model.isBusy)
                 .keyboardShortcut("e", modifiers: .command)
-                .help("Busca metadados (ISBN, autor, editora, páginas) no Google Books")
+                .help("Busca metadados (ISBN, autor, editora, capa, sinopse) no Google Books e OpenLibrary")
             }
             ToolbarItem {
                 Button { Task { await model.syncHumble() } } label: {
@@ -238,7 +245,7 @@ struct LibraryView: View {
         } message: {
             Text(model.alertMessage ?? "")
         }
-        .environment(\.sizeCategory, uiSizeCategory(fontStep))
+        .environment(\.dynamicTypeSize, uiTypeSize(fontStep))
         .onPreferenceChange(ColWidthKey.self) { widths in
             if let w = widths["middle"], w > 0 { colMiddleW = w }
             if let w = widths["sidebar"], w > 0 { colSidebarW = w }
@@ -272,21 +279,24 @@ struct LibraryView: View {
                 model.selection = sel
                 selectedItems = []
                 selectedWorks = []
+                model.items = [] // sem flash da lista anterior na troca
             })) {
             Section {
+                // monocromático no accent do tema — rótulo azul/índigo/
+                // rosa competia com a identidade laranja da biblioteca
                 Label("Todos os livros", systemImage: "books.vertical.fill")
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(Palette.accent)
                     .badge(model.stats?.totalItems ?? model.items.count)
                     .tag(SidebarSel.all)
                 Label("Obras (dedup)", systemImage: "square.on.square")
-                    .foregroundStyle(.indigo)
+                    .foregroundStyle(Palette.accent)
                     .badge(model.stats?.totalWorks ?? model.works.count)
                     .tag(SidebarSel.works)
                 Label("Estatísticas", systemImage: "chart.bar.fill")
                     .foregroundStyle(Palette.accent)
                     .tag(SidebarSel.stats)
                 Label("Comparar bundle", systemImage: "checkmark.rectangle.stack.fill")
-                    .foregroundStyle(.pink)
+                    .foregroundStyle(Palette.accent)
                     .tag(SidebarSel.compare)
             } header: {
                 Text("Biblioteca")
@@ -346,7 +356,6 @@ struct LibraryView: View {
             Color.clear.preference(key: ColWidthKey.self,
                                    value: ["sidebar": g.size.width])
         })
-        .id(colResetID) // "Restaurar proporção" remonta e aplica o ideal
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 if model.sessionExpired {
@@ -525,9 +534,13 @@ struct LibraryView: View {
 
     /// Item efetivo no detalhe: o clicado, ou — com bundle selecionado —
     /// o primeiro livro da lista (o meio já mostra a ficha do bundle).
+    /// Se a seleção aponta pra um item fora da lista atual (stale),
+    /// cai no primeiro em vez de duplicar a ficha do bundle na direita.
     private var effectiveItemSelection: Int64? {
-        if let id = selectedItems.sorted().first { return id }
+        if let id = selectedItems.sorted().first,
+           model.items.contains(where: { $0.id == id }) { return id }
         if case .purchase = model.selection { return model.items.first?.id }
+        if let id = selectedItems.sorted().first { return id }
         return nil
     }
 
@@ -655,7 +668,7 @@ struct PurchaseDetailContent: View {
                     MetaField(label: "Itens", value: "\(purchase.itemCount)")
                 }
             }
-            SectionCard(title: "Formatos", icon: "doc.on.doc") {
+            SectionCard(title: "Formatos de arquivo", icon: "doc.on.doc") {
                 HStack(spacing: 6) {
                     ForEach(formatCounts, id: \.0) { f, n in
                         FormatChip(format: f)
@@ -709,7 +722,7 @@ struct PurchaseRowView: View {
             HStack(spacing: 4) {
                 if let store = purchase.store, store != "humble" {
                     Text(store).font(rounded(.caption2, weight: .bold))
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(Palette.accent)
                     Text("·")
                 }
                 Text(String(purchase.purchasedAt?.prefix(10) ?? ""))
@@ -763,8 +776,8 @@ struct WorkRowView: View {
                     Text("×\(work.copies)")
                         .font(rounded(.caption2, weight: .bold)).monospacedDigit()
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.indigo.opacity(0.15), in: .capsule)
-                        .foregroundStyle(.indigo)
+                        .background(Palette.accent.opacity(0.15), in: .capsule)
+                        .foregroundStyle(Palette.accent)
                 }
             }
         }
@@ -1269,6 +1282,15 @@ struct EditEditionSheet: View {
                       systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
             }
+            // data aceita: ano, ano-mês ou completa — texto solto quebrava
+            // ordenação/filtragem por ano sem aviso
+            if !pubDate.isEmpty,
+               pubDate.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
+                             options: .regularExpression) == nil {
+                Label("Data inválida — use 2024, 2024-03 ou 2024-03-15",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             if onChangeCover != nil {
                 HStack(spacing: 10) {
                     CoverBadge(cover: edition.coverURL,
@@ -1286,7 +1308,10 @@ struct EditEditionSheet: View {
                            Int(pages), place, language, kind)
                     dismiss()
                 }
-                .disabled(!pages.isEmpty && Int(pages) == nil)
+                .disabled((!pages.isEmpty && Int(pages) == nil)
+                          || (!pubDate.isEmpty
+                              && pubDate.range(of: #"^\d{4}(-\d{2})?(-\d{2})?$"#,
+                                               options: .regularExpression) == nil))
                 .buttonStyle(.borderedProminent).tint(Palette.accent)
                 .keyboardShortcut(.defaultAction)
             }

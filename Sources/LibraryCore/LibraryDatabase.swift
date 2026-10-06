@@ -278,7 +278,8 @@ public actor LibraryDatabase {
     }
 
     public func purchaseRows(sort: PurchaseSort = .recent) throws -> [PurchaseRow] {
-        let order = sort == .title ? "p.title" : "p.purchased_at DESC"
+        let order = sort == .title
+            ? "p.title COLLATE NOCASE" : "p.purchased_at DESC"
         return try db.read { d in
             try PurchaseRow.fetchAll(d, sql: """
                 SELECT p.id, p.title, p.purchased_at, p.total_cents, p.currency,
@@ -401,6 +402,11 @@ public actor LibraryDatabase {
                                 json_extract(i.extras,'$.payee')) AS publisher,
                        CASE WHEN ed.id IS NULL
                             OR json_extract(ed.extras,'$.skeleton') = 1
+                            OR (COALESCE(wk.description,'') = ''
+                                AND COALESCE(
+                                    json_extract(ed.extras,'$.desc'),0) = 0
+                                AND COALESCE(NULLIF(ed.isbn13,''),
+                                    NULLIF(ed.isbn10,'')) IS NOT NULL)
                             THEN 1 ELSE 0 END AS needs_enrich
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
@@ -466,9 +472,12 @@ public actor LibraryDatabase {
             sql += " GROUP BY i.id"
             switch sort {
             case .title:
-                sql += " ORDER BY display_title"
+                sql += " ORDER BY display_title COLLATE NOCASE"
             case .author:
-                sql += " ORDER BY authors IS NULL, authors, display_title"
+                sql += """
+                     ORDER BY authors IS NULL, authors COLLATE NOCASE,
+                         display_title
+                    """
             case .pubYear:
                 sql += """
                      ORDER BY substr(ed.pub_date,1,4) IS NULL,
@@ -479,7 +488,11 @@ public actor LibraryDatabase {
             case .publisher:
                 sql += """
                      ORDER BY COALESCE(ed.publisher,
-                         json_extract(i.extras,'$.payee'), ''), display_title
+                         json_extract(i.extras,'$.payee')) IS NULL,
+                         COALESCE(ed.publisher,
+                             json_extract(i.extras,'$.payee'))
+                             COLLATE NOCASE,
+                         display_title
                     """
             case .copies:
                 // itens cujo work tem mais cópias primeiro — o rótulo
@@ -621,6 +634,8 @@ public actor LibraryDatabase {
                 """)
             var set = Set<String>()
             for v in vals {
+                // mesma regra do gráfico: rótulo só-numérico não é editora
+                if let v, !publisherLabelIsValid(v) { continue }
                 set.insert(v.map(canonicalPublisher) ?? Self.noPublisherLabel)
             }
             return set.sorted()

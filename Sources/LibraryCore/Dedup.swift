@@ -110,9 +110,12 @@ extension LibraryDatabase {
             sql += " GROUP BY w.id"
             switch sort {
             case .title:
-                sql += " ORDER BY w.title"
+                sql += " ORDER BY w.title COLLATE NOCASE"
             case .author:
-                sql += " ORDER BY authors IS NULL, authors, w.title"
+                sql += """
+                     ORDER BY authors IS NULL, authors COLLATE NOCASE,
+                         w.title
+                    """
             case .pubYear:
                 sql += """
                      ORDER BY MIN(substr(e.pub_date,1,4)) IS NULL,
@@ -121,7 +124,10 @@ extension LibraryDatabase {
             case .recent:
                 sql += " ORDER BY MAX(p.purchased_at) DESC, w.title"
             case .publisher:
-                sql += " ORDER BY publisher, w.title"
+                sql += """
+                     ORDER BY publisher IS NULL, publisher COLLATE NOCASE,
+                         w.title
+                    """
             case .copies:
                 sql += " ORDER BY copies DESC, w.title"
             }

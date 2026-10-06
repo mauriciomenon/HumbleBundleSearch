@@ -60,16 +60,24 @@ extension LibraryDatabase {
             // variantes da mesma editora ("O'Reilly" vs "O'Reilly Media") somam junto
             var merged: [String: Double] = [:]
             for p in rawPublishers {
-                merged[canonicalPublisher(p.label), default: 0] += p.value
+                guard publisherLabelIsValid(p.label) else { continue }
+                merged[canonicalPublisher(
+                    p.label.trimmingCharacters(in: .whitespaces)),
+                    default: 0] += p.value
             }
             s.itemsPerPublisher = merged
                 .map { StatPoint(label: $0.key, value: $0.value) }
                 .sorted { $0.value == $1.value ? $0.label < $1.label
                                                : $0.value > $1.value }
                 .prefix(15).map { $0 }
+            // conta LIVROS (items), não obras — o clique filtra a lista de
+            // itens e a contagem precisa bater com o que aparece lá
             s.itemsPerAuthor = try StatPoint.fetchAll(d, sql: """
-                SELECT a.name AS label, COUNT(DISTINCT wa.work_id) AS value
-                FROM authors a JOIN work_authors wa ON wa.author_id = a.id
+                SELECT a.name AS label, COUNT(i.id) AS value
+                FROM authors a
+                JOIN work_authors wa ON wa.author_id = a.id
+                JOIN editions e ON e.work_id = wa.work_id
+                JOIN items i ON i.edition_id = e.id
                 GROUP BY a.id ORDER BY value DESC, label LIMIT 12
                 """)
             s.editionsPerPubYear = try StatPoint.fetchAll(d, sql: """
@@ -103,6 +111,16 @@ extension LibraryDatabase {
     }
 }
 
+/// Editora só numérica/pontuada ("2023", "2019-03", "(2019)", "c2019")
+/// nunca é editora de verdade — lixo de fonte externa não vira barra
+/// nem opção de filtro.
+public func publisherLabelIsValid(_ name: String) -> Bool {
+    let t = name.trimmingCharacters(in: .whitespaces)
+    guard !t.isEmpty, t != LibraryDatabase.noPublisherLabel else { return true }
+    return t.range(of: #"^[cC]?[\d\s\-.(),&]+$"#,
+                   options: .regularExpression) == nil
+}
+
 /// Agrupa variantes da mesma editora. Fontes diferentes trazem o nome legal
 /// completo ("O'Reilly Media, Incorporated", "Wiley & Sons, Incorporated,
 /// John", "de Gruyter GmbH, Walter") — alias por substring normalizada cobre
@@ -117,7 +135,7 @@ public func canonicalPublisher(_ name: String) -> String {
     let aliases: [(String, String)] = [
         ("oreilly", "O'Reilly"),
         ("packt", "Packt"), ("no starch", "No Starch Press"),
-        ("manning", "Manning"), ("pragmatic", "Pragmatic"),
+        ("manning", "Manning"), ("pragmatic", "Pragmatic Bookshelf"),
         ("sitepoint", "SitePoint"), ("leanpub", "Leanpub"),
         ("mit press", "MIT Press"), ("de gruyter", "de Gruyter"),
         ("casa do codigo", "Casa do Código"),

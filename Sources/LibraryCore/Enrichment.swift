@@ -556,6 +556,28 @@ extension LibraryDatabase {
                 needDesc: true, needOL: true, prefetched: draft,
                 isbnFetch: isbnFetch, olFetch: OpenLibrary.fetch)
         }
+        // último backend também no retry manual — a página da editora
+        // (extras.url do payload) cobre capa/sinopse que GB e OL não têm
+        if let pub = try await db.read({ d in
+            try Row.fetchOne(d, sql: """
+                SELECT e.id AS eid, e.work_id AS wid,
+                       json_extract(i.extras,'$.url') AS url,
+                       COALESCE(json_extract(e.extras,'$.cover'),'') AS cover,
+                       (SELECT COALESCE(w.description,'') FROM works w
+                        WHERE w.id = e.work_id) AS wdesc
+                FROM items i JOIN editions e ON e.id = i.edition_id
+                WHERE i.id = ?
+                """, arguments: [itemId])
+            .map { (eid: $0["eid"] as Int64, wid: $0["wid"] as Int64,
+                    url: $0["url"] as String?, cover: $0["cover"] as String,
+                    wdesc: $0["wdesc"] as String) }
+        }), let url = pub.url, !url.isEmpty,
+           pub.cover.isEmpty || pub.wdesc.isEmpty {
+            let m = await PublisherMeta.fetch(url)
+            try await db.write { d in
+                try applyPublisherMeta(m, eid: pub.eid, wid: pub.wid, d: d)
+            }
+        }
         return true
     }
 
@@ -610,34 +632,44 @@ extension LibraryDatabase {
         }
         var n = 0
         for r in rows {
-            let eid = r.eid, wid = r.wid, url = r.url
-            let m = await fetch(url)
+            let m = await fetch(r.2)
             try await db.write { d in
-                if let cover = m.cover {
-                    try d.execute(sql: """
-                        UPDATE editions SET extras = json_set(
-                            COALESCE(extras,'{}'),'$.cover',?)
-                        WHERE id=?
-                          AND COALESCE(json_extract(extras,'$.cover'),'') = ''
-                        """, arguments: [cover, eid])
-                }
-                if let desc = m.description, !desc.isEmpty {
-                    try d.execute(sql: """
-                        UPDATE works SET description=?
-                        WHERE id=? AND COALESCE(description,'')=''
-                        """, arguments: [desc, wid])
-                }
-                try d.execute(sql: """
-                    UPDATE editions SET extras = json_set(
-                        COALESCE(extras,'{}'),'$.pub_try',1)
-                    WHERE id=?
-                    """, arguments: [eid])
+                try applyPublisherMeta(m, eid: r.0, wid: r.1, d: d)
             }
             if m.cover != nil || m.description != nil { n += 1 }
             try? await Task.sleep(for: .milliseconds(300))
         }
         if n > 0 { Log.write("enrich", "publisherPass: \(n) itens via página da editora") }
         return n
+    }
+
+    /// Escreve capa/sinopse vindas da página da editora — compartilhado
+    /// entre a passada em lote e o retry individual de um item.
+    /// pub_try só marca quando a página respondeu (reached).
+    nonisolated private func applyPublisherMeta(_ m: PublisherMeta.Result,
+                                                eid: Int64, wid: Int64,
+                                                d: Database) throws {
+        if let cover = m.cover {
+            try d.execute(sql: """
+                UPDATE editions SET extras = json_set(
+                    COALESCE(extras,'{}'),'$.cover',?)
+                WHERE id=?
+                  AND COALESCE(json_extract(extras,'$.cover'),'') = ''
+                """, arguments: [cover, eid])
+        }
+        if let desc = m.description, !desc.isEmpty {
+            try d.execute(sql: """
+                UPDATE works SET description=?
+                WHERE id=? AND COALESCE(description,'')=''
+                """, arguments: [desc, wid])
+        }
+        if m.reached {
+            try d.execute(sql: """
+                UPDATE editions SET extras = json_set(
+                    COALESCE(extras,'{}'),'$.pub_try',1)
+                WHERE id=?
+                """, arguments: [eid])
+        }
     }
 
     /// Itens sem match externo viram edição "esquelética" com o que o payload
@@ -1140,7 +1172,8 @@ extension LibraryDatabase {
         }
         try db.write { d in
             try d.execute(sql: """
-                UPDATE editions SET publisher=?, pub_date=?, isbn13=?, isbn10=?,
+                UPDATE editions SET publisher=?, pub_date=?,
+                    isbn13=COALESCE(?, isbn13), isbn10=COALESCE(?, isbn10),
                     pages=?, place=?, language=?, kind=? WHERE id=?
                 """, arguments: [n(publisher), n(pubDate),
                                  n(isbn13).flatMap(Self.normalizeISBN),
@@ -1433,6 +1466,10 @@ public enum PublisherMeta {
     public struct Result: Sendable {
         public var cover: String?
         public var description: String?
+        /// HTTP 200 recebido — página existe mas não tinha meta útil.
+        /// Sem isso, falha de rede/Cloudflare marcaria pub_try=1 e o
+        /// item nunca mais seria tentado (mesmo bug das flags desc/ol).
+        public var reached = false
     }
 
     public static func fetch(_ urlString: String) async -> Result {
@@ -1449,7 +1486,7 @@ public enum PublisherMeta {
         }
         // meta tags ficam no <head> — 200 KB cobrem sem baixar o resto
         let html = String(data: data.prefix(200_000), encoding: .utf8) ?? ""
-        var r = Result()
+        var r = Result(); r.reached = true
         // og("image") já cobre og:image e twitter:image; secure_url/url
         // são variantes que No Starch usa no lugar do og:image simples
         r.cover = og("image", in: html) ?? og("image:secure_url", in: html)
@@ -1486,24 +1523,26 @@ public enum PublisherMeta {
 
     /// <meta property="og:X" content="…"> — aceita as duas ordens de
     /// atributo e property/name.
+    /// Valor de um atributo respeitando a aspa de abertura —
+    /// `content="It's a guide"` para no '"' certo (a versão com
+    /// `[^'"]+` truncava em apóstrofo e gravava "It" como sinopse).
+    private static func attrValue(_ name: String, in tag: String) -> String? {
+        guard let r = tag.range(of: "\(name)=[\"']",
+                                options: .regularExpression) else { return nil }
+        let q = tag[tag.index(before: r.upperBound)]
+        guard let end = tag[r.upperBound...].firstIndex(of: q) else { return nil }
+        let raw = String(tag[r.upperBound..<end])
+        let val = unescape(raw.removingPercentEncoding ?? raw)
+        return val.isEmpty ? nil : val
+    }
+
     private static func og(_ prop: String, in html: String) -> String? {
         for kind in ["og:\(prop)", "twitter:\(prop)"] {
             for attr in ["property", "name"] {
-                for pat in [
-                    "<meta[^>]*\(attr)=['\"]\(kind)['\"][^>]*content=['\"]([^'\"]+)['\"]",
-                    "<meta[^>]*content=['\"]([^'\"]+)['\"][^>]*\(attr)=['\"]\(kind)['\"]",
-                ] {
-                    if let m = html.range(of: pat, options: .regularExpression) {
-                        let tag = String(html[m])
-                        if let cr = tag.range(of: #"content=['"]([^'"]+)['"]"#,
-                                              options: .regularExpression) {
-                            var c = String(tag[cr])
-                            c.removeFirst("content=".count + 1)
-                            c.removeLast()
-                            let val = unescape(c.removingPercentEncoding ?? c)
-                            if !val.isEmpty { return val }
-                        }
-                    }
+                let pat = "<meta[^>]*\(attr)=['\"]\(kind)['\"][^>]*>"
+                if let m = html.range(of: pat, options: .regularExpression),
+                   let v = attrValue("content", in: String(html[m])) {
+                    return v
                 }
             }
         }

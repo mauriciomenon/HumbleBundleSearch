@@ -63,9 +63,21 @@ final class LibraryModel {
     /// Autor exato vindo das barras de stats — não polui a caixa de busca.
     var authorFilter: String?
     var storeFilter: String?
-    var sortMode: LibraryDatabase.ItemSort = .title
+    /// Ordenações persistidas entre sessões — escolher "por autor" não
+    /// voltava pra "título" a cada relaunch.
+    var sortMode: LibraryDatabase.ItemSort = {
+        UserDefaults.standard.string(forKey: "itemSort")
+            .flatMap(LibraryDatabase.ItemSort.init) ?? .title
+    }() {
+        didSet { UserDefaults.standard.set(sortMode.rawValue, forKey: "itemSort") }
+    }
     /// Ordenação da lista de bundles na sidebar (nome/data de compra).
-    var purchaseSort: LibraryDatabase.PurchaseSort = .recent
+    var purchaseSort: LibraryDatabase.PurchaseSort = {
+        UserDefaults.standard.string(forKey: "purchaseSort")
+            .flatMap(LibraryDatabase.PurchaseSort.init) ?? .recent
+    }() {
+        didSet { UserDefaults.standard.set(purchaseSort.rawValue, forKey: "purchaseSort") }
+    }
     var pendingOnly = false
     var dupOnly = false
     var selection: SidebarSel = .all
@@ -135,7 +147,13 @@ final class LibraryModel {
                 stats = try await db?.stats()
             case .compare:
                 break
-            case .all, .purchase:
+            case .purchase:
+                // bundle selecionado mostra a lista INTEIRA do bundle —
+                // busca/filtros da sessão anterior escondiam livros e o
+                // detalhe caía num fallback duplicado
+                items = (try await db?.itemRows(
+                    purchaseId: selectedPurchaseId, sort: sortMode)) ?? []
+            case .all:
                 let fuzzy = fuzzyMode && !searchText.isEmpty
                 var rows = try await db?.itemRows(
                     purchaseId: selectedPurchaseId,
@@ -294,15 +312,25 @@ final class LibraryModel {
         }
         isBusy = true
         defer { isBusy = false }
-        var total = 0
+        var total = 0, failed = 0
         for path in folders {
-            total += (try? await db.linkLocalFiles(
-                in: URL(fileURLWithPath: path))) ?? 0
+            do {
+                total += try await db.linkLocalFiles(
+                    in: URL(fileURLWithPath: path))
+            } catch {
+                // uma pasta removida não deve fingir "Nada casou" —
+                // vai pro log e pro resumo
+                failed += 1
+                Log.write("files", "vincular \(path): falhou — \(error.localizedDescription)")
+            }
         }
         alertTitle = "Vinculação"
         alertMessage = total > 0
             ? "\(total) arquivos vinculados em \(folders.count) pasta(s)"
             : "Nada casou por md5 nas pastas configuradas"
+        if failed > 0 {
+            alertMessage! += " — \(failed) pasta(s) falharam (ver log)"
+        }
         Log.write("files", "vincular pastas globais: \(total)")
         await load()
     }
@@ -336,7 +364,9 @@ final class LibraryModel {
     func enrichItem(_ id: Int64) async -> Bool {
         do {
             let ok = try await db?.enrichItem(id) ?? false
-            if ok { await load() }
+            // ok==false pode ter escrito mesmo assim (apply na edição já
+            // existente) — recarrega sempre pra lista não ficar stale
+            await load()
             return ok
         } catch {
             alertTitle = "Falha ao enriquecer"

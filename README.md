@@ -11,14 +11,26 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   ISBN criam edição de verdade e já deduplicam
 - **Obras ≠ edições ≠ cópias**: o mesmo livro em 2 bundles ou 2 lojas aparece
   como 1 obra com N cópias; edições BR/US diferentes ficam separadas
-- **Enriquecimento**: Google Books (ISBN, autores, editora, páginas, capa) +
-  OpenLibrary (local de publicação, sumário) — re-rodável
-- **Busca FTS5** + filtros (formato, editora, ano) + **fuzzy** (fzf-lite)
+- **Enriquecimento multi-backend**: Google Books (API key opcional em
+  Ajustes ou `GOOGLE_BOOKS_API_KEY`; a quota anônima é zero) → OpenLibrary
+  (sinopse, lugar, sumário, edição→obra) → página da própria editora
+  (`og:image`/`og:description` — capa oficial e descrição)
+- **Busca FTS5** + filtros (formato, editora, ano, autor, loja) +
+  **fuzzy** (fzf-lite) + ordenação persistente (título, autor, editora,
+  ano de publicação, compra recente, cópias)
 - **Dedup visual**: merge manual, desvincular, coleções/séries
-- **Estatísticas**: gráficos Swift Charts (compras/ano, gasto, editoras,
-  formatos)
+- **Estatísticas**: gráficos Swift Charts (compras/ano, gasto por moeda,
+  editoras canônicas, autores, formatos) — hover mostra valor, clique
+  filtra a biblioteca
 - **"Devo comprar?"**: cole o link de um bundle (ou os títulos) e veja o que
   você já tem, edições que possui, títulos parecidos e assuntos próximos
+- **Arquivos locais**: até 3 pastas globais de busca + vinculação por
+  livro (menu `…` do card Arquivos) — casamento por md5 dos downloads
+- **UI**: navegação de bundle abre a ficha no meio e o 1º livro na direita;
+  lista monocromática no accent do tema; fonte +/- nos menus `…`;
+  proporção das 3 colunas persistida (reset no menu Filtros); status
+  "Metadados pendentes" com retry; log circular em
+  `~/Library/Logs/HumbleBundleSearch.log` (~1 MB)
 - **Tema** claro/escuro/sistema em Ajustes (⌘,)
 
 ## Requisitos
@@ -82,13 +94,16 @@ Sources/
     LibraryDatabase.swift  # actor + records + upserts idempotentes
     HumbleImporter.swift   # export JSON + sync via API (HumbleSync)
     CSVImporter.swift      # outras lojas
-    Enrichment.swift       # Google Books + OpenLibrary + covers
+    Enrichment.swift       # Google Books + OpenLibrary + publisher page
     Dedup.swift            # works/copies/merge/séries
-    Stats.swift            # agregações p/ charts
+    Stats.swift            # agregações p/ charts + canonicalPublisher
     Fuzzy.swift            # matching por subsequência
     BundleReport.swift     # scraper + relatório "devo comprar?"
     SafariCookies.swift    # lê _simpleauth_sess do Cookies.binarycookies
-    Keychain.swift         # cookie no Keychain (fallback p/ outros browsers)
+    Keychain.swift         # cookie/chave GB no Keychain
+    Log.swift              # log circular ~1 MB (flock, corte por linha)
+    CoverStore.swift       # cache de capas em ~/Library/Caches
+    LocalFiles.swift       # pastas de busca (máx 3) + link por md5
   HumbleBundleSearch/   # SwiftUI (views, model, tema)
 Tests/LibraryCoreTests/ # 10 testes, DBs in-memory
 ```

@@ -59,8 +59,10 @@ struct SettingsView: View {
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Button("Salvar chave") {
-                        Keychain.set(gbKey, account: "google_books_key")
-                        gbKeySaved = true
+                        // mostra o que de fato aconteceu — Keychain pode
+                        // falhar (permissão, cadeado trancado) e fingir salvo
+                        gbKeySaved = Keychain.set(gbKey,
+                                                  account: "google_books_key")
                     }
                     .disabled(gbKey.isEmpty)
                     if gbKeySaved { Text("salvo").foregroundStyle(.secondary) }

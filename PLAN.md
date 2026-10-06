@@ -109,6 +109,24 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [x] **C10** — publicar: GitHub `mauriciomenon` + GitLab, branch `master`
 - [x] **C11** — relatório "devo comprar?" por link ou lista colada:
   já tenho (+ edições), título parecido (fuzzy), assunto próximo (tokens)
+- [x] **C12** — hardening pós-review multi-agente (28 achados): proveniência
+  real por fonte, merge/poda de órfãos, ISBN 10↔13 normalizado, exit codes
+  no CLI, stats por moeda, pendência inclui sem-sinopse, flags só com dado
+- [x] **C13** — metadados multi-backend: Google Books com API key (quota
+  anônima = 0, projeto compartilhado), OpenLibrary edição→obra, página da
+  editora (`og:image`/`og:description`, `pub_try` só com resposta)
+- [x] **C14** — UX biblioteca: bundle abre ficha no meio + 1º livro na
+  direita; ordenação persistente (autor/ano/etc.); separador marcante;
+  lista monocromática no accent; fonte ±2 passos via `dynamicTypeSize`;
+  colunas persistidas + reset; `…` nos cards (editar/capa/vincular);
+  pastas globais de arquivos (máx 3); log circular 1 MB (flock); stats
+  com contagem nos rótulos e hover isolado por gráfico
+
+## Release 0.90
+
+Estado atual: pipeline completo (import → dedup → enriquecimento → busca),
+UI consolidada, ~37 testes verdes. Pendente externo: itens sem edição
+aguardam chave do Google Books (quota anônima é zero — não reseta).
 
 ## Publicação (C10)
 

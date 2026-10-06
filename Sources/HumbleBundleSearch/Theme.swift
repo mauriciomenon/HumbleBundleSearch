@@ -60,12 +60,13 @@ struct BookBadge: View {
 /// Passo de fonte da UI: 0 = tamanho padrão atual (.large), ±1/±2 sobe ou
 /// desce uma categoria de Dynamic Type — todas as fontes do app são
 /// estilos dinâmicos (.system(style)), então um só ambiente escala tudo.
-func uiSizeCategory(_ step: Int) -> ContentSizeCategory {
+/// `dynamicTypeSize` é a API atual; `sizeCategory` está deprecada.
+func uiTypeSize(_ step: Int) -> DynamicTypeSize {
     switch step {
     case -2: .small
     case -1: .medium
-    case 1: .extraLarge
-    case 2...: .extraExtraLarge
+    case 1: .xLarge
+    case 2...: .xxLarge
     default: .large
     }
 }

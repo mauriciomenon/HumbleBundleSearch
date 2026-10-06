@@ -30,8 +30,14 @@ private struct BarInteract: ViewModifier {
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .onContinuousHover { phase in
                         switch phase {
-                        case .active(let loc): hover = hit(loc, geo, proxy)
-                        case .ended: hover = nil
+                        // onContinuousHover dispara a cada pixel — só
+                        // atualiza quando o alvo muda, senão cada mexida
+                        // do mouse recompunha todos os gráficos
+                        case .active(let loc):
+                            let h = hit(loc, geo, proxy)
+                            if h != hover { hover = h }
+                        case .ended:
+                            if hover != nil { hover = nil }
                         }
                     }
                     .onTapGesture { loc in
@@ -50,6 +56,101 @@ private struct BarInteract: ViewModifier {
             ? proxy.value(atX: rel.x, as: String.self)
             : proxy.value(atY: rel.y, as: String.self)
         return label.flatMap { l in points.first { $0.label == l } }
+    }
+}
+
+/// Cada gráfico tem seu próprio hover — antes um @State único era
+/// compartilhado por TODOS os gráficos: passar o mouse numa barra
+/// esmaecia as barras dos outros e injetava um RuleMark com categoria
+/// estranha neles (o "efeito metralhadora" a cada movimento).
+private func barGrad(_ c: Color, _ axis: BarInteract.Ax = .x) -> LinearGradient {
+    LinearGradient(colors: [c, c.opacity(0.55)],
+                   startPoint: axis == .x ? .top : .leading,
+                   endPoint: axis == .x ? .bottom : .trailing)
+}
+
+/// Barras verticais por ano — hover mostra valor, clique aplica o filtro.
+private struct YearBars: View {
+    let points: [StatPoint]
+    let color: Color
+    var money = false
+    var onSelect: (StatPoint) -> Void = { _ in }
+    @State private var hover: StatPoint?
+
+    var body: some View {
+        Chart {
+            ForEach(points.indices, id: \.self) { i in
+                BarMark(x: .value("Ano", points[i].label),
+                        y: .value("v", points[i].value))
+                .foregroundStyle(barGrad(color))
+                .cornerRadius(4)
+                .opacity(hover == nil || hover?.label == points[i].label ? 1 : 0.45)
+            }
+            if let h = hover { HoverMark(point: h, axis: .x, money: money) }
+        }
+        .frame(height: 170)
+        .modifier(BarInteract(axis: .x, points: points,
+                              hover: $hover, onSelect: onSelect))
+    }
+}
+
+/// Barras horizontais categóricas — rótulo com contagem embutida.
+private struct CatBars: View {
+    let points: [StatPoint]
+    let height: CGFloat
+    var onSelect: (StatPoint) -> Void = { _ in }
+    @State private var hover: StatPoint?
+
+    var body: some View {
+        Chart {
+            ForEach(points.indices, id: \.self) { i in
+                let p = points[i]
+                BarMark(x: .value("v", p.value), y: .value("c", p.label))
+                .foregroundStyle(barGrad(categorical[i % categorical.count], .y))
+                .cornerRadius(4)
+                .opacity(hover == nil || hover?.label == p.label ? 1 : 0.45)
+            }
+            if let h = hover { HoverMark(point: h, axis: .y, money: false) }
+        }
+        .chartYAxis {
+            // rótulo da categoria ganha a contagem: "O'Reilly (95)"
+            AxisMarks { v in
+                AxisValueLabel {
+                    if let name = v.as(String.self),
+                       let p = points.first(where: { $0.label == name }) {
+                        Text("\(name) (\(Int(p.value)))")
+                    }
+                }
+            }
+        }
+        .frame(height: height)
+        .modifier(BarInteract(axis: .y, points: points,
+                              hover: $hover, onSelect: onSelect))
+    }
+}
+
+/// Barras de formatos de arquivo — cor por formato (semântica, não a
+/// lista monocromática), contagem no tooltip do hover.
+private struct FormatBars: View {
+    let points: [StatPoint]
+    var onSelect: (StatPoint) -> Void = { _ in }
+    @State private var hover: StatPoint?
+
+    var body: some View {
+        Chart {
+            ForEach(points.indices, id: \.self) { i in
+                let p = points[i]
+                BarMark(x: .value("Formato", p.label),
+                        y: .value("Arquivos", p.value))
+                .foregroundStyle(barGrad(Palette.format(p.label)))
+                .cornerRadius(4)
+                .opacity(hover == nil || hover?.label == p.label ? 1 : 0.45)
+            }
+            if let h = hover { HoverMark(point: h, axis: .x, money: false) }
+        }
+        .frame(height: 160)
+        .modifier(BarInteract(axis: .x, points: points,
+                              hover: $hover, onSelect: onSelect))
     }
 }
 
@@ -88,14 +189,6 @@ struct StatsContent: View {
     let stats: LibraryStats
     var onFilter: ((StatFilter) -> Void)? = nil
 
-    @State private var hover: StatPoint?
-
-    private func grad(_ c: Color, _ axis: BarInteract.Ax = .x) -> LinearGradient {
-        LinearGradient(colors: [c, c.opacity(0.55)],
-                       startPoint: axis == .x ? .top : .leading,
-                       endPoint: axis == .x ? .bottom : .trailing)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()),
@@ -120,13 +213,14 @@ struct StatsContent: View {
             chartsRow(
                 SectionCard(title: "Compras por ano — clique filtra",
                             icon: "calendar") {
-                    yearChart(stats.purchasesPerYear, color: .orange) {
+                    YearBars(points: stats.purchasesPerYear, color: .orange) {
                         onFilter?(.year($0.label))
                     }
                 },
                 SectionCard(title: "Gasto por ano — clique filtra",
                             icon: "dollarsign.circle") {
-                    yearChart(stats.spendPerYear, color: .teal, money: true) {
+                    YearBars(points: stats.spendPerYear, color: .teal,
+                             money: true) {
                         // label pode ser "2020 BRL" — o filtro é o ano
                         onFilter?(.year(String($0.label.prefix(4))))
                     }
@@ -135,7 +229,7 @@ struct StatsContent: View {
             if !stats.editionsPerPubYear.isEmpty {
                 SectionCard(title: "Edições por ano de publicação — clique filtra",
                             icon: "books.vertical") {
-                    yearChart(stats.editionsPerPubYear, color: .purple) {
+                    YearBars(points: stats.editionsPerPubYear, color: .purple) {
                         onFilter?(.pubYear($0.label))
                     }
                 }
@@ -144,37 +238,27 @@ struct StatsContent: View {
             chartsRow(
                 SectionCard(title: "Autores (top 12) — clique filtra",
                             icon: "person.2") {
-                    catChart(stats.itemsPerAuthor, height: 280) {
+                    CatBars(points: stats.itemsPerAuthor, height: 280) {
                         onFilter?(.author($0.label))
                     }
                 },
                 SectionCard(title: "Livros por editora (top 15) — clique filtra",
                             icon: "building.2") {
-                    catChart(stats.itemsPerPublisher, height: 280) {
+                    CatBars(points: stats.itemsPerPublisher, height: 280) {
                         onFilter?(.publisher($0.label))
                     }
                 })
 
             chartsRow(
-                SectionCard(title: "Arquivos por formato — clique filtra",
+                SectionCard(title: "Formatos de arquivo — clique filtra",
                             icon: "doc.on.doc") {
-                    Chart {
-                        ForEach(stats.filesPerFormat.indices, id: \.self) { i in
-                            let p = stats.filesPerFormat[i]
-                            BarMark(x: .value("Formato", p.label),
-                                    y: .value("Arquivos", p.value))
-                            .foregroundStyle(grad(Palette.format(p.label)))
-                            .cornerRadius(4)
-                        }
-                        if let h = hover { HoverMark(point: h, axis: .x, money: false) }
+                    FormatBars(points: stats.filesPerFormat) {
+                        onFilter?(.format($0.label))
                     }
-                    .frame(height: 160)
-                    .modifier(BarInteract(axis: .x, points: stats.filesPerFormat,
-                                          hover: $hover) { onFilter?(.format($0.label)) })
                 },
                 SectionCard(title: "Livros por loja — clique filtra",
                             icon: "storefront") {
-                    catChart(stats.itemsPerStore, height: 160) {
+                    CatBars(points: stats.itemsPerStore, height: 160) {
                         onFilter?(.store($0.label))
                     }
                 })
@@ -191,42 +275,6 @@ struct StatsContent: View {
             }
             VStack(alignment: .leading, spacing: 20) { a; b }
         }
-    }
-
-    /// Barras verticais por ano — um matiz por métrica, hover mostra valor,
-    /// clique aplica o filtro correspondente na biblioteca.
-    private func yearChart(_ points: [StatPoint], color: Color,
-                           money: Bool = false,
-                           onSelect: @escaping (StatPoint) -> Void) -> some View {
-        Chart {
-            ForEach(points.indices, id: \.self) { i in
-                BarMark(x: .value("Ano", points[i].label),
-                        y: .value("v", points[i].value))
-                .foregroundStyle(grad(color))
-                .cornerRadius(4)
-                .opacity(hover == nil || hover?.label == points[i].label ? 1 : 0.45)
-            }
-            if let h = hover { HoverMark(point: h, axis: .x, money: money) }
-        }
-        .frame(height: 170)
-        .modifier(BarInteract(axis: .x, points: points, hover: $hover, onSelect: onSelect))
-    }
-
-    /// Barras horizontais categóricas — paleta com vizinhos distintos.
-    private func catChart(_ points: [StatPoint], height: CGFloat,
-                          onSelect: @escaping (StatPoint) -> Void) -> some View {
-        Chart {
-            ForEach(points.indices, id: \.self) { i in
-                let p = points[i]
-                BarMark(x: .value("v", p.value), y: .value("c", p.label))
-                .foregroundStyle(grad(categorical[i % categorical.count], .y))
-                .cornerRadius(4)
-                .opacity(hover == nil || hover?.label == p.label ? 1 : 0.45)
-            }
-            if let h = hover { HoverMark(point: h, axis: .y, money: false) }
-        }
-        .frame(height: height)
-        .modifier(BarInteract(axis: .y, points: points, hover: $hover, onSelect: onSelect))
     }
 }
 
