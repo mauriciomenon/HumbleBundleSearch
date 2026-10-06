@@ -319,7 +319,7 @@ public actor LibraryDatabase {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let storeId = try upsertStore(name: "manual")
         let today = String(ISO8601DateFormatter().string(from: Date()).prefix(10))
-        let key = "m-\(Int(Date().timeIntervalSince1970 * 1000))-\(Int.random(in: 100...999))"
+        let key = "m-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
         let pid = try upsertPurchase(Purchase(storeId: storeId, remoteKey: key,
                                             title: t, purchasedAt: today))
         var item = Item(purchaseId: pid, remoteName: t, machineName: key)

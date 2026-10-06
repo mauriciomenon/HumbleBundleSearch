@@ -338,7 +338,7 @@ extension LibraryDatabase {
         // durante os awaits de rede o usuário pode ter movido/desvinculado
         // o item — aborta em vez de desfazer a correção manual
         let cur = try await db.read { try Item.fetchOne($0, key: itemId) }
-        guard cur?.editionId == item.editionId else { return false }
+        guard let cur, cur.editionId == item.editionId else { return false }
         try apply(draft, to: item)
         try await db.write { d in
             // casou com a própria esquelética (mesmo ISBN)? preenche os
@@ -798,7 +798,8 @@ extension LibraryDatabase {
                 UPDATE editions SET publisher=?, pub_date=?, isbn13=?, isbn10=?,
                     pages=?, place=?, language=?, kind=? WHERE id=?
                 """, arguments: [n(publisher), n(pubDate), n(isbn13), n(isbn10),
-                                 pages, n(place), n(language), n(kind), id])
+                                 pages, n(place), n(language),
+                                 n(kind) == "print" ? "print" : "digital", id])
         }
         try rebuildFTS()
     }
