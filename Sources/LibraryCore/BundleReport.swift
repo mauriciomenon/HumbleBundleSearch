@@ -27,6 +27,7 @@ public struct BundleReportRow: Sendable, Identifiable {
     /// obras com tokens de assunto em comum (não exatas, não fuzzy)
     public var relatedTitles: [String]
     /// ids das obras que já possuo — navegação "abrir minha cópia"
+    /// Obras ja possuidas que casaram com este titulo — pra "Abrir minha copia".
     public var ownedWorkIds: [Int64] = []
 }
 

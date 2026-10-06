@@ -94,7 +94,7 @@ public struct ItemRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var authors: String?
     public var store: String?
     /// Sem edição ou edição esquelética — candidato a "Tentar de novo".
-    public var needsEnrich: Int
+    public var needsEnrich: Bool
 }
 
 public struct Work: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
@@ -286,7 +286,9 @@ public actor LibraryDatabase {
 
     /// Poda edições sem nenhum item e obras sem edição. Uma edição
     /// dividida por itens de outras compras é preservada.
+    /// Chamar SEMPRE dentro de db.write — a poda é parte da transacao da operacao.
     static func pruneOrphans(_ d: Database) throws {
+        assert(d.isInsideTransaction)
         try d.execute(sql: """
             DELETE FROM editions WHERE id NOT IN
                 (SELECT DISTINCT edition_id FROM items WHERE edition_id IS NOT NULL)
@@ -317,23 +319,24 @@ public actor LibraryDatabase {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let storeId = try upsertStore(name: "manual")
         let today = String(ISO8601DateFormatter().string(from: Date()).prefix(10))
-        let key = "m-\(Int(Date().timeIntervalSince1970 * 1000))"
+        let key = "m-\(Int(Date().timeIntervalSince1970 * 1000))-\(Int.random(in: 100...999))"
         let pid = try upsertPurchase(Purchase(storeId: storeId, remoteKey: key,
                                             title: t, purchasedAt: today))
         var item = Item(purchaseId: pid, remoteName: t, machineName: key)
-        item.id = try upsertItem(item)
+        let iid = try upsertItem(item)
+        item.id = iid
         var d = EditionDraft()
         d.title = t
         d.authors = authors
         d.publisher = publisher
         d.isbn13 = isbn13
         d.pubDate = pubDate
-        try apply(d, to: item, kind: kind)
-        if let format, !format.isEmpty, let iid = item.id {
+        try apply(d, to: item, kind: kind == "print" ? "print" : "digital")
+        if let format, !format.isEmpty {
             _ = try upsertDownload(Download(itemId: iid, format: format))
         }
         try rebuildFTS()
-        return item.id ?? 0
+        return iid
     }
 
     /// Apaga um item: downloads caem em cascata; depois poda órfãos.

@@ -68,7 +68,7 @@ extension LibraryDatabase {
     public func setEditionCover(_ editionId: Int64, imageData: Data) throws {
         let hash = Insecure.MD5.hash(data: imageData)
             .map { String(format: "%02x", $0) }.joined()
-        guard let url = URL(string: "custom://cover/\(hash)") else { return }
+        let url = URL(string: "custom://cover/\(hash)")! // md5 hex = path sempre valido
         CoverStore.store(imageData, for: url)
         try db.write { d in
             try d.execute(sql: """

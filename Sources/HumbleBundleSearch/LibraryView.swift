@@ -330,7 +330,7 @@ struct LibraryView: View {
                         let effective = selectedItems.contains(row.id)
                             ? selectedItems : [row.id]
                         let retryable = model.items
-                            .filter { effective.contains($0.id) && $0.needsEnrich == 1 }
+                            .filter { effective.contains($0.id) && $0.needsEnrich }
                             .map(\.id)
                         if !retryable.isEmpty {
                             Button {
@@ -953,6 +953,7 @@ struct EditEditionSheet: View {
                            Int(pages), place, language, kind)
                     dismiss()
                 }
+                .disabled(!pages.isEmpty && Int(pages) == nil)
                 .buttonStyle(.borderedProminent).tint(Palette.accent)
                 .keyboardShortcut(.defaultAction)
             }
