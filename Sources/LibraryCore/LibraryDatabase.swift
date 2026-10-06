@@ -181,7 +181,13 @@ public actor LibraryDatabase {
     let db: DatabaseQueue
 
     public init(path: String? = nil) throws {
-        db = try path.map { try DatabaseQueue(path: $0) } ?? DatabaseQueue()
+        // app e agente launchd abrem o mesmo arquivo — WAL + busy
+        // timeout senao um escreve enquanto o outro le e vira BUSY
+        var cfg = Configuration()
+        cfg.journalMode = .wal
+        cfg.busyMode = .timeout(5)
+        db = try path.map { try DatabaseQueue(path: $0, configuration: cfg) }
+            ?? DatabaseQueue(configuration: cfg)
         // backup antes de migrar: o db e o trabalho do usuario — uma
         // migracao ruim nao pode destruir o que ja foi enriquecido
         if let p = path,
@@ -264,10 +270,11 @@ public actor LibraryDatabase {
                 INSERT INTO downloads(item_id,format,size_bytes,url,local_path,md5,extras)
                 VALUES(?,?,?,?,?,?,?)
                 ON CONFLICT(item_id,format) DO UPDATE SET
-                    size_bytes=excluded.size_bytes, url=excluded.url,
+                    size_bytes=COALESCE(excluded.size_bytes, downloads.size_bytes),
+                    url=COALESCE(excluded.url, downloads.url),
                     local_path=COALESCE(excluded.local_path, downloads.local_path),
                     md5=COALESCE(excluded.md5, downloads.md5),
-                    extras=excluded.extras
+                    extras=COALESCE(excluded.extras, downloads.extras)
                 """, arguments: [dl.itemId, dl.format, dl.sizeBytes, dl.url, dl.localPath, dl.md5, dl.extras])
             return try Int64.fetchOne(d, sql: """
                 SELECT id FROM downloads WHERE item_id=? AND format=?

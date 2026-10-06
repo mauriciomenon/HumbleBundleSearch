@@ -156,9 +156,11 @@ extension LibraryDatabase {
                 """)
         }
         func esc(_ s: String?) -> String {
-            guard let s, !s.isEmpty else { return "" }
-            return s.contains(where: { ",\"\n".contains($0) })
-                ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
+            guard var v = s, !v.isEmpty else { return "" }
+            // =+-@ no inicio viram formula quando o CSV abre no Excel
+            if let f = v.first, "=+-@\t".contains(f) { v = "'" + v }
+            return v.contains(where: { ",\"\n".contains($0) })
+                ? "\"" + v.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : v
         }
         var out = "title,author,publisher,pubdate,isbn10,isbn13,pages,"
             + "language,store,bundle,date,total,currency,format\n"

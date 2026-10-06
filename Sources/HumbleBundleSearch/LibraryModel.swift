@@ -129,7 +129,6 @@ final class LibraryModel {
     /// Resultado da conferencia de downloads de um pedido
     /// (link /downloads?key=…) — lista separada do compare de bundle.
     var dlCheckRows: [DownloadCheckRow]?
-    var dlCheckTitle: String?
     var reportError: String?
 
     /// mudança nessa chave dispara reload via .task(id:)
@@ -305,10 +304,15 @@ final class LibraryModel {
             do {
                 var entries: [BundleEntry]
                 if !reportPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    var seen = Set<String>()
                     entries = reportPaste
                         .split(separator: "\n")
                         .map { String($0).trimmingCharacters(in: .whitespaces) }
-                        .filter { !$0.isEmpty }
+                        .filter {
+                            !$0.isEmpty
+                                && seen.insert(LibraryDatabase
+                                    .normalizeTitle($0)).inserted
+                        }
                         .map { BundleEntry(title: $0) }
                 } else if let url = URL(string: reportURL.trimmingCharacters(in: .whitespaces)) {
                     let page = try await BundleScraper.fetch(url)
@@ -399,8 +403,8 @@ final class LibraryModel {
         await withBusy("enrich") {
             do {
                 enrichProgress = "Iniciando…"
-                let (r, covers, ol, descs) = try await db.enrichAll { phase in
-                    Task { @MainActor [weak self] in
+                let (r, covers, ol, descs) = try await db.enrichAll { [weak self] phase in
+                    Task { @MainActor in
                         self?.enrichProgress = phase
                     }
                 }

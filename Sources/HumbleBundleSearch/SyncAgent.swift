@@ -23,14 +23,15 @@ enum SyncAgent {
             throw NSError(domain: label, code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "binário do app não encontrado"])
         }
+        // sem bash -c: o path do binario ia cru pro shell — quote/$( )
+        // no nome da pasta virava injecao. --daily roda sync+enrich.
         let plist = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0"><dict>
           <key>Label</key><string>\(label)</string>
           <key>ProgramArguments</key><array>
-            <string>/bin/bash</string><string>-c</string>
-            <string>"\(bin)" --sync &amp;&amp; "\(bin)" --enrich</string>
+            <string>\(bin.xmlEscaped)</string><string>--daily</string>
           </array>
           <key>StartCalendarInterval</key><dict>
             <key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer>
@@ -71,5 +72,15 @@ enum SyncAgent {
                 NSLocalizedDescriptionKey: msg.isEmpty
                     ? "launchctl falhou (\(p.terminationStatus))" : msg])
         }
+    }
+}
+
+private extension String {
+    /// & e < quebrariam o XML do plist.
+    var xmlEscaped: String {
+        replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

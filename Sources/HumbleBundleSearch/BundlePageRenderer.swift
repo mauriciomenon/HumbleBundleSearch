@@ -16,6 +16,7 @@ enum BundlePageRenderer {
         // o WKWebView precisa continuar vivo ate o fim do loop
         defer { web.stopLoading(); _ = web }
         var best: [String] = []
+        var lastCount = 0, stable = 0
         for _ in 0..<30 {
             try? await Task.sleep(for: .milliseconds(500))
             if Task.isCancelled { break }
@@ -30,7 +31,15 @@ enum BundlePageRenderer {
                         && seen.insert(LibraryDatabase.normalizeTitle($0)).inserted
                 }
             if titles.count > best.count { best = titles }
-            if best.count >= 2 { break }
+            // React monta itens em lotes — so sai quando o count nao
+            // muda entre dois polls seguidos (senao captura parcial)
+            if titles.count == lastCount, titles.count >= 2 {
+                stable += 1
+                if stable >= 2 { break }
+            } else {
+                stable = 0
+            }
+            lastCount = titles.count
         }
         return best
     }

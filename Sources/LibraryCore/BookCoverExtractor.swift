@@ -34,9 +34,11 @@ public enum BookCoverExtractor {
               let opf = rootfilePath(from: container) else { return nil }
         guard let opfData = unzipRead(path, opf),
               let coverRel = coverHref(from: opfData) else { return nil }
-        // href do manifest e relativo ao diretorio do OPF
+        // href do manifest e relativo ao diretorio do OPF; URI-encoded
+        // e comum ("cover%20art.jpg") — unzip quer o nome literal
+        let rel = coverRel.removingPercentEncoding ?? coverRel
         let dir = (opf as NSString).deletingLastPathComponent
-        let entry = dir.isEmpty ? coverRel : dir + "/" + coverRel
+        let entry = dir.isEmpty ? rel : dir + "/" + rel
         return unzipRead(path, entry)
     }
 
@@ -59,6 +61,11 @@ public enum BookCoverExtractor {
     }
 
     private static func unzipRead(_ path: String, _ entry: String) -> Data? {
+        // unzip trata o arg como glob — "*" despeja o arquivo inteiro;
+        // entry com "-" inicial vira opcao. Ambos vao embora do XML.
+        guard !entry.hasPrefix("-"),
+              !entry.contains(where: { "*?[".contains($0) })
+        else { return nil }
         let d = runUnzip(["-p", path, entry])
         return (d?.isEmpty == false) ? d : nil
     }
@@ -70,8 +77,18 @@ public enum BookCoverExtractor {
         p.arguments = args
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        do { try p.run() } catch {
+            Log.write("covers", "unzip falhou ao iniciar: \(error)")
+            return nil
+        }
+        // cap de 64MB — uma capa e poucos MB; o resto e zip-bomb
+        let h = pipe.fileHandleForReading
+        var data = Data()
+        while data.count <= 64 << 20 {
+            let chunk = h.readData(ofLength: 1 << 20)
+            if chunk.isEmpty { break }
+            data.append(chunk)
+        }
         p.waitUntilExit()
         return p.terminationStatus == 0 ? data : nil
     }
@@ -161,19 +178,31 @@ public enum BookCoverExtractor {
         guard let r0 = rec(0), r0.count > 132,
               r0[16 ..< 20].elementsEqual("MOBI".utf8) else { return nil }
         let firstImg = u32(r0, 108)
-        // EXTH vem logo apos o header MOBI (alinhado a 4 bytes)
+        // EXTH vem logo apos o header MOBI (alinhado a 4 bytes).
+        // mlen conta desde o magic "MOBI" na maioria dos arquivos;
+        // alguns geradores excluem os 4 bytes — testa as duas bases.
         var coverIdx: Int?
         if u32(r0, 128) & 0x40 != 0 {
             let mlen = u32(r0, 20)
-            var ex = 16 + 4 + ((mlen + 3) & ~3)
-            if ex + 12 <= r0.count,
-               r0[ex ..< ex + 4].elementsEqual("EXTH".utf8) {
+            var ex = -1
+            for base in [16 + ((mlen + 3) & ~3),
+                         16 + 4 + ((mlen + 3) & ~3)] {
+                if base + 12 <= r0.count,
+                   r0[base ..< base + 4].elementsEqual("EXTH".utf8) {
+                    ex = base
+                    break
+                }
+            }
+            if ex >= 0 {
                 let nTags = u32(r0, ex + 8)
                 ex += 12
                 for _ in 0 ..< nTags {
+                    // len>=8 garante progresso (len==0 travava) e
+                    // ex+len<=count evita leitura fora do record
                     guard ex + 8 <= r0.count else { break }
                     let tag = u32(r0, ex), len = u32(r0, ex + 4)
-                    if tag == 201, len >= 12 {
+                    guard len >= 8, ex + len <= r0.count else { break }
+                    if tag == 201, len >= 12, ex + 12 <= r0.count {
                         coverIdx = u32(r0, ex + 8)
                     }
                     ex += len
@@ -199,6 +228,7 @@ public enum BookCoverExtractor {
         guard let doc = PDFDocument(url: URL(filePath: path)),
               let page = doc.page(at: 0) else { return nil }
         let bounds = page.bounds(for: .mediaBox)
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
         let w: CGFloat = 900
         let img = page.thumbnail(of: CGSize(
             width: w, height: w * bounds.height / bounds.width), for: .mediaBox)
@@ -234,7 +264,8 @@ extension LibraryDatabase {
             let hash = Insecure.MD5.hash(data: data)
                 .map { String(format: "%02x", $0) }.joined()
             let url = "book://cover/\(hash)"
-            try CoverStore.store(data, for: URL(string: url)!)
+            guard let coverURL = URL(string: url) else { continue }
+            try CoverStore.store(data, for: coverURL)
             try addCoverCandidate(editionId, url: url, source: "book")
             return url
         }

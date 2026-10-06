@@ -22,11 +22,12 @@ extension LibraryDatabase {
         // tamanhos candidatos carregados UMA vez — uma query por arquivo
         // varrido custava O(n) reads numa pasta grande
         let sizes = try await db.read { d in
-            try Set(Int64.fetchAll(d, sql: """
+            let sql = """
                 SELECT DISTINCT size_bytes FROM downloads
-                WHERE md5 IS NOT NULL
-                \(itemId == nil ? "" : "AND item_id=\(itemId!)")
-                """))
+                WHERE md5 IS NOT NULL\(itemId == nil ? "" : " AND item_id=?")
+                """
+            let args: StatementArguments = itemId.map { [$0] } ?? []
+            return try Set(Int64.fetchAll(d, sql: sql, arguments: args))
         }
         // NSEnumerator não itera em contexto async — coleta antes
         for case let url as URL in e.allObjects {
@@ -40,11 +41,15 @@ extension LibraryDatabase {
             matched += try await db.write { d in
                 // md5 casa → repara vínculo de arquivo movido também
                 // (local_path IS NOT ? pega NULL e caminho diferente)
-                try d.execute(sql: """
+                let sql = """
                     UPDATE downloads SET local_path=?
                     WHERE md5=? AND local_path IS NOT ?
-                    \(itemId == nil ? "" : "AND item_id=\(itemId!)")
-                    """, arguments: [url.path, md5, url.path])
+                    \(itemId == nil ? "" : "AND item_id=?")
+                    """
+                let args: StatementArguments = itemId == nil
+                    ? [url.path, md5, url.path]
+                    : [url.path, md5, url.path, itemId!]
+                try d.execute(sql: sql, arguments: args)
                 return Int(d.changesCount)
             }
         }
@@ -122,11 +127,19 @@ extension LibraryDatabase {
             else { throw e }
             SessionStore.clear()
             guard let fresh = SafariCookies.humbleSession()
-                    ?? Keychain.get(account: "humble_session"),
-                  let order = try await HumbleSync.fetchOrder(
-                      cookie: fresh, key: gamekey) else {
-                throw SyncAuthError.noSession
-            }
+                    ?? Keychain.get(account: "humble_session")
+            else { throw SyncAuthError.noSession }
+            // segunda tentativa pode voltar 401 de novo (cookie fresco
+            // mas sessao ja morta) — mapear senao vira "Falhou:" generico
+            let order = try await { () async throws -> [String: Any]? in
+                do {
+                    return try await HumbleSync.fetchOrder(
+                        cookie: fresh, key: gamekey)
+                } catch ImportError.http(let c) where c == 401 || c == 403 {
+                    throw SyncAuthError.noSession
+                }
+            }()
+            guard let order else { return false } // 404: nao existe
             try? SessionStore.save(fresh)
             _ = try importOrders([order], source: "humble-order-check")
         }

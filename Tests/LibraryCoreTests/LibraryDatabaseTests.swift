@@ -315,7 +315,7 @@ import Testing
     #expect(data.count <= 4096)
     // corte em limite de linha: o primeiro byte é início de linha válida
     let text = String(decoding: data, as: UTF8.self)
-    #expect(text.first!.isNumber) // timestamp
+    #expect(text.first?.isNumber == true) // timestamp
     #expect(!text.contains("�"))
     // as linhas mais novas sobrevivem (metade final do arquivo)
     #expect(text.contains("linha 5"))

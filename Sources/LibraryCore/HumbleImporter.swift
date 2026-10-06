@@ -63,7 +63,11 @@ public enum HumbleSync {
             req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             let (data, resp) = try await URLSession.shared.data(for: req)
-            return (data, resp as! HTTPURLResponse)
+            let http = resp as! HTTPURLResponse
+            // redirect pra outro host herdaria o header Cookie — rejeita
+            guard http.url?.host?.hasSuffix("humblebundle.com") != false
+            else { throw ImportError.http(http.statusCode) }
+            return (data, http)
         }
 
         let (listData, listResp) = try await get(
@@ -80,9 +84,12 @@ public enum HumbleSync {
             // e ["ABC123",…] — so dict deixava o sync passar com 0 orders
             let key = (entry as? [String: Any])?["gamekey"] as? String
                 ?? entry as? String
-            guard let key else { continue }
+            guard let key,
+                  let safe = key.addingPercentEncoding(
+                      withAllowedCharacters: .alphanumerics)
+            else { continue }
             let (odata, oresp) = try await get(
-                "https://www.humblebundle.com/api/v1/order/\(key)?all_tpkds=true")
+                "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true")
             guard oresp.statusCode == 200,
                   var obj = try JSONSerialization.jsonObject(with: odata) as? [String: Any]
             else { failed += 1; continue }
@@ -98,11 +105,17 @@ public enum HumbleSync {
     public static func fetchOrder(cookie: String, key: String) async throws -> [String: Any]? {
         // key vem de URL colada — escapa caracteres que quebrariam a path
         let safe = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key
-        var req = URLRequest(url: URL(string:
-            "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true")!)
+        guard let u = URL(string:
+            "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true")
+        else { throw ImportError.invalidExport }
+        var req = URLRequest(url: u)
         req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, resp) = try await URLSession.shared.data(for: req)
+        // redirect pra outro host herdaria o header Cookie — rejeita
+        guard (resp as? HTTPURLResponse)?.url?.host?
+            .hasSuffix("humblebundle.com") != false
+        else { throw ImportError.http(0) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         // 404 = pedido nao existe; 401/403 = sessao expirada (chamador
         // recaptura e tenta de novo) — engolir os dois como nil escondia
@@ -135,7 +148,7 @@ extension LibraryDatabase {
         var r = try importOrders(orders, source: "humble-sync",
                                  notes: failed > 0
                                     ? "\(failed) orders falharam na API" : nil)
-        r.ordersFailed = failed
+        r.ordersFailed += failed // soma com falhas de decode do import
         return r
     }
 

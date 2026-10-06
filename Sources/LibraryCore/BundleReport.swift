@@ -66,8 +66,11 @@ public enum BundleScraper {
     /// Pagina de bundle encerrado — "The bundle you're looking for is
     /// over" + bloco overpage, sem grid de itens.
     public static func isEndedPage(html: String) -> Bool {
-        html.contains("overpage")
-            || html.contains("looking for is over")
+        // "overpage" solto basta em pagina viva que cite a classe —
+        // exige a frase ou a tag do bloco
+        html.contains("looking for is over")
+            || html.contains("class=\"overpage")
+            || html.contains("class='overpage")
     }
 
     /// "was live from <strong>A</strong> to <strong>B</strong>" → "A – B".
@@ -148,6 +151,11 @@ public enum BundleScraper {
     }
 
     private static func findTierItems(_ node: Any, into out: inout [BundleEntry]) {
+        // tier_item_data pode estar aninhado dentro de arrays tambem
+        if let arr = node as? [Any] {
+            for v in arr { findTierItems(v, into: &out) }
+            return
+        }
         guard let d = node as? [String: Any] else { return }
         if let tiers = d["tier_item_data"] as? [String: Any] {
             for (_, v) in tiers {
@@ -251,10 +259,13 @@ extension LibraryDatabase {
     }
 
     /// Primeiro ano 19xx/20xx do título ("… (2024)", "… 2024 Edition").
+    /// So conta entre parenteses ou no fim — um ano no meio do titulo
+    /// ("2001: A Space Odyssey", "1984") nao e ano de edicao.
     static func yearInTitle(_ s: String) -> Int? {
-        guard let r = s.range(of: #"(19|20)\d{2}"#,
-                              options: .regularExpression) else { return nil }
-        return Int(s[r])
+        let re = #"\((19|20)\d{2}\)|(19|20)\d{2}\s*$"#
+        guard let r = s.range(of: re, options: .regularExpression)
+        else { return nil }
+        return Int(s[r].filter(\.isNumber))
     }
 
     /// Número da edição no título: "…, 2nd Edition", "Fourth Edition",
@@ -354,6 +365,9 @@ extension LibraryDatabase {
                 exactHit = exactHit || onorms.contains(exact)
                 row.ownedCopies += 1
             }
+            // duas obras diferentes podem ter o mesmo ano → dedup em ordem
+            var seenDates = Set<String>()
+            row.myPubDates = row.myPubDates.filter { seenDates.insert($0).inserted }
             row.editionMismatch = row.ownedCopies > 0 && !exactHit
             if row.editionMismatch {
                 // direção: ano no título do bundle vs. meu ano mais novo;

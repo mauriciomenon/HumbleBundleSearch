@@ -362,15 +362,21 @@ extension LibraryDatabase {
     /// busca — tenta o título original e depois a versão limpa.
     static func searchVariants(_ title: String) -> [String] {
         // "Python Cookbook, 3E" | "- Fourth Edition" | " 1ed" | ", 2/e"
-        var base = title.replacingOccurrences(
-            of: #"([,\-–—]\s*[^,\-–—]*(edition|\d+\s*/?\s*e(dition)?\.?)|\s+\d+\s*e(d|ition)?\.?)\s*$"#,
-            with: "", options: [.regularExpression, .caseInsensitive])
-            .trimmingCharacters(in: .whitespaces)
-        // ano solto no fim — "X (2024)" / "X, 2024" também vira "X"
-        base = base.replacingOccurrences(
-            of: #"[,\s]*\(?(19|20)\d{2}\)?\s*$"#,
-            with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
+        // + ano solto no fim — "X (2024)" / "X, 2024" também vira "X".
+        // Repete ate o ponto fixo: "X, 2nd Edition (2024)" precisa
+        // tirar o ano primeiro pra edicao chegar no fim da string.
+        var base = title
+        var prev = ""
+        while base != prev {
+            prev = base
+            base = base.replacingOccurrences(
+                of: #"([,\-–—]\s*[^,\-–—]*(edition|\d+\s*/?\s*e(dition)?\.?)|\s+\d+\s*e(d|ition)?\.?)\s*$"#,
+                with: "", options: [.regularExpression, .caseInsensitive])
+            base = base.replacingOccurrences(
+                of: #"[,\s]*\(?(19|20)\d{2}\)?\s*$"#,
+                with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
         return base != title && base.count >= 4 ? [title, base] : [title]
     }
 
@@ -615,6 +621,7 @@ extension LibraryDatabase {
                   place=COALESCE(NULLIF(place,''),?),
                   extras=json_remove(COALESCE(extras,'{}'),'$.skeleton')
                 WHERE id=(SELECT edition_id FROM items WHERE id=?)
+                  AND json_extract(extras,'$.skeleton') = 1
                 """, arguments: [resolved.isbn13, resolved.isbn10,
                                resolved.publisher, resolved.pubDate,
                                resolved.pages, resolved.place, itemId])
@@ -769,10 +776,19 @@ extension LibraryDatabase {
                 """, arguments: [cover, eid])
             // candidata registrada sempre — selecionada so quando a
             // edicao nao tinha capa (o UPDATE acima decidiu)
+            let applied = d.changesCount > 0
             try d.execute(sql: """
                 INSERT OR IGNORE INTO edition_covers(edition_id,source,url,selected)
                 VALUES(?,?,?,?)
-                """, arguments: [eid, "publisher", cover, d.changesCount > 0])
+                """, arguments: [eid, "publisher", cover, applied])
+            // OR IGNORE nao atualiza linha existente — o flag precisa
+            // seguir extras.cover senao o seletor mente
+            if applied {
+                try d.execute(sql: """
+                    UPDATE edition_covers SET selected = (url = ?)
+                    WHERE edition_id = ?
+                    """, arguments: [cover, eid])
+            }
         }
         if let desc = m.description, !desc.isEmpty {
             try d.execute(sql: """
@@ -915,6 +931,12 @@ extension LibraryDatabase {
                           AND edition_id IN (SELECT id FROM editions WHERE
                             COALESCE(json_extract(extras,'$.cover'),'') = ?)
                         """, arguments: [icon, pid, machine, icon])
+                    // OR IGNORE nao toca linha existente — reforca o flag
+                    try d.execute(sql: """
+                        UPDATE edition_covers SET selected = (url = ?)
+                        WHERE edition_id IN (SELECT id FROM editions WHERE
+                            COALESCE(json_extract(extras,'$.cover'),'') = ?)
+                        """, arguments: [icon, icon])
                     return changed
                 }
             }
@@ -1166,7 +1188,8 @@ extension LibraryDatabase {
         }
         // capa do draft vira versao registrada (selecionada se nao tinha)
         if let cov = d.cover, !cov.isEmpty {
-            _ = try? addCoverCandidate(eid, url: cov, source: d.source)
+            do { _ = try addCoverCandidate(eid, url: cov, source: d.source) }
+            catch { Log.write("covers", "candidata ed.\(eid) falhou: \(error)") }
         }
         guard let itemId = item.id else { return }
         try linkItem(itemId, toEdition: eid)
@@ -1382,6 +1405,14 @@ extension LibraryDatabase {
                     VALUES(?,?,?,?)
                     """, arguments: [id, CoverStore.source(for: u), cover,
                                    (dict["cover"] as? String) == cover])
+                // OR IGNORE nao atualiza — se a capa entrou agora, o flag
+                // acompanha mesmo que a linha ja existisse
+                if (dict["cover"] as? String) == cover {
+                    try d.execute(sql: """
+                        UPDATE edition_covers SET selected = (url = ?)
+                        WHERE edition_id = ?
+                        """, arguments: [cover, id])
+                }
             }
             if let place {
                 try d.execute(sql: "UPDATE editions SET place=COALESCE(place,?) WHERE id=?",
@@ -1744,12 +1775,12 @@ public enum PublisherMeta {
             let matches = re.matches(in: out,
                                      range: NSRange(out.startIndex..., in: out))
             for m in matches.reversed() {
-                guard let r = Range(m.range(at: 1), in: out),
+                guard let whole = Range(m.range, in: out),
+                      let r = Range(m.range(at: 1), in: out),
                       let cp = UInt32(out[r],
                                       radix: pat.hasPrefix("&#x") ? 16 : 10),
                       let scalar = Unicode.Scalar(cp) else { continue }
-                out.replaceSubrange(Range(m.range, in: out)!,
-                                    with: String(scalar))
+                out.replaceSubrange(whole, with: String(scalar))
             }
         }
         return out

@@ -8,7 +8,7 @@ public enum Fuzzy {
     /// zero tabelas extras; upgrade = edit-distance se usuários pedirem typos.
     public static func score(_ pattern: String, in target: String) -> Int? {
         let p = Array(LibraryDatabase.normalizeTitle(pattern))
-        guard !p.isEmpty else { return 0 }
+        guard !p.isEmpty else { return nil } // vazio nao e match em tudo
         let t = Array(LibraryDatabase.normalizeTitle(target))
         var ti = t.startIndex
         var score = 0

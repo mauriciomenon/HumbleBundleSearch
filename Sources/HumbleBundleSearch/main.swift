@@ -214,9 +214,11 @@ struct HumbleBundleSearchApp: App {
             sema.wait()
             exit(box.code)
         }
-        if CommandLine.arguments.contains("--sync") {
+        if CommandLine.arguments.contains("--sync")
+            || CommandLine.arguments.contains("--daily") {
             let sema = DispatchSemaphore(value: 0)
             let box = ExitBox()
+            let alsoEnrich = CommandLine.arguments.contains("--daily")
             Task.detached {
                 do {
                     let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
@@ -225,6 +227,10 @@ struct HumbleBundleSearchApp: App {
                     if r.ordersFailed > 0 {
                         print("sync: \(r.ordersFailed) orders falharam na API — sync parcial")
                         box.code = 1
+                    }
+                    if alsoEnrich {
+                        let (r2, covers, ol, descs) = try await db.enrichAll()
+                        print("enrich: \(r2.matched)/\(r2.checked) matched, \(r2.failed) failed, \(r2.netErrors) net, \(covers) covers, \(descs) sinopses, ol:\(ol)")
                     }
                 } catch is LibraryDatabase.SyncAuthError {
                     print("sync: sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes")

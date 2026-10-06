@@ -34,22 +34,30 @@ public enum SafariCookies {
         var best: (String, Double)? = nil // valor + expiração; pega o mais recente
         for i in 0..<npages {
             let size = Int(be32(data, 8 + 4 * i))
-            let end = min(pos + size, data.count)
-            let page = data.subdata(in: pos..<end)
+            guard size > 0, pos + size <= data.count else { break }
+            let page = data.subdata(in: pos..<(pos + size))
             pos += size
             guard page.count > 8 else { continue }
             let n = Int(le32(page, 4))
+            guard n > 0, 8 + 4 * n <= page.count else { continue }
             for j in 0..<n {
                 let off = Int(le32(page, 8 + 4 * j))
                 guard off + 56 <= page.count else { continue }
                 let rec = page.subdata(in: off..<page.count)
                 func str(_ o: Int) -> String {
+                    guard o < rec.count else { return "" }
                     var e = o
                     while e < rec.count && rec[e] != 0 { e += 1 }
                     return String(data: rec.subdata(in: o..<min(e, rec.count)), encoding: .utf8) ?? ""
                 }
                 let dom = str(Int(le32(rec, 16)))
-                guard dom.contains(domain), str(Int(le32(rec, 20))) == name else { continue }
+                // dominio exato ou subdominio — "x.humblebundle.com" sim,
+                // "attackerhumblebundle.com"/"humblebundle.evil.com" nao
+                let host = dom.hasPrefix(".") ? String(dom.dropFirst()) : dom
+                let ok = host == domain || host.hasSuffix("." + domain)
+                    || host == domain + ".com"
+                    || host.hasSuffix("." + domain + ".com")
+                guard ok, str(Int(le32(rec, 20))) == name else { continue }
                 let val = str(Int(le32(rec, 28)))
                 let exp = rec.withUnsafeBytes { $0.load(fromByteOffset: 40, as: Double.self) }
                 if best == nil || exp > best!.1 { best = (val, exp) }

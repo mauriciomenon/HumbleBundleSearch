@@ -22,9 +22,14 @@ public enum SessionStore {
     public static func save(_ cookie: String) throws {
         let dir = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try cookie.write(to: fileURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        // nasce com 0600: write(atomically:) criava 0644 e o chmod
+        // depois abria janela legivel — tmp com attrs + rename atomico
+        let tmp = dir.appendingPathComponent(".humble_session.tmp")
+        FileManager.default.createFile(
+            atPath: tmp.path, contents: cookie.data(using: .utf8),
+            attributes: [.posixPermissions: 0o600])
+        _ = try? FileManager.default.removeItem(at: fileURL)
+        try FileManager.default.moveItem(at: tmp, to: fileURL)
     }
 
     public static func clear() {

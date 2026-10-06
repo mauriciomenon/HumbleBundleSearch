@@ -143,7 +143,11 @@ struct CoverBadge: View {
                 image = NSImage(data: hit)
                 return
             }
-            guard let (data, _) = try? await URLSession.shared.data(from: cover),
+            // so https sai pela rede — file:// leria arquivo local e
+            // http:// vaza em claro; book:// e custom:// nao sao remotos
+            guard cover.scheme == "https",
+                  let (data, _) = try? await URLSession.shared.data(from: cover),
+                  data.count > 500,
                   let ni = NSImage(data: data) else { return }
             try? CoverStore.store(data, for: cover)
             image = ni
