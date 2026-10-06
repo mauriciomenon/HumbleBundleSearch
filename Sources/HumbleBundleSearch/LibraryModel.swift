@@ -83,11 +83,10 @@ final class LibraryModel {
             try await Task.sleep(for: .milliseconds(150)) // debounce
             switch selection {
             case .works:
-                let all = try await db?.workRows() ?? []
-                works = searchText.isEmpty ? all : all.filter {
-                    LibraryDatabase.normalizeTitle($0.title + " " + ($0.authors ?? ""))
-                        .contains(LibraryDatabase.normalizeTitle(searchText))
-                }
+                works = (try await db?.workRows(
+                    search: searchText, format: formatFilter,
+                    publisher: publisherFilter, year: yearFilter,
+                    store: storeFilter, sort: sortMode)) ?? []
             case .stats:
                 stats = try await db?.stats()
             case .compare:

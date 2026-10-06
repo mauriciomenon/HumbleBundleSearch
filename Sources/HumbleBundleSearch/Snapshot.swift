@@ -34,11 +34,14 @@ enum Snapshot {
             }
         }.frame(width: 380), "\(dir)/works.png")
 
-        // detalhe de um item enriquecido (edição/downloads pré-carregados)
+        // detalhe de um item enriquecido (edição/downloads/cópias pré-carregados)
         if let row = model.items.first(where: { $0.cover != nil }) ?? model.items.first {
             let edition = try? await db.editionInfo(itemId: row.id)
             let downloads = (try? await db.downloads(itemId: row.id)) ?? []
-            save(ItemDetailContent(row: row, downloads: downloads, edition: edition)
+            let sibs = ((try? await db.copiesOfWork(edition?.workId ?? 0)) ?? [])
+                .filter { $0.id != row.id }
+            save(ItemDetailContent(row: row, downloads: downloads, edition: edition,
+                                   siblings: sibs)
                     .padding().frame(width: 620),
                  "\(dir)/detail.png")
         }

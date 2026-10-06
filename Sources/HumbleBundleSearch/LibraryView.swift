@@ -299,10 +299,12 @@ struct LibraryView: View {
                                        systemImage: "square.on.square")
             }
         } else if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
-            ItemDetailView(row: row, db: model.db) { wid in
-                model.selection = .works
-                selectedWork = wid
-            }
+            ItemDetailView(row: row, db: model.db,
+                           onShowWork: { wid in
+                               model.selection = .works
+                               selectedWork = wid
+                           },
+                           onSelectItem: { selectedItem = $0 })
         } else if case .purchase(let pid) = model.selection,
                   let p = model.purchases.first(where: { $0.id == pid }) {
             PurchaseDetailView(purchase: p, items: model.items) {
@@ -505,7 +507,9 @@ struct ItemDetailContent: View {
     let row: ItemRow
     let downloads: [Download]
     let edition: EditionInfo?
+    var siblings: [CopyRow] = []
     var onShowWork: ((Int64) -> Void)? = nil
+    var onSelectItem: ((Int64) -> Void)? = nil
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -577,6 +581,32 @@ struct ItemDetailContent: View {
                               + "completa quando a fonte externa permitir",
                               systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                if !siblings.isEmpty {
+                    SectionCard(title: "Outras cópias", icon: "square.on.square") {
+                        ForEach(siblings) { c in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.remoteName).font(.callout.weight(.medium))
+                                    Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let onSelectItem {
+                                    Button {
+                                        onSelectItem(c.id)
+                                    } label: {
+                                        Image(systemName: "arrow.right.circle")
+                                    }
+                                    .controlSize(.small)
+                                    .buttonStyle(.borderless)
+                                    .help("Abre esta cópia")
+                                }
+                            }
+                            if c.id != siblings.last?.id { Divider() }
+                        }
                     }
                 }
 
@@ -659,18 +689,27 @@ struct ItemDetailView: View {
     let row: ItemRow
     let db: LibraryDatabase?
     var onShowWork: ((Int64) -> Void)? = nil
+    var onSelectItem: ((Int64) -> Void)? = nil
     @State private var downloads: [Download] = []
     @State private var edition: EditionInfo?
+    @State private var siblings: [CopyRow] = []
 
     var body: some View {
         ScrollView {
             ItemDetailContent(row: row, downloads: downloads, edition: edition,
-                              onShowWork: onShowWork)
+                              siblings: siblings,
+                              onShowWork: onShowWork, onSelectItem: onSelectItem)
                 .padding()
         }
-        .task {
+        .task(id: row.id) {
             downloads = (try? await db?.downloads(itemId: row.id)) ?? []
             edition = try? await db?.editionInfo(itemId: row.id)
+            if let wid = edition?.workId {
+                siblings = ((try? await db?.copiesOfWork(wid)) ?? [])
+                    .filter { $0.id != row.id }
+            } else {
+                siblings = []
+            }
         }
     }
 }

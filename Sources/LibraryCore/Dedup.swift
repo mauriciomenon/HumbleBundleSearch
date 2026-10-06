@@ -28,9 +28,12 @@ public struct CopyRow: Decodable, FetchableRecord, Sendable, Identifiable {
 }
 
 extension LibraryDatabase {
-    public func workRows() throws -> [WorkRow] {
+    public func workRows(search: String = "", format: String? = nil,
+                         publisher: String? = nil, year: String? = nil,
+                         store: String? = nil,
+                         sort: ItemSort = .title) throws -> [WorkRow] {
         try db.read { d in
-            try WorkRow.fetchAll(d, sql: """
+            var sql = """
                 SELECT w.id, w.title,
                   (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
                      JOIN authors a ON a.id = wa.author_id
@@ -50,9 +53,44 @@ extension LibraryDatabase {
                 JOIN editions e ON e.work_id = w.id
                 JOIN items i ON i.edition_id = e.id
                 JOIN purchases p ON p.id = i.purchase_id
-                GROUP BY w.id
-                ORDER BY w.title
-                """)
+                JOIN stores s ON s.id = p.store_id
+                """
+            var conds: [String] = []
+            var args: [any DatabaseValueConvertible?] = []
+            if let q = Self.ftsQuery(search) {
+                conds.append("i.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)")
+                args.append(q)
+            }
+            if let format {
+                conds.append("""
+                    EXISTS (SELECT 1 FROM downloads d2
+                            WHERE d2.item_id = i.id AND d2.format = ?)
+                    """)
+                args.append(format)
+            }
+            if let publisher {
+                conds.append("json_extract(i.extras,'$.payee') = ?")
+                args.append(publisher)
+            }
+            if let year {
+                conds.append("substr(p.purchased_at,1,4) = ?")
+                args.append(year)
+            }
+            if let store {
+                conds.append("s.name = ?")
+                args.append(store)
+            }
+            if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
+            sql += " GROUP BY w.id"
+            switch sort {
+            case .title:
+                sql += " ORDER BY w.title"
+            case .recent:
+                sql += " ORDER BY MAX(p.purchased_at) DESC, w.title"
+            case .publisher:
+                sql += " ORDER BY publisher, w.title"
+            }
+            return try WorkRow.fetchAll(d, sql: sql, arguments: StatementArguments(args))
         }
     }
 
