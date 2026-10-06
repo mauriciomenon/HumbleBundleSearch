@@ -66,6 +66,13 @@ enum Snapshot {
                  "\(dir)/detail-dark.png")
         }
 
+        // detalhe de bundle (compra selecionada na sidebar)
+        if let p = model.purchases.first {
+            let its = (try? await db.itemRows(purchaseId: p.id)) ?? []
+            save(PurchaseDetailContent(purchase: p, items: its)
+                    .padding().frame(width: 620), "\(dir)/purchase.png")
+        }
+
         // relatório de bundle com dados reais: alguns títulos meus + alguns fora
         var titles = model.items.prefix(4).map { $0.displayTitle ?? $0.remoteName }
         titles += ["Designing Data-Intensive Applications", "A Game of Thrones",

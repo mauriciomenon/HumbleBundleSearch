@@ -16,131 +16,32 @@ struct LibraryView: View {
     @State private var showImporter = false
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $model.selection) {
-                Section {
-                    Label("Todos os livros", systemImage: "books.vertical.fill")
-                        .foregroundStyle(.blue)
-                        .badge(model.stats?.totalItems ?? model.items.count)
-                        .tag(SidebarSel.all)
-                    Label("Obras (dedup)", systemImage: "square.on.square")
-                        .foregroundStyle(.indigo)
-                        .badge(model.stats?.totalWorks ?? model.works.count)
-                        .tag(SidebarSel.works)
-                    Label("Estatísticas", systemImage: "chart.bar.fill")
-                        .foregroundStyle(Palette.accent)
-                        .tag(SidebarSel.stats)
-                    Label("Comparar bundle", systemImage: "checkmark.rectangle.stack.fill")
-                        .foregroundStyle(.pink)
-                        .tag(SidebarSel.compare)
-                } header: {
-                    Text("Biblioteca")
-                        .font(rounded(.caption, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                }
-                Section {
-                    ForEach(model.purchases) { p in
-                        PurchaseRowView(purchase: p)
-                            .tag(SidebarSel.purchase(p.id))
-                    }
-                } header: {
-                    Label("Bundles", systemImage: "shippingbox.fill")
-                        .font(rounded(.caption, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 210, ideal: 260)
-            .safeAreaInset(edge: .bottom) {
-                if !model.lastSync.isEmpty {
-                    Menu {
-                        ForEach(model.syncRuns) { r in
-                            Label(
-                                "\(r.source) — \(String(r.finishedAt?.prefix(16) ?? "")) · \(r.purchasesSeen) compras",
-                                systemImage: "clock")
-                        }
-                    } label: {
-                        Label("Atualizado \(String(model.lastSync.prefix(10)))",
-                              systemImage: "checkmark.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .symbolRenderingMode(.multicolor)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .padding(.vertical, 6)
-                    .help("Histórico de sincronizações")
-                }
-            }
-        } content: {
-            if model.selection == .stats {
-                StatsView(stats: model.stats)
-                    .navigationSplitViewColumnWidth(min: 340, ideal: 520)
-            } else if model.selection == .compare {
-                CompareView(model: model)
-                    .navigationSplitViewColumnWidth(min: 380, ideal: 560)
-            } else if model.selection == .works {
-                List(model.works, selection: $selectedWork) { w in
-                    WorkRowView(work: w)
-                }
-                .navigationSplitViewColumnWidth(min: 280, ideal: 380)
-                .searchable(text: $model.searchText, prompt: "Título ou autor")
-                .overlay {
-                    if model.works.isEmpty && !model.searchText.isEmpty {
-                        ContentUnavailableView.search(text: model.searchText)
+        Group {
+            // stats/compare ocupam a área útil inteira (sidebar + conteúdo);
+            // navegação de livros usa 3 colunas (lista + detalhe)
+            if model.selection == .stats || model.selection == .compare {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    if model.selection == .stats {
+                        StatsView(stats: model.stats) { applyStatFilter($0) }
+                    } else {
+                        CompareView(model: model)
                     }
                 }
             } else {
-                List(model.items, selection: $selectedItem) { row in
-                    ItemRowView(row: row)
-                }
-                .navigationSplitViewColumnWidth(min: 360, ideal: 480)
-                .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
-                .overlay {
-                    if model.items.isEmpty && !model.searchText.isEmpty {
-                        ContentUnavailableView.search(text: model.searchText)
-                    } else if model.items.isEmpty {
-                        ContentUnavailableView("Nenhum livro aqui",
-                                               systemImage: "book.closed")
-                    }
+                NavigationSplitView {
+                    sidebar
+                } content: {
+                    middleColumn
+                } detail: {
+                    detailColumn
                 }
             }
-        } detail: {
-            if model.selection == .stats {
-                ContentUnavailableView {
-                    Label("Estatísticas", systemImage: "chart.bar.fill")
-                } description: {
-                    Text("Distribuição da biblioteca ao lado.")
-                }
-            } else if model.selection == .compare {
-                ContentUnavailableView {
-                    Label("Devo comprar?", systemImage: "checkmark.rectangle.stack")
-                } description: {
-                    Text("Verde = já tenho · laranja = título parecido · azul = novo.")
-                }
-            } else if model.selection == .works {
-                if let wid = selectedWork, let w = model.works.first(where: { $0.id == wid }) {
-                    WorkDetailView(work: w, model: model)
-                } else {
-                    ContentUnavailableView("Selecione uma obra",
-                                           systemImage: "square.on.square")
-                }
-            } else if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
-                ItemDetailView(row: row, db: model.db)
-            } else if (model.stats?.totalItems ?? 0) == 0 {
-                ContentUnavailableView {
-                    Label("Biblioteca vazia", systemImage: "books.vertical")
-                } description: {
-                    Text("Importe um humble-export.json (script em export-humble.js)\n"
-                         + "ou configure o cookie em Ajustes e clique em Sincronizar.")
-                } actions: {
-                    Button("Importar arquivo…") { showImporter = true }
-                        .buttonStyle(.borderedProminent)
-                }
-            } else {
-                ContentUnavailableView("Selecione um livro", systemImage: "book.closed")
-            }
+        }
+        .onChange(of: model.selection) {
+            selectedItem = nil
+            selectedWork = nil
         }
         .task(id: model.filterKey) {
             await model.reloadItems()
@@ -233,6 +134,215 @@ struct LibraryView: View {
         } message: {
             Text(model.alertMessage ?? "")
         }
+    }
+    /// Clique numa barra das estatísticas → aplica o filtro e volta pra lista.
+    private func applyStatFilter(_ f: StatFilter) {
+        switch f {
+        case .year(let y): model.yearFilter = y
+        case .format(let fmt): model.formatFilter = fmt
+        case .author(let a): model.searchText = a
+        case .publisher(let label):
+            // stats mostram o nome canônico; o filtro casa o payee cru
+            model.publisherFilter = model.publishers
+                .first { canonicalPublisher($0) == label } ?? label
+        }
+        model.selection = .all
+    }
+
+    @ViewBuilder
+    private var sidebar: some View {
+        List(selection: $model.selection) {
+            Section {
+                Label("Todos os livros", systemImage: "books.vertical.fill")
+                    .foregroundStyle(.blue)
+                    .badge(model.stats?.totalItems ?? model.items.count)
+                    .tag(SidebarSel.all)
+                Label("Obras (dedup)", systemImage: "square.on.square")
+                    .foregroundStyle(.indigo)
+                    .badge(model.stats?.totalWorks ?? model.works.count)
+                    .tag(SidebarSel.works)
+                Label("Estatísticas", systemImage: "chart.bar.fill")
+                    .foregroundStyle(Palette.accent)
+                    .tag(SidebarSel.stats)
+                Label("Comparar bundle", systemImage: "checkmark.rectangle.stack.fill")
+                    .foregroundStyle(.pink)
+                    .tag(SidebarSel.compare)
+            } header: {
+                Text("Biblioteca")
+                    .font(rounded(.caption, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+            }
+            Section {
+                ForEach(model.purchases) { p in
+                    PurchaseRowView(purchase: p)
+                        .tag(SidebarSel.purchase(p.id))
+                }
+            } header: {
+                Label("Bundles", systemImage: "shippingbox.fill")
+                    .font(rounded(.caption, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+            }
+        }
+        .navigationSplitViewColumnWidth(min: 210, ideal: 260)
+        .safeAreaInset(edge: .bottom) {
+            if !model.lastSync.isEmpty {
+                Menu {
+                    ForEach(model.syncRuns) { r in
+                        Label(
+                            "\(r.source) — \(String(r.finishedAt?.prefix(16) ?? "")) · \(r.purchasesSeen) compras",
+                            systemImage: "clock")
+                    }
+                } label: {
+                    Label("Atualizado \(String(model.lastSync.prefix(10)))",
+                          systemImage: "checkmark.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .symbolRenderingMode(.multicolor)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .padding(.vertical, 6)
+                .help("Histórico de sincronizações")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var middleColumn: some View {
+        if model.selection == .works {
+            List(model.works, selection: $selectedWork) { w in
+                WorkRowView(work: w)
+            }
+            .navigationSplitViewColumnWidth(min: 280, ideal: 380)
+            .searchable(text: $model.searchText, prompt: "Título ou autor")
+            .overlay {
+                if model.works.isEmpty && !model.searchText.isEmpty {
+                    ContentUnavailableView.search(text: model.searchText)
+                }
+            }
+        } else {
+            List(model.items, selection: $selectedItem) { row in
+                ItemRowView(row: row)
+            }
+            .navigationSplitViewColumnWidth(min: 360, ideal: 480)
+            .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
+            .overlay {
+                if model.items.isEmpty && !model.searchText.isEmpty {
+                    ContentUnavailableView.search(text: model.searchText)
+                } else if model.items.isEmpty {
+                    ContentUnavailableView("Nenhum livro aqui",
+                                           systemImage: "book.closed")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailColumn: some View {
+        if model.selection == .works {
+            if let wid = selectedWork, let w = model.works.first(where: { $0.id == wid }) {
+                WorkDetailView(work: w, model: model)
+            } else {
+                ContentUnavailableView("Selecione uma obra",
+                                       systemImage: "square.on.square")
+            }
+        } else if let id = selectedItem, let row = model.items.first(where: { $0.id == id }) {
+            ItemDetailView(row: row, db: model.db)
+        } else if case .purchase(let pid) = model.selection,
+                  let p = model.purchases.first(where: { $0.id == pid }) {
+            PurchaseDetailView(purchase: p, items: model.items)
+        } else if (model.stats?.totalItems ?? 0) == 0 {
+            ContentUnavailableView {
+                Label("Biblioteca vazia", systemImage: "books.vertical")
+            } description: {
+                Text("Importe um humble-export.json (script em export-humble.js)\n"
+                     + "ou configure o cookie em Ajustes e clique em Sincronizar.")
+            } actions: {
+                Button("Importar arquivo…") { showImporter = true }
+                    .buttonStyle(.borderedProminent)
+            }
+        } else {
+            ContentUnavailableView("Selecione um livro", systemImage: "book.closed")
+        }
+    }
+}
+
+/// Detalhe de uma compra/bundle — mostra quando um bundle está
+/// selecionado na sidebar e nenhum livro específico foi clicado.
+struct PurchaseDetailView: View {
+    let purchase: PurchaseRow
+    let items: [ItemRow]
+
+    var body: some View {
+        ScrollView {
+            PurchaseDetailContent(purchase: purchase, items: items).padding()
+        }
+    }
+}
+
+/// Conteúdo do detalhe de compra (sem ScrollView — renderizável headless).
+struct PurchaseDetailContent: View {
+    let purchase: PurchaseRow
+    let items: [ItemRow]
+
+    private var paid: String? {
+        guard let cents = purchase.totalCents else { return nil }
+        return (Double(cents) / 100)
+            .formatted(.currency(code: purchase.currency ?? "USD"))
+    }
+
+    private var formatCounts: [(String, Int)] {
+        var c: [String: Int] = [:]
+        for it in items {
+            for f in it.formats?.split(separator: ",") ?? [] {
+                c[String(f), default: 0] += 1
+            }
+        }
+        return c.sorted { $0.value > $1.value }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // capas do bundle — amostra fixa (ScrollView horizontal não
+            // renderiza em snapshot headless; 8 cabem na largura útil)
+            let covered = items.filter { $0.cover != nil }
+            if !covered.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(covered.prefix(8)) { it in
+                        CoverBadge(cover: it.cover.flatMap(URL.init(string:)),
+                                   format: "book", size: 52)
+                    }
+                }
+            }
+            Text(purchase.title).font(rounded(.title2, weight: .bold))
+            SectionCard(title: "Compra", icon: "bag") {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
+                          spacing: 12) {
+                    if let s = purchase.store {
+                        MetaField(label: "Loja", value: s)
+                    }
+                    if let d = purchase.purchasedAt {
+                        MetaField(label: "Comprado em", value: String(d.prefix(10)))
+                    }
+                    if let paid {
+                        MetaField(label: "Pago", value: paid)
+                    }
+                    MetaField(label: "Itens", value: "\(purchase.itemCount)")
+                }
+            }
+            SectionCard(title: "Formatos", icon: "doc.on.doc") {
+                HStack(spacing: 6) {
+                    ForEach(formatCounts, id: \.0) { f, n in
+                        FormatChip(format: f)
+                        Text("×\(n)").font(.caption).monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
