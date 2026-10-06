@@ -583,6 +583,7 @@ struct ItemDetailContent: View {
     var onSelectItem: ((Int64) -> Void)? = nil
     var onEditEdition: (() -> Void)? = nil
     var onChangeCover: (() -> Void)? = nil
+    var onRetry: (() -> Void)? = nil
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -650,10 +651,19 @@ struct ItemDetailContent: View {
                         Text("Sem metadados — rode Enriquecer")
                             .font(.caption).foregroundStyle(.secondary)
                     } else if edition?.isSkeleton == true {
-                        Label("Metadados pendentes — a sincronização diária "
-                              + "completa quando a fonte externa permitir",
-                              systemImage: "clock.arrow.circlepath")
-                            .font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            Label("Metadados pendentes — a sincronização diária "
+                                  + "completa quando a fonte externa permitir",
+                                  systemImage: "clock.arrow.circlepath")
+                                .font(.caption).foregroundStyle(.secondary)
+                            if let onRetry {
+                                Button("Tentar de novo") { onRetry() }
+                                    .buttonStyle(.plain)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Palette.accent)
+                                    .help("Busca metadados agora (Google Books + OpenLibrary)")
+                            }
+                        }
                     }
                     if edition != nil {
                         HStack(spacing: 14) {
@@ -805,7 +815,19 @@ struct ItemDetailView: View {
                               siblings: siblings,
                               onShowWork: onShowWork, onSelectItem: onSelectItem,
                               onEditEdition: { editEdition = true },
-                              onChangeCover: { pickCover = true })
+                              onChangeCover: { pickCover = true },
+                              onRetry: {
+                                  Task {
+                                      let ok = await model.enrichItem(row.id)
+                                      edition = try? await model.db?
+                                          .editionInfo(itemId: row.id)
+                                      if !ok {
+                                          model.alertMessage =
+                                              "Sem resultado ainda — as fontes "
+                                              + "externas não indexaram este título."
+                                      }
+                                  }
+                              })
                 .padding()
         }
         .fileImporter(isPresented: $pickCover, allowedContentTypes: [.image]) { result in

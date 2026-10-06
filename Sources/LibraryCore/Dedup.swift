@@ -141,7 +141,7 @@ extension LibraryDatabase {
                     """, arguments: [workId]) else { return }
             try d.execute(sql: "UPDATE items SET edition_id=? WHERE id=?",
                           arguments: [eid, itemId])
-            try pruneOrphans(d)
+            try Self.pruneOrphans(d)
         }
         try rebuildFTS()
     }

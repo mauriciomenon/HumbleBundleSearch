@@ -284,7 +284,7 @@ public actor LibraryDatabase {
 
     /// Poda edições sem nenhum item e obras sem edição. Uma edição
     /// dividida por itens de outras compras é preservada.
-    func pruneOrphans(_ d: Database) throws {
+    static func pruneOrphans(_ d: Database) throws {
         try d.execute(sql: """
             DELETE FROM editions WHERE id NOT IN
                 (SELECT DISTINCT edition_id FROM items WHERE edition_id IS NOT NULL)
@@ -298,7 +298,7 @@ public actor LibraryDatabase {
     public func deletePurchase(_ id: Int64) throws {
         try db.write { d in
             try d.execute(sql: "DELETE FROM purchases WHERE id=?", arguments: [id])
-            try pruneOrphans(d)
+            try Self.pruneOrphans(d)
         }
         try rebuildFTS()
     }
@@ -338,7 +338,7 @@ public actor LibraryDatabase {
     public func deleteItem(_ id: Int64) throws {
         try db.write { d in
             try d.execute(sql: "DELETE FROM items WHERE id=?", arguments: [id])
-            try pruneOrphans(d)
+            try Self.pruneOrphans(d)
         }
         try rebuildFTS()
     }

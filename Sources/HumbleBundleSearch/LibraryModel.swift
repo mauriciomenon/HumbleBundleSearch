@@ -222,6 +222,19 @@ final class LibraryModel {
         } catch { alertMessage = "Apagar falhou: \(error.localizedDescription)" }
     }
 
+    /// Re-tenta enriquecer um item — retorna true se casou.
+    @discardableResult
+    func enrichItem(_ id: Int64) async -> Bool {
+        do {
+            let ok = try await db?.enrichItem(id) ?? false
+            if ok { await load() }
+            return ok
+        } catch {
+            alertMessage = "Enriquecer falhou: \(error.localizedDescription)"
+            return false
+        }
+    }
+
     func setCover(_ editionId: Int64, imageData: Data) async {
         do {
             try await db?.setEditionCover(editionId, imageData: imageData)

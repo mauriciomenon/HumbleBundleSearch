@@ -457,6 +457,42 @@ import Testing
                                                   isbnFetch: { _ in nil }) == 0)
 }
 
+@Test func enrichItemRetriesOnlyThatItem() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    let extras = #"{"url":"https://www.packtpub.com/product/Thing-Book/9781836208419","payee":"Packt"}"#
+    let i1 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Thing Book",
+                                           machineName: "x", extras: extras))
+    let i2 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Other Book",
+                                           machineName: "y"))
+    _ = try await lib.createSkeletalEditions()
+    #expect(try await lib.editionInfo(itemId: i1)?.isSkeleton == true)
+
+    // re-tenta só i1 via ISBN da URL — i2 fica esquelético
+    let ok = try await lib.enrichItem(i1, fetch: { _ in nil }, isbnFetch: { _ in
+        var d = EditionDraft()
+        d.title = "Thing Book"; d.authors = ["A. Writer"]
+        d.publisher = "Packt Publishing"; d.pubDate = "2025"
+        d.isbn13 = "9781836208419"; d.pages = 200
+        return d
+    })
+    #expect(ok)
+    let info = try await lib.editionInfo(itemId: i1)
+    #expect(info?.isSkeleton == false)
+    #expect(info?.authors == "A. Writer")
+    // publisher do payee já existia → preservada (não sobrescreve curadoria)
+    #expect(info?.publisher == "Packt")
+    #expect(try await lib.editionInfo(itemId: i2)?.isSkeleton == true)
+
+    // sem match em nenhuma fonte → false, nada muda
+    #expect(try await lib.enrichItem(i2, fetch: { _ in nil },
+                                    isbnFetch: { _ in nil }) == false)
+    // item inexistente → false
+    #expect(try await lib.enrichItem(9999, fetch: { _ in nil },
+                                     isbnFetch: { _ in nil }) == false)
+}
+
 @Test func linkLocalFilesMatchesBySizeAndMd5() async throws {
     let lib = try LibraryDatabase()
     let storeId = try await lib.upsertStore(name: "humble")

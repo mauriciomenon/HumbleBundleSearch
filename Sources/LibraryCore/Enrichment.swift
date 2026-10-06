@@ -301,6 +301,55 @@ extension LibraryDatabase {
         return nil
     }
 
+    /// Re-tenta o enriquecimento de UM item — botão "Tentar de novo" nas
+    /// edições esqueléticas. Mesma cadeia do enrichMissing: ISBN salvo ou da
+    /// URL → match exato; senão variantes de título + slug da URL.
+    /// Casado → a edição nova absorve o item e a esquelética é podada.
+    public func enrichItem(
+        _ itemId: Int64,
+        fetch: @Sendable (String) async throws -> EditionDraft? = { t in
+            if let d = try? await GoogleBooks.fetch(title: t) { return d }
+            return try await OpenLibrary.search(title: t)
+        },
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
+            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
+            return try await OpenLibrary.searchISBN(isbn)
+        }
+    ) async throws -> Bool {
+        guard let item = try await db.read({ d in
+            try Item.fetchOne(d, key: itemId)
+        }) else { return false }
+        let storedISBN = try await db.read { d in
+            try String.fetchOne(d, sql: """
+                SELECT COALESCE(isbn13, isbn10) FROM editions e
+                JOIN items i ON i.edition_id = e.id WHERE i.id = ?
+                """, arguments: [itemId])
+        }
+        var draft: EditionDraft?
+        if let isbn = Self.isbnInExtras(item.extras) ?? storedISBN {
+            draft = try await isbnFetch(isbn)
+        }
+        if draft == nil {
+            for q in Self.searchVariants(item.remoteName) + Self.slugVariants(item.extras) {
+                if let d = try await fetch(q) { draft = d; break }
+            }
+        }
+        guard let draft else { return false }
+        try apply(draft, to: item)
+        try await db.write { d in
+            // casou com a própria esquelética (mesmo ISBN)? desmarca
+            try d.execute(sql: """
+                UPDATE editions
+                SET extras=json_remove(COALESCE(extras,'{}'),'$.skeleton')
+                WHERE id=(SELECT edition_id FROM items WHERE id=?)
+                """, arguments: [itemId])
+            try Self.pruneOrphans(d)
+        }
+        try rebuildFTS()
+        _ = await prefetchCovers()
+        return true
+    }
+
     /// Pipeline completo: GB→OL por item, edições esqueléticas pro resto,
     /// ISBNs retroativos, upgrade de esqueléticas, capas, lugar/sumário.
     public func enrichAll() async throws -> (r: EnrichResult, covers: Int, openLibrary: Int) {
