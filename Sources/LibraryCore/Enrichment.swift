@@ -22,6 +22,15 @@ public struct EditionDraft: Sendable {
     /// "manual") — gravado em extras pra link "Fonte" correto.
     public var source: String = ""
     public init() {}
+
+    /// Higieniza os ISBNs no lugar: APIs devolvem hífens, lixo ou o valor
+    /// no campo errado — todo caminho que grava draft chama isso antes.
+    public mutating func normalizeISBNs() {
+        let all = [isbn13, isbn10].compactMap { $0 }
+            .compactMap(LibraryDatabase.normalizeISBN)
+        isbn13 = all.first { $0.count == 13 }
+        isbn10 = all.first { $0.count == 10 }
+    }
 }
 
 public struct EnrichResult: Sendable {
@@ -571,17 +580,21 @@ extension LibraryDatabase {
                 }
             }
         }
-        guard let draft else {
+        guard var normalizedDraft = draft else {
             // sem match GB/OL a página da editora ainda pode render
             // capa/sinopse — o resultado conta pro lote: gravar algo e
             // reportar "Sem resultados" era resposta contraditória
             return await tryPublisherPage(itemId, pubFetch: pubFetch)
         }
+        // o UPDATE de preenchimento abaixo usa o draft cru — normaliza
+        // antes que um ISBN malformado chegue ao SQL
+        normalizedDraft.normalizeISBNs()
+        let resolved = normalizedDraft
         // durante os awaits de rede o usuário pode ter movido/desvinculado
         // o item — aborta em vez de desfazer a correção manual
         let cur = try await db.read { try Item.fetchOne($0, key: itemId) }
         guard let cur, cur.editionId == item.editionId else { return false }
-        try apply(draft, to: item)
+        try apply(resolved, to: item)
         try await db.write { d in
             // casou com a própria esquelética (mesmo ISBN)? preenche os
             // campos que faltam e desmarca — senão fica "resolvida" sem dados
@@ -595,8 +608,9 @@ extension LibraryDatabase {
                   place=COALESCE(NULLIF(place,''),?),
                   extras=json_remove(COALESCE(extras,'{}'),'$.skeleton')
                 WHERE id=(SELECT edition_id FROM items WHERE id=?)
-                """, arguments: [draft.isbn13, draft.isbn10, draft.publisher,
-                               draft.pubDate, draft.pages, draft.place, itemId])
+                """, arguments: [resolved.isbn13, resolved.isbn10,
+                               resolved.publisher, resolved.pubDate,
+                               resolved.pages, resolved.place, itemId])
             try Self.pruneOrphans(d)
         }
         // mesma profundidade da passada em lote — o draft já veio de graça;
@@ -614,7 +628,7 @@ extension LibraryDatabase {
         }), let isbn = link.2, !isbn.isEmpty {
             _ = try? await enrichOneEdition(
                 id: link.0, workId: link.1, isbn: isbn,
-                needDesc: true, needOL: true, prefetched: draft,
+                needDesc: true, needOL: true, prefetched: resolved,
                 isbnFetch: isbnFetch, olFetch: OpenLibrary.fetch)
         }
         // último backend também no retry manual — a página da editora
@@ -933,7 +947,11 @@ extension LibraryDatabase {
                         if let d = try? await fetch(q) { draft = d; break }
                     }
                 }
-                if let d = draft {
+                if var d = draft {
+                    // este caminho nao passa pelo apply() — normaliza aqui
+                    // ou um ISBN cru de API vai direto pro UPDATE
+                    d.normalizeISBNs()
+                    let d = d // let: o db.write abaixo captura o draft
                     // ISBN do draft pode já existir em outra edição → funde
                     // em vez de criar duplicata e quebrar o dedup
                     if let dup = try editionIdByISBN(isbn13: d.isbn13,
@@ -1024,7 +1042,11 @@ extension LibraryDatabase {
             if eds.isEmpty { break }
             for e in eds {
                 cursor = max(cursor, e.id)
-                if let d = try? await fetch(e.title) {
+                if var normDraft = try? await fetch(e.title) {
+                    // idem upgradeSkeletalEditions: grava direto via SQL,
+                    // sem o normalize do apply()
+                    normDraft.normalizeISBNs()
+                    let d = normDraft // let: db.write abaixo captura o draft
                     // ISBN novo pode colidir com edição existente → funde
                     if let dup = try editionIdByISBN(isbn13: d.isbn13,
                                                            isbn10: d.isbn10),
@@ -1071,13 +1093,9 @@ extension LibraryDatabase {
 
     func apply(_ d: EditionDraft, to item: Item, kind: String = "digital") throws {
         var d = d
-        // identificadores chegam crus da API ("978-0-13-..." ou lixo, ou
-        // formato no campo errado) — normaliza e roteia por tamanho: um
-        // ISBN inválido gravado quebra dedup e a fila de enriquecimento
-        let isbns = [d.isbn13, d.isbn10].compactMap { $0 }
-            .compactMap(Self.normalizeISBN)
-        d.isbn13 = isbns.first { $0.count == 13 }
-        d.isbn10 = isbns.first { $0.count == 10 }
+        // identificadores chegam crus da API — um ISBN inválido gravado
+        // quebra dedup e a fila de enriquecimento
+        d.normalizeISBNs()
         let workId = try upsertWork(title: d.title ?? item.remoteName,
                                     subtitle: d.subtitle,
                                     language: d.language,
