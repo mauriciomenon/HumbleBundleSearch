@@ -14,6 +14,7 @@ public struct LibraryStats: Sendable {
     public var itemsPerAuthor: [StatPoint] = []
     public var editionsPerPubYear: [StatPoint] = []
     public var filesPerFormat: [StatPoint] = []
+    public var itemsPerStore: [StatPoint] = []
     public var totalPurchases = 0
     public var totalItems = 0
     public var totalWorks = 0
@@ -65,6 +66,13 @@ extension LibraryDatabase {
             s.filesPerFormat = try StatPoint.fetchAll(d, sql: """
                 SELECT format AS label, COUNT(*) AS value FROM downloads
                 GROUP BY format ORDER BY value DESC
+                """)
+            s.itemsPerStore = try StatPoint.fetchAll(d, sql: """
+                SELECT s.name AS label, COUNT(i.id) AS value
+                FROM items i
+                JOIN purchases p ON p.id = i.purchase_id
+                JOIN stores s ON s.id = p.store_id
+                GROUP BY s.name ORDER BY value DESC, label
                 """)
             s.totalPurchases = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM purchases") ?? 0
             s.totalItems = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM items") ?? 0

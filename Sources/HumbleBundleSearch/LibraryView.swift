@@ -53,6 +53,14 @@ struct LibraryView: View {
         .task(id: model.filterKey) {
             await model.reloadItems()
         }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            for p in providers {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { Task { await model.importFile(url) } }
+                }
+            }
+            return !providers.isEmpty
+        }
         .toolbar {
             ToolbarItem {
                 Menu {
@@ -164,6 +172,7 @@ struct LibraryView: View {
             // stats mostram o nome canônico; o filtro casa o payee cru
             model.publisherFilter = model.publishers
                 .first { canonicalPublisher($0) == label } ?? label
+        case .store(let s): model.storeFilter = s
         }
         model.selection = .all
     }

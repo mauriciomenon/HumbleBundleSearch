@@ -5,6 +5,7 @@ import LibraryCore
 /// Filtro disparado ao clicar numa barra — a view-mãe aplica na biblioteca.
 enum StatFilter {
     case year(String), publisher(String), author(String), format(String)
+    case store(String)
 }
 
 /// Paleta categórica: vizinhos nunca repetem; índice estável = mesma
@@ -139,21 +140,27 @@ struct StatsContent: View {
                     }
                 })
 
-            SectionCard(title: "Arquivos por formato", icon: "doc.on.doc") {
-                Chart {
-                    ForEach(stats.filesPerFormat.indices, id: \.self) { i in
-                        let p = stats.filesPerFormat[i]
-                        BarMark(x: .value("Formato", p.label),
-                                y: .value("Arquivos", p.value))
-                        .foregroundStyle(grad(Palette.format(p.label)))
-                        .cornerRadius(4)
+            chartsRow(
+                SectionCard(title: "Arquivos por formato", icon: "doc.on.doc") {
+                    Chart {
+                        ForEach(stats.filesPerFormat.indices, id: \.self) { i in
+                            let p = stats.filesPerFormat[i]
+                            BarMark(x: .value("Formato", p.label),
+                                    y: .value("Arquivos", p.value))
+                            .foregroundStyle(grad(Palette.format(p.label)))
+                            .cornerRadius(4)
+                        }
+                        if let h = hover { HoverMark(point: h, axis: .x, money: false) }
                     }
-                    if let h = hover { HoverMark(point: h, axis: .x, money: false) }
-                }
-                .frame(height: 160)
-                .modifier(BarInteract(axis: .x, points: stats.filesPerFormat,
-                                      hover: $hover) { onFilter?(.format($0.label)) })
-            }
+                    .frame(height: 160)
+                    .modifier(BarInteract(axis: .x, points: stats.filesPerFormat,
+                                          hover: $hover) { onFilter?(.format($0.label)) })
+                },
+                SectionCard(title: "Livros por loja", icon: "storefront") {
+                    catChart(stats.itemsPerStore, height: 160) {
+                        onFilter?(.store($0.label))
+                    }
+                })
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
