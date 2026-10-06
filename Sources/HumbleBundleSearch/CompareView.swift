@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import LibraryCore
 
 /// "Devo comprar este bundle?" — cola URL ou títulos, cruza com a biblioteca.
@@ -22,8 +23,10 @@ struct CompareView: View {
                                   || (model.reportURL.isEmpty
                                       && model.reportPaste.isEmpty))
                     }
-                    Text("Ou cole os títulos, um por linha "
-                         + "(funciona com qualquer loja — Fanatical, Casa do Código…):")
+                    Text("Link de bundle (/books/…) compara com sua "
+                         + "biblioteca; link de pedido (/downloads?key=…) "
+                         + "confere se você baixou tudo. Ou cole títulos, "
+                         + "um por linha (Fanatical, Casa do Código…):")
                         .font(uiStyle(.caption)).foregroundStyle(.secondary)
                     TextEditor(text: $model.reportPaste)
                         .font(uiStyle(.callout))
@@ -40,6 +43,17 @@ struct CompareView: View {
                     if let e = model.reportError {
                         Label(e, systemImage: "exclamationmark.triangle")
                             .font(uiStyle(.caption)).foregroundStyle(.red)
+                    }
+                }
+
+                if let rows = model.dlCheckRows {
+                    let done = rows.filter { $0.pending.isEmpty }.count
+                    HStack(spacing: 8) {
+                        chip("COMPLETO \(done)", .filled)
+                        chip("PENDENTE \(rows.count - done)", .outline)
+                    }
+                    ForEach(rows) { r in
+                        DownloadCheckRowView(row: r)
                     }
                 }
 
@@ -87,6 +101,67 @@ struct StatusChip: View {
             }
             .foregroundStyle(style == .filled ? .black
                             : style == .outline ? Palette.accent : .secondary)
+    }
+}
+
+/// Uma linha da conferencia de downloads — titulo + chip por formato.
+/// Verde/cheio = arquivo em disco; contorno = falta; vinculo quebrado
+/// ("sumiu") destaca em laranja porque o arquivo existia.
+struct DownloadCheckRowView: View {
+    let row: DownloadCheckRow
+
+    /// Tamanho humano do botao (17,6 MB).
+    private static func bytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(row.title)
+                .font(rounded(.callout, weight: .semibold)).lineLimit(2)
+            HStack(spacing: 6) {
+                ForEach(row.formats, id: \.format) { f in
+                    Button {
+                        // clique num formato baixado revela no Finder
+                        if let p = f.localPath, f.onDisk {
+                            NSWorkspace.shared.activateFileViewerSelecting(
+                                [URL(filePath: p)])
+                        }
+                    } label: {
+                        Text(f.format.uppercased()
+                             + (f.sizeBytes.map { " " + Self.bytes($0) }
+                                ?? "")
+                             + (f.state == "sumiu" ? " ⚠" : ""))
+                            .font(uiStyle(.caption, weight: .semibold))
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(f.state == "ok" ? Palette.accent
+                                        : f.state == "sumiu"
+                                            ? Color.orange.opacity(0.25)
+                                        : Color.secondary.opacity(0.12),
+                                        in: .capsule)
+                            .overlay {
+                                if f.state != "ok" {
+                                    Capsule().strokeBorder(f.state == "sumiu"
+                                        ? Color.orange
+                                        : Color.secondary.opacity(0.5))
+                                }
+                            }
+                            .foregroundStyle(f.state == "ok" ? .black
+                                             : f.state == "sumiu"
+                                                 ? .orange : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(f.localPath.map { f.onDisk
+                          ? "\($0) — clique revela no Finder"
+                          : "\($0) — arquivo sumiu do disco" }
+                          ?? "não baixado/vinculado")
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background((row.pending.isEmpty ? Palette.accent : .secondary)
+            .opacity(0.07), in: .rect(cornerRadius: 10))
     }
 }
 

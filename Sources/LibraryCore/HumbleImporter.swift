@@ -92,6 +92,28 @@ public enum HumbleSync {
         }
         return (orders, failed)
     }
+
+    /// Busca UM pedido pelo gamekey (o `key=` do link /downloads?key=…).
+    /// Mesma rota do sync de lista, mas sem varrer a conta inteira.
+    public static func fetchOrder(cookie: String, key: String) async throws -> [String: Any]? {
+        var req = URLRequest(url: URL(string:
+            "https://www.humblebundle.com/api/v1/order/\(key)?all_tpkds=true")!)
+        req.setValue("_simpleauth_sess=\(cookie)", forHTTPHeaderField: "Cookie")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        // 404 = pedido nao existe; 401/403 = sessao expirada (chamador
+        // recaptura e tenta de novo) — engolir os dois como nil escondia
+        // "sessao morta" atras de "pedido nao encontrado"
+        guard code == 200 else {
+            if code == 404 { return nil }
+            throw ImportError.http(code)
+        }
+        guard var obj = try JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return nil }
+        obj["gamekey"] = key // order detail nem sempre traz o gamekey
+        return obj
+    }
 }
 
 extension LibraryDatabase {

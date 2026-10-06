@@ -126,6 +126,10 @@ final class LibraryModel {
     var reportURL = ""
     var reportPaste = ""
     var reportRows: [BundleReportRow]?
+    /// Resultado da conferencia de downloads de um pedido
+    /// (link /downloads?key=…) — lista separada do compare de bundle.
+    var dlCheckRows: [DownloadCheckRow]?
+    var dlCheckTitle: String?
     var reportError: String?
 
     /// mudança nessa chave dispara reload via .task(id:)
@@ -289,6 +293,14 @@ final class LibraryModel {
     func runReport() async {
         guard let db else { return }
         reportError = nil
+        reportRows = nil; dlCheckRows = nil
+        // link de pedido (/downloads?key=…) → conferência de baixados;
+        // link de bundle (/books/…) → comparacao "devo comprar?"
+        if let url = URL(string: reportURL.trimmingCharacters(in: .whitespaces)),
+           url.path.contains("/downloads") {
+            await runDownloadCheck(url)
+            return
+        }
         await withBusy("report") {
             do {
                 var entries: [BundleEntry]
@@ -328,6 +340,41 @@ final class LibraryModel {
                     return
                 }
                 reportRows = try await db.bundleReport(entries)
+            } catch {
+                reportError = "Falhou: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// "Baixei tudo deste pedido?" — o key= do link /downloads?key=… e o
+    /// gamekey. Se o pedido ainda nao esta no banco, ensureOrder busca
+    /// so ele na API com a sessao resolvida — sem sync full.
+    func runDownloadCheck(_ url: URL) async {
+        guard let db else { return }
+        await withBusy("report") {
+            do {
+                guard let key = URLComponents(url: url,
+                          resolvingAgainstBaseURL: false)?
+                        .queryItems?.first(where: { $0.name == "key" })?.value,
+                      !key.isEmpty else {
+                    reportError = "Link sem key= — cole o endereço "
+                        + "completo da página de downloads."
+                    return
+                }
+                guard try await db.ensureOrder(key) else {
+                    reportError = "Pedido não encontrado — nem na "
+                        + "biblioteca nem na API do Humble."
+                    return
+                }
+                let rows = try await db.downloadCheck(gamekey: key)
+                dlCheckRows = rows
+                if rows.isEmpty {
+                    reportError = "Pedido sem itens com downloads."
+                }
+            } catch LibraryDatabase.SyncAuthError.noSession {
+                sessionExpired = true
+                reportError = "Sessão do Humble expirada — "
+                    + "salve uma nova nos Ajustes."
             } catch {
                 reportError = "Falhou: \(error.localizedDescription)"
             }

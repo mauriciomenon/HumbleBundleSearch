@@ -67,6 +67,116 @@ extension LibraryDatabase {
     }
 }
 
+/// Um formato oferecido no pedido e o estado local dele.
+public struct DownloadFormatState: Sendable {
+    public let format: String
+    public let sizeBytes: Int64?
+    /// caminho vinculado — nil = nunca baixado/vinculado
+    public let localPath: String?
+    /// arquivo existe em disco AGORA (vínculo pode estar quebrado)
+    public let onDisk: Bool
+
+    /// label curto do estado pra chip da UI
+    public var state: String {
+        if localPath == nil { return "falta" }
+        return onDisk ? "ok" : "sumiu"
+    }
+}
+
+/// Um item do pedido com o estado de cada formato — "tudo baixado?".
+public struct DownloadCheckRow: Sendable, Identifiable {
+    public let itemId: Int64
+    public let title: String
+    public let formats: [DownloadFormatState]
+    public var id: Int64 { itemId }
+
+    /// formatos sem arquivo em disco — inclui vínculo quebrado
+    public var pending: [String] {
+        formats.filter { $0.state != "ok" }.map(\.format)
+    }
+}
+
+extension LibraryDatabase {
+    /// Garante que o pedido `gamekey` (o key= do link /downloads?key=…)
+    /// existe no banco — se não existir, busca só esse pedido na API e
+    /// importa. Sem sync full: a conferencia de downloads e imediata.
+    /// Retorna false quando nem a API acha o pedido (link velho/typo).
+    @discardableResult
+    public func ensureOrder(_ gamekey: String) async throws -> Bool {
+        let exists = try await db.read { d in
+            try Int64.fetchOne(d, sql:
+                "SELECT id FROM purchases WHERE remote_key=?",
+                arguments: [gamekey]) != nil
+        }
+        if exists { return true }
+        guard let cookie = SessionStore.resolveCookie() else {
+            throw SyncAuthError.noSession
+        }
+        do {
+            guard let order = try await HumbleSync.fetchOrder(
+                      cookie: cookie, key: gamekey) else { return false }
+            _ = try importOrders([order], source: "humble-order-check")
+        } catch let e as ImportError {
+            // 401/403: sessao expirada — uma recaptura como no sync
+            guard case .http(let code) = e, code == 401 || code == 403
+            else { throw e }
+            SessionStore.clear()
+            guard let fresh = SafariCookies.humbleSession()
+                    ?? Keychain.get(account: "humble_session"),
+                  let order = try await HumbleSync.fetchOrder(
+                      cookie: fresh, key: gamekey) else {
+                throw SyncAuthError.noSession
+            }
+            try? SessionStore.save(fresh)
+            _ = try importOrders([order], source: "humble-order-check")
+        }
+        return try await db.read { d in
+            try Int64.fetchOne(d, sql:
+                "SELECT id FROM purchases WHERE remote_key=?",
+                arguments: [gamekey]) != nil
+        }
+    }
+
+    /// "Baixei tudo do bundle?" — cada formato do pedido vs. arquivo em
+    /// disco. Vínculo cujo arquivo sumiu conta como pendente (label
+    /// "sumiu" na UI) — um download apagado/movido nao e sucesso.
+    public func downloadCheck(gamekey: String) async throws -> [DownloadCheckRow] {
+        struct Row: FetchableRecord, Decodable {
+            var itemId: Int64; var title: String; var format: String
+            var sizeBytes: Int64?; var localPath: String?
+        }
+        let rows: [Row] = try await db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT i.id AS itemId, i.remote_name AS title,
+                       d.format, d.size_bytes AS sizeBytes,
+                       d.local_path AS localPath
+                FROM items i
+                JOIN downloads d ON d.item_id = i.id
+                JOIN purchases p ON p.id = i.purchase_id
+                WHERE p.remote_key = ?
+                ORDER BY i.remote_name, d.format
+                """, arguments: [gamekey])
+        }
+        let fm = FileManager.default
+        var byItem: [Int64: (title: String, fmts: [DownloadFormatState])] = [:]
+        var order: [Int64] = []
+        for r in rows {
+            if byItem[r.itemId] == nil {
+                byItem[r.itemId] = (r.title, []); order.append(r.itemId)
+            }
+            let onDisk = r.localPath.map { fm.fileExists(atPath: $0) } ?? false
+            byItem[r.itemId]?.fmts.append(DownloadFormatState(
+                format: r.format, sizeBytes: r.sizeBytes,
+                localPath: r.localPath, onDisk: onDisk))
+        }
+        return order.map {
+            DownloadCheckRow(itemId: $0,
+                             title: byItem[$0]!.title,
+                             formats: byItem[$0]!.fmts)
+        }
+    }
+}
+
 /// Pastas globais de busca de arquivos (máx. 3 — varredura recursiva por
 /// md5 tem custo; acima disso o usuário perde mais tempo do que ganha).
 /// Persistidas em UserDefaults como JSON de paths.
