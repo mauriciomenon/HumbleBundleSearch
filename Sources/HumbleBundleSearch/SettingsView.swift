@@ -4,6 +4,7 @@ import LibraryCore
 
 struct SettingsView: View {
     @AppStorage("appearance") var appearance = 0
+    @AppStorage("appTheme") var appTheme = AppTheme.padrao.rawValue
     @AppStorage("localFolder") var localFolder = ""
     var onLinkAll: (() async -> Void)?
     /// Avisa o model que uma sessão nova foi salva — o banner
@@ -23,6 +24,14 @@ struct SettingsView: View {
                 Text("Sistema").tag(0)
                 Text("Claro").tag(1)
                 Text("Escuro").tag(2)
+            }
+            Picker("Tema", selection: $appTheme) {
+                ForEach(AppTheme.allCases) { t in
+                    HStack {
+                        Circle().fill(t.accent).frame(width: 10, height: 10)
+                        Text(t.name)
+                    }.tag(t.rawValue)
+                }
             }
             Section("Humble Bundle") {
                 if SessionStore.load() != nil {

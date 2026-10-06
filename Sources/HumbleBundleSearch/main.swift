@@ -190,6 +190,9 @@ struct HumbleBundleSearchApp: App {
 
     @State private var model = LibraryModel()
     @AppStorage("appearance") private var appearance = 0
+    // lido aqui pra root re-renderizar quando o tema muda — os
+    // Palette.accent espalhados leem o valor novo na re-eval
+    @AppStorage("appTheme") private var appTheme = AppTheme.padrao.rawValue
 
     var body: some Scene {
         WindowGroup(id: "main") {

@@ -1,11 +1,69 @@
 import SwiftUI
 import LibraryCore
 
+/// Tema = cor de destaque. Fundo/superfície/texto seguem claro/escuro
+/// do sistema (picker "Aparência") — os temas famosos entram pelo accent.
+enum AppTheme: String, CaseIterable, Identifiable {
+    case padrao, dracula, gruvbox, everforest, xp, paper, mint,
+         tokyoNight, monokai, dark
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .padrao: "Padrão"
+        case .dracula: "Dracula"
+        case .gruvbox: "Gruvbox"
+        case .everforest: "Everforest"
+        case .xp: "XP"
+        case .paper: "Paper"
+        case .mint: "Mint"
+        case .tokyoNight: "Tokyo Night"
+        case .monokai: "Monokai"
+        case .dark: "Dark"
+        }
+    }
+
+    /// Accent canônico de cada paleta.
+    var accent: Color {
+        switch self {
+        case .padrao: .orange
+        case .dracula: Color(hex: 0xBD93F9)      // purple
+        case .gruvbox: Color(hex: 0xFABD2F)      // yellow
+        case .everforest: Color(hex: 0xA7C080)   // green
+        case .xp: Color(hex: 0x0054E3)           // Luna blue
+        case .paper: Color(hex: 0x005F87)        // PaperColor blue
+        case .mint: Color(hex: 0x3EB489)         // mint green
+        case .tokyoNight: Color(hex: 0x7AA2F7)   // blue
+        case .monokai: Color(hex: 0xF92672)      // pink
+        case .dark: Color(hex: 0x0A84FF)         // system dark blue
+        }
+    }
+
+    /// Tema ativo — persistido em `appTheme` (Ajustes).
+    static var current: AppTheme {
+        AppTheme(rawValue: UserDefaults.standard
+                    .string(forKey: "appTheme") ?? "") ?? .padrao
+    }
+}
+
+/// #RRGGBB
+extension Color {
+    init(hex: UInt32) {
+        self.init(.sRGB,
+                  red: Double((hex >> 16) & 0xFF) / 255,
+                  green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255)
+    }
+}
+
 /// Design tokens + componentes visuais compartilhados.
 /// Nativo apenas — fonte rounded do sistema, gradientes e materials;
 /// um pacote de UI não acrescentaria nada que isso não cubra.
 enum Palette {
-    static let accent = Color.orange
+    /// Lido a cada eval de view — a raiz observa @AppStorage("appTheme"),
+    /// então trocar o tema re-renderiza a árvore inteira com a cor nova.
+    static var accent: Color { AppTheme.current.accent }
 
     static func format(_ fmt: String) -> Color {
         switch fmt.lowercased() {
