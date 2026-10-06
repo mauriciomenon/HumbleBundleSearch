@@ -669,6 +669,7 @@ struct ItemDetailContent: View {
     var onEditEdition: (() -> Void)? = nil
     var onChangeCover: (() -> Void)? = nil
     var onRetry: (() -> Void)? = nil
+    var onLinkFolder: (() -> Void)? = nil
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -848,6 +849,21 @@ struct ItemDetailContent: View {
 
                 if !downloads.isEmpty {
                     SectionCard(title: "Arquivos", icon: "arrow.down.doc") {
+                        // tamanho/md5 vêm da API do Humble — o arquivo remoto
+                        // só vira acionável quando um arquivo local casa
+                        if let onLinkFolder, downloads.contains(where: { $0.localPath == nil }) {
+                            Button {
+                                onLinkFolder()
+                            } label: {
+                                Label("Vincular pasta de downloads…",
+                                      systemImage: "folder.badge.plus")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(Palette.accent)
+                            .help("Procura arquivos na pasta que casem por md5 "
+                                  + "com os downloads do Humble")
+                        }
                         ForEach(downloads) { dl in
                             HStack {
                                 FormatChip(format: dl.format)
@@ -910,6 +926,19 @@ struct ItemDetailView: View {
                                           model.alertMessage =
                                               "Sem resultado ainda — as fontes "
                                               + "externas não indexaram este título."
+                                      }
+                                  }
+                              },
+                              onLinkFolder: {
+                                  let p = NSOpenPanel()
+                                  p.canChooseDirectories = true
+                                  p.canChooseFiles = false
+                                  p.prompt = "Vincular"
+                                  if p.runModal() == .OK, let url = p.url {
+                                      Task {
+                                          await model.linkLocalFolder(url)
+                                          downloads = (try? await model.db?
+                                              .downloads(itemId: row.id)) ?? []
                                       }
                                   }
                               })
