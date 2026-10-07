@@ -67,13 +67,16 @@ struct LibraryView: View {
             } else {
                 // HSplitView NÃO persiste largura como a coluna content:
                 // do NavigationSplitView (que restaurava ~330px e ignorava
-                // o ideal/min). Aqui o frame manda: meio nunca < 480.
+                // o ideal/min). Aqui o frame manda: meio nunca < 320.
                 // A largura medida vai pro AppStorage — ideal restaura
                 // na próxima sessão sem travar o divisor.
+                // Minimos baixos proposital: eles sao o teto real da
+                // sidebar (janela - meio - detalhe). Quanto menores,
+                // mais a esquerda consegue crescer.
                 HSplitView {
                     middleColumn
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .frame(minWidth: 480,
+                        .frame(minWidth: 320,
                                idealWidth: colMiddleW > 0 ? colMiddleW : 504,
                                maxWidth: .infinity)
                         .background(GeometryReader { g in
@@ -83,7 +86,7 @@ struct LibraryView: View {
                         })
                     detailColumn
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .frame(minWidth: 380)
+                        .frame(minWidth: 280)
                         .layoutPriority(1)
                 }
             }
