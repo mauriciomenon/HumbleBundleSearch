@@ -48,19 +48,25 @@ private struct SplitDividerProbe: NSViewRepresentable {
         context.coordinator.pos = position
         guard !context.coordinator.applied else { return }
         context.coordinator.applied = true
+        let c = context.coordinator
         for delay in [0.3, 0.9] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                Self.apply(nsView, context.coordinator.pos)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak nsView] in
+                guard let nsView else { return }
+                Self.apply(nsView, c.pos)
             }
         }
     }
 
     private static func apply(_ nsView: NSView, _ pos: CGFloat) {
+        // nao briga com um drag em curso nem forca a abertura de uma
+        // sidebar que o usuario recolheu
+        guard NSEvent.pressedMouseButtons == 0 else { return }
         var v = nsView.superview
         while let cur = v, !(cur is NSSplitView) { v = cur.superview }
-        guard let split = v as? NSSplitView, pos > 0 else { return }
-        let cur0 = split.subviews.first?.frame.width ?? pos
-        if abs(cur0 - pos) > 4 {
+        guard let split = v as? NSSplitView, pos > 0,
+              let first = split.arrangedSubviews.first,
+              !split.isSubviewCollapsed(first) else { return }
+        if abs(first.frame.width - pos) > 4 {
             split.setPosition(pos, ofDividerAt: 0)
         }
     }
@@ -90,6 +96,13 @@ struct LibraryView: View {
     // senão um pending transiente (ex.: sidebar=280 no mount) podia
     // completar depois do real e gravar uma fração falsa
     @State private var pendingCols: [String: CGFloat] = [:]
+    // debounce real: cada mudanca cancela a task anterior — sem isso um
+    // write disparava a cada ~400ms no meio de um drag
+    @State private var colWrite: Task<Void, Never>?
+    // a persistencia so arma DEPOIS que o probe aplicou a fracao —
+    // gravar antes (largura restaurada pelo macOS) tornava o valor
+    // errado auto-sustentavel: frac errada -> probe aplica ela de novo
+    @State private var colArmed = false
 
     var body: some View {
         // leitura obrigatoria: @AppStorage so re-renderiza quem LE o valor
@@ -146,6 +159,13 @@ struct LibraryView: View {
         // .id só na List da sidebar recriava as células mas o
         // divider ficava onde estava
         .id(colResetID)
+        // arma a persistencia so depois do probe aplicar a fracao —
+        // cancela no remount do reset e rearma no mount novo
+        .task(id: colResetID) {
+            colArmed = false
+            try? await Task.sleep(for: .milliseconds(1100))
+            if !Task.isCancelled { colArmed = true }
+        }
         .background(Color.clear.preference(
             key: ColWidthKey.self, value: ["window": win.size.width]))
         .task(id: model.filterKey) {
@@ -238,6 +258,7 @@ struct LibraryView: View {
                     Menu("Tamanho da fonte") { FontSizeMenuItems() }
                     Button("Restaurar proporção de colunas") {
                         colGen += 1 // invalida writes agendados
+                        colArmed = false
                         colSidebarFrac = 0; colMiddleFrac = 0
                         // o autosave do NSSplitView e regravado durante a
                         // sessao — sem apagar, o remount restaura o pixel
@@ -351,10 +372,12 @@ struct LibraryView: View {
             // O guard de geração impede que um write velho (agendado antes
             // de um reset, por ex.) sobrescreva o estado novo.
             pendingCols = widths
+            colWrite?.cancel()
             let gen = colGen
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(400))
-                guard gen == colGen else { return }
+            colWrite = Task { @MainActor in
+                do { try await Task.sleep(for: .milliseconds(400)) }
+                catch { return }
+                guard gen == colGen, colArmed else { return }
                 let pending = pendingCols
                 if let w = pending["middle"], w > 0,
                    let t = pending["window"], let s = pending["sidebar"],
