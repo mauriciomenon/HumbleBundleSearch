@@ -75,7 +75,7 @@ struct LibraryView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .frame(minWidth: 480,
                                idealWidth: colMiddleW > 0 ? colMiddleW : 504,
-                               maxWidth: 760)
+                               maxWidth: .infinity)
                         .background(GeometryReader { g in
                             Color.clear.preference(
                                 key: ColWidthKey.self,
