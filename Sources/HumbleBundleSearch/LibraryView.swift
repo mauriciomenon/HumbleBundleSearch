@@ -38,9 +38,11 @@ struct LibraryView: View {
     @State private var deleteConfirm: PurchaseRow?
     // 0 = padrão atual; ±1/±2 = um passo de Dynamic Type por vez
     @AppStorage("uiFontSize") private var fontStep = 0
-    // proporção das colunas persistida; 0 = usar o ideal de fábrica
-    @AppStorage("colSidebarW") private var colSidebarW = 0.0
-    @AppStorage("colMiddleW") private var colMiddleW = 0.0
+    // fração persistida da janela/área (0 = ideal de fábrica). Fração
+    // e não pixel: largura absoluta salva num monitor não cabe em
+    // outro — a proporção escala com a janela
+    @AppStorage("colSidebarFrac") private var colSidebarFrac = 0.0
+    @AppStorage("colMiddleFrac") private var colMiddleFrac = 0.0
     @State private var colResetID = 0 // remonta o split ao restaurar
     // geração da persistência — um write agendado antes do reset não
     // pode completar depois dele e regravar a largura antiga
@@ -53,8 +55,9 @@ struct LibraryView: View {
         let _ = fontStep
         // UM split só: antes stats/compare usavam outro NavigationSplitView
         // e a sidebar era recriada (scroll voltava ao topo, seleção pulava)
+        GeometryReader { win in
         NavigationSplitView {
-            sidebar
+            sidebar(winW: win.size.width)
         } detail: {
             if model.selection == .stats {
                 StatsView(stats: model.stats) { applyStatFilter($0) }
@@ -67,27 +70,30 @@ struct LibraryView: View {
             } else {
                 // HSplitView NÃO persiste largura como a coluna content:
                 // do NavigationSplitView (que restaurava ~330px e ignorava
-                // o ideal/min). Aqui o frame manda: meio nunca < 320.
-                // A largura medida vai pro AppStorage — ideal restaura
-                // na próxima sessão sem travar o divisor.
-                // Minimos baixos proposital: eles sao o teto real da
-                // sidebar (janela - meio - detalhe). Quanto menores,
-                // mais a esquerda consegue crescer.
-                HSplitView {
-                    middleColumn
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .frame(minWidth: 320,
-                               idealWidth: colMiddleW > 0 ? colMiddleW : 504,
-                               maxWidth: .infinity)
-                        .background(GeometryReader { g in
-                            Color.clear.preference(
-                                key: ColWidthKey.self,
-                                value: ["middle": g.size.width])
-                        })
-                    detailColumn
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .frame(minWidth: 280)
-                        .layoutPriority(1)
+                // o ideal/min). Mínimos e ideal são FRAÇÕES da área do
+                // split — pixel absoluto dava piso/teto errado em janelas
+                // e monitores de tamanhos diferentes.
+                GeometryReader { area in
+                    HSplitView {
+                        middleColumn
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: midMin(area.size.width),
+                                   idealWidth: colMiddleFrac > 0
+                                        ? colMiddleFrac * area.size.width
+                                        : area.size.width * 0.54,
+                                   maxWidth: .infinity)
+                            .background(GeometryReader { g in
+                                Color.clear.preference(
+                                    key: ColWidthKey.self,
+                                    value: ["middle": g.size.width])
+                            })
+                        detailColumn
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: detMin(area.size.width))
+                            .layoutPriority(1)
+                    }
+                    .preference(key: ColWidthKey.self,
+                                value: ["area": area.size.width])
                 }
             }
         }
@@ -95,6 +101,8 @@ struct LibraryView: View {
         // .id só na List da sidebar recriava as células mas o
         // divider ficava onde estava
         .id(colResetID)
+        .background(Color.clear.preference(
+            key: ColWidthKey.self, value: ["window": win.size.width]))
         .task(id: model.filterKey) {
             await model.reloadItems()
         }
@@ -185,7 +193,7 @@ struct LibraryView: View {
                     Menu("Tamanho da fonte") { FontSizeMenuItems() }
                     Button("Restaurar proporção de colunas") {
                         colGen += 1 // invalida writes agendados
-                        colSidebarW = 0; colMiddleW = 0
+                        colSidebarFrac = 0; colMiddleFrac = 0
                         colResetID += 1
                     }
                 } label: {
@@ -295,10 +303,17 @@ struct LibraryView: View {
                 try? await Task.sleep(for: .milliseconds(400))
                 guard gen == colGen else { return }
                 if let w = pending["middle"], w > 0,
-                   abs(w - colMiddleW) > 1 { colMiddleW = w }
+                   let a = pending["area"], a > 0 {
+                    let f = min(0.85, max(0.10, w / a))
+                    if abs(f - colMiddleFrac) > 0.005 { colMiddleFrac = f }
+                }
                 if let w = pending["sidebar"], w > 0,
-                   abs(w - colSidebarW) > 1 { colSidebarW = w }
+                   let t = pending["window"], t > 0 {
+                    let f = min(0.60, max(0.10, w / t))
+                    if abs(f - colSidebarFrac) > 0.005 { colSidebarFrac = f }
+                }
             }
+        }
         }
     }
     /// Clique numa barra das estatísticas → aplica o filtro e volta pra lista.
@@ -321,7 +336,14 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private var sidebar: some View {
+    /// Pisos proporcionais à área disponível, presos numa faixa útil —
+    /// fração pura daria mínimo gigante em monitor 4K e apertado demais
+    /// em janela pequena.
+    private func sideMin(_ w: CGFloat) -> CGFloat { min(280, max(170, w * 0.15)) }
+    private func midMin(_ w: CGFloat) -> CGFloat { min(420, max(200, w * 0.30)) }
+    private func detMin(_ w: CGFloat) -> CGFloat { min(380, max(180, w * 0.24)) }
+
+    private func sidebar(winW: CGFloat) -> some View {
         // Troca de seção/bundle limpa seleções do meio — senão um item
         // selecionado antes continua ganhando do detalhe do bundle.
         // Navegação programática seta selection ANTES do selectedItems,
@@ -407,8 +429,9 @@ struct LibraryView: View {
                 .padding(.top, 8)
             }
         }
-        .navigationSplitViewColumnWidth(min: 270,
-            ideal: colSidebarW > 0 ? colSidebarW : 374, max: .infinity)
+        .navigationSplitViewColumnWidth(min: sideMin(winW),
+            ideal: colSidebarFrac > 0 ? colSidebarFrac * winW : winW * 0.27,
+            max: .infinity)
         .background(GeometryReader { g in
             Color.clear.preference(key: ColWidthKey.self,
                                    value: ["sidebar": g.size.width])
