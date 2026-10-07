@@ -3,6 +3,8 @@
 App macOS nativo (SwiftUI + SQLite) para pesquisar e gerenciar sua biblioteca
 de ebooks comprados no Humble Bundle — e outras lojas.
 
+**Versão atual: v1.2.0** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
+
 ## O que faz
 
 - **Importa suas compras do Humble** (export JSON via Safari, ou sync direto
@@ -106,7 +108,7 @@ Sources/
     BookCoverExtractor.swift # capa embutida de EPUB/CBZ/PDF
     LocalFiles.swift       # pastas de busca (máx 3) + link por md5
   HumbleBundleSearch/   # SwiftUI (views, model, tema)
-Tests/LibraryCoreTests/ # 10 testes, DBs in-memory
+Tests/LibraryCoreTests/ # 44 testes, DBs in-memory
 ```
 
 Banco: `~/Library/Application Support/HumbleBundleSearch/library.sqlite`.

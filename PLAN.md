@@ -122,11 +122,18 @@ books_fts                                         -- FTS5: title+author+pub+isbn
   pastas globais de arquivos (máx 3); log circular 1 MB (flock); stats
   com contagem nos rótulos e hover isolado por gráfico
 
-## Release 0.90
+## Releases
 
-Estado atual: pipeline completo (import → dedup → enriquecimento → busca),
-UI consolidada, ~37 testes verdes. Pendente externo: itens sem edição
-aguardam chave do Google Books (quota anônima é zero — não reseta).
+- **v1.2.0** — colunas da janela proporcionais: larguras persistidas como
+  fração (migra entre monitores), padrão ⅓ por coluna, divisores sem teto
+  fixo, reset de proporção em sessão sem remount. 44 testes.
+- v1.1.1 — card Compra sem ID remoto (machine_name fica só na dedup).
+- v1.1.0 — temas, conferência de pedidos, versões de capa, relatório de
+  bundle, hardening de sync.
+- v1.0.0 — pipeline completo (import → dedup → enriquecimento → busca).
+
+Pendente externo: itens sem edição aguardam quota da API key do Google
+Books (a anônima é zero — não reseta).
 
 ## Publicação (C10)
 
