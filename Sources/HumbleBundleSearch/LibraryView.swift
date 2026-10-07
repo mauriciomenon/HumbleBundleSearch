@@ -35,10 +35,15 @@ private struct ColWidthKey: PreferenceKey {
 /// quem manda e o usuario arrastando.
 private struct SplitDividerProbe: NSViewRepresentable {
     var position: CGFloat
+    // mudança de nonce = reaplicar (reset de proporção). Sem isso o
+    // reset exigia remontar o split inteiro via .id — e a coluna
+    // recriada nascia zumbi: pane com largura certa mas conteudo vazio
+    var nonce: Int = 0
 
     final class C {
         var applied = false
         var pos: CGFloat = 0
+        var nonce = 0
     }
 
     func makeCoordinator() -> C { C() }
@@ -46,6 +51,10 @@ private struct SplitDividerProbe: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.pos = position
+        if context.coordinator.nonce != nonce {
+            context.coordinator.nonce = nonce
+            context.coordinator.applied = false
+        }
         guard !context.coordinator.applied else { return }
         context.coordinator.applied = true
         let c = context.coordinator
@@ -88,7 +97,9 @@ struct LibraryView: View {
     // outro — a proporção escala com a janela
     @AppStorage("colSidebarFrac") private var colSidebarFrac = 0.0
     @AppStorage("colMiddleFrac") private var colMiddleFrac = 0.0
-    @State private var colResetID = 0 // remonta o split ao restaurar
+    // nonce de reset — os probes reaplicam a posicao quando muda,
+    // sem remontar o split (remount via .id deixava a coluna zumbi)
+    @State private var colResetID = 0
     // geração da persistência — um write agendado antes do reset não
     // pode completar depois dele e regravar a largura antiga
     @State private var colGen = 0
@@ -146,7 +157,8 @@ struct LibraryView: View {
                             .background(SplitDividerProbe(position:
                                 colMiddleFrac > 0
                                     ? colMiddleFrac * area.size.width
-                                    : area.size.width / 2))
+                                    : area.size.width / 2,
+                                nonce: colResetID))
                         detailColumn
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minWidth: detMin(area.size.width))
@@ -155,12 +167,9 @@ struct LibraryView: View {
                 }
             }
         }
-        // .id remonta o split INTEIRO ao "Restaurar proporção" —
-        // .id só na List da sidebar recriava as células mas o
-        // divider ficava onde estava
-        .id(colResetID)
         // arma a persistencia so depois do probe aplicar a fracao —
-        // cancela no remount do reset e rearma no mount novo
+        // o reset incrementa colResetID: desarma aqui e rearma quando
+        // o probe reaplicar os tercos (nonce nos probes, sem remount)
         .task(id: colResetID) {
             colArmed = false
             try? await Task.sleep(for: .milliseconds(1100))
@@ -261,8 +270,8 @@ struct LibraryView: View {
                         colArmed = false
                         colSidebarFrac = 0; colMiddleFrac = 0
                         // o autosave do NSSplitView e regravado durante a
-                        // sessao — sem apagar, o remount restaura o pixel
-                        // antigo e o reset nao mexe na sidebar
+                        // sessao — sem apagar, o proximo launch restaura
+                        // o pixel antigo e ignora os tercos
                         for k in UserDefaults.standard
                             .dictionaryRepresentation().keys
                         where k.hasSuffix(", SidebarNavigationSplitView") {
@@ -521,7 +530,8 @@ struct LibraryView: View {
         })
         .background(SplitDividerProbe(position:
             min(winW * 0.6, max(sideMin(winW),
-                colSidebarFrac > 0 ? colSidebarFrac * winW : winW / 3))))
+                colSidebarFrac > 0 ? colSidebarFrac * winW : winW / 3)),
+            nonce: colResetID))
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 if model.sessionExpired {
