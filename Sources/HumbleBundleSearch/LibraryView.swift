@@ -92,8 +92,6 @@ struct LibraryView: View {
                             .frame(minWidth: detMin(area.size.width))
                             .layoutPriority(1)
                     }
-                    .preference(key: ColWidthKey.self,
-                                value: ["area": area.size.width])
                 }
             }
         }
@@ -303,8 +301,10 @@ struct LibraryView: View {
                 try? await Task.sleep(for: .milliseconds(400))
                 guard gen == colGen else { return }
                 if let w = pending["middle"], w > 0,
-                   let a = pending["area"], a > 0 {
-                    let f = min(0.85, max(0.10, w / a))
+                   let t = pending["window"], let s = pending["sidebar"],
+                   t - s > 10 {
+                    // área do HSplitView = janela - sidebar (- divisor)
+                    let f = min(0.85, max(0.10, w / (t - s)))
                     if abs(f - colMiddleFrac) > 0.005 { colMiddleFrac = f }
                 }
                 if let w = pending["sidebar"], w > 0,
@@ -429,9 +429,11 @@ struct LibraryView: View {
                 .padding(.top, 8)
             }
         }
+        // max proporcional (infinito e ignorado pelo modifier — o
+        // NSSplitView cai num teto interno e a largura congela)
         .navigationSplitViewColumnWidth(min: sideMin(winW),
             ideal: colSidebarFrac > 0 ? colSidebarFrac * winW : winW * 0.27,
-            max: .infinity)
+            max: winW * 0.6)
         .background(GeometryReader { g in
             Color.clear.preference(key: ColWidthKey.self,
                                    value: ["sidebar": g.size.width])

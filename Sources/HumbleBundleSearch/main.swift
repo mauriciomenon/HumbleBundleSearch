@@ -189,6 +189,14 @@ struct HumbleBundleSearchApp: App {
                 }
             }
         }
+        // O NSSplitView da sidebar grava frames em PIXELS num autosave
+        // proprio que sobrescreve o ideal proporcional no mount — a coluna
+        // abria com a largura absoluta de outro monitor/janela. Limpa a
+        // entrada: quem restaura a largura e a fracao persistida do app.
+        for key in UserDefaults.standard.dictionaryRepresentation().keys
+        where key.hasSuffix(", SidebarNavigationSplitView") {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 
     @State private var model = LibraryModel()
