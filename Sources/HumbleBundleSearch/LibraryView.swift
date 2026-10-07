@@ -27,6 +27,45 @@ private struct ColWidthKey: PreferenceKey {
     }
 }
 
+/// Sonda invisível que aplica o divisor do NSSplitView pai na largura
+/// desejada. O ideal do modifier so vale no mount e a restauracao nativa
+/// do macOS pode sobrescrever ele — setPosition e o mesmo caminho de um
+/// drag real, entao vence a restauracao. Aplica uma vez por instancia
+/// (duas passadas: mount + janela assentada); depois nunca interfere —
+/// quem manda e o usuario arrastando.
+private struct SplitDividerProbe: NSViewRepresentable {
+    var position: CGFloat
+
+    final class C {
+        var applied = false
+        var pos: CGFloat = 0
+    }
+
+    func makeCoordinator() -> C { C() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.pos = position
+        guard !context.coordinator.applied else { return }
+        context.coordinator.applied = true
+        for delay in [0.3, 0.9] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                Self.apply(nsView, context.coordinator.pos)
+            }
+        }
+    }
+
+    private static func apply(_ nsView: NSView, _ pos: CGFloat) {
+        var v = nsView.superview
+        while let cur = v, !(cur is NSSplitView) { v = cur.superview }
+        guard let split = v as? NSSplitView, pos > 0 else { return }
+        let cur0 = split.subviews.first?.frame.width ?? pos
+        if abs(cur0 - pos) > 4 {
+            split.setPosition(pos, ofDividerAt: 0)
+        }
+    }
+}
+
 struct LibraryView: View {
     @Bindable var model: LibraryModel
     @State private var selectedItems: Set<Int64> = []
@@ -47,6 +86,10 @@ struct LibraryView: View {
     // geração da persistência — um write agendado antes do reset não
     // pode completar depois dele e regravar a largura antiga
     @State private var colGen = 0
+    // último frame medido — as tasks do debounce leem SEMPRE este,
+    // senão um pending transiente (ex.: sidebar=280 no mount) podia
+    // completar depois do real e gravar uma fração falsa
+    @State private var pendingCols: [String: CGFloat] = [:]
 
     var body: some View {
         // leitura obrigatoria: @AppStorage so re-renderiza quem LE o valor
@@ -80,13 +123,17 @@ struct LibraryView: View {
                             .frame(minWidth: midMin(area.size.width),
                                    idealWidth: colMiddleFrac > 0
                                         ? colMiddleFrac * area.size.width
-                                        : area.size.width * 0.54,
+                                        : area.size.width / 2,
                                    maxWidth: .infinity)
                             .background(GeometryReader { g in
                                 Color.clear.preference(
                                     key: ColWidthKey.self,
                                     value: ["middle": g.size.width])
                             })
+                            .background(SplitDividerProbe(position:
+                                colMiddleFrac > 0
+                                    ? colMiddleFrac * area.size.width
+                                    : area.size.width / 2))
                         detailColumn
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minWidth: detMin(area.size.width))
@@ -192,6 +239,14 @@ struct LibraryView: View {
                     Button("Restaurar proporção de colunas") {
                         colGen += 1 // invalida writes agendados
                         colSidebarFrac = 0; colMiddleFrac = 0
+                        // o autosave do NSSplitView e regravado durante a
+                        // sessao — sem apagar, o remount restaura o pixel
+                        // antigo e o reset nao mexe na sidebar
+                        for k in UserDefaults.standard
+                            .dictionaryRepresentation().keys
+                        where k.hasSuffix(", SidebarNavigationSplitView") {
+                            UserDefaults.standard.removeObject(forKey: k)
+                        }
                         colResetID += 1
                     }
                 } label: {
@@ -295,11 +350,12 @@ struct LibraryView: View {
             // transitório cada frame gravaria uma largura "persistida" falsa.
             // O guard de geração impede que um write velho (agendado antes
             // de um reset, por ex.) sobrescreva o estado novo.
-            let pending = widths
+            pendingCols = widths
             let gen = colGen
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(400))
                 guard gen == colGen else { return }
+                let pending = pendingCols
                 if let w = pending["middle"], w > 0,
                    let t = pending["window"], let s = pending["sidebar"],
                    t - s > 10 {
@@ -431,13 +487,18 @@ struct LibraryView: View {
         }
         // max proporcional (infinito e ignorado pelo modifier — o
         // NSSplitView cai num teto interno e a largura congela)
+        // padrao: tercos — sidebar 1/3 da janela, meio e detalhe
+        // dividem o resto em partes iguais (0.5 da area = 1/3 da janela)
         .navigationSplitViewColumnWidth(min: sideMin(winW),
-            ideal: colSidebarFrac > 0 ? colSidebarFrac * winW : winW * 0.27,
+            ideal: colSidebarFrac > 0 ? colSidebarFrac * winW : winW / 3,
             max: winW * 0.6)
         .background(GeometryReader { g in
             Color.clear.preference(key: ColWidthKey.self,
                                    value: ["sidebar": g.size.width])
         })
+        .background(SplitDividerProbe(position:
+            min(winW * 0.6, max(sideMin(winW),
+                colSidebarFrac > 0 ? colSidebarFrac * winW : winW / 3))))
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 if model.sessionExpired {
