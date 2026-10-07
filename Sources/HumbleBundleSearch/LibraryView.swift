@@ -405,7 +405,7 @@ struct LibraryView: View {
             }
         }
         .navigationSplitViewColumnWidth(min: 270,
-            ideal: colSidebarW > 0 ? colSidebarW : 374, max: 460)
+            ideal: colSidebarW > 0 ? colSidebarW : 374, max: .infinity)
         .background(GeometryReader { g in
             Color.clear.preference(key: ColWidthKey.self,
                                    value: ["sidebar": g.size.width])
