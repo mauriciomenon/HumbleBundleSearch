@@ -535,8 +535,20 @@ import Testing
         """
     let entries = BundleScraper.parse(html: html)
     #expect(entries.count == 2) // dedup por título
-    #expect(entries.contains(BundleEntry(title: "Some Great Book",
-                                         publisher: "No Starch Press")))
+    // dedup mantém a e ou c (ordem de dicionário) — compara sem a chave
+    #expect(entries.contains { $0.title == "Some Great Book"
+                               && $0.publisher == "No Starch Press" })
+    // C++ ≠ C# ≠ C — antes os três normalizavam pra "c"
+    #expect(!LibraryDatabase.titleMatches(
+        "C++ and Algorithmic Thinking for the Complete Beginner",
+        "C# and Algorithmic Thinking for the Complete Beginner"))
+    #expect(!LibraryDatabase.titleMatches(
+        "C++ Memory Management", "C pointers and dynamic memory management"))
+    #expect(LibraryDatabase.titleMatches(
+        "The C++ Programmer's Mindset", "C++ Programmers Mindset"))
+    #expect(LibraryDatabase.editionInMachine("moderncplusplusprogrammingcookbook3e") == 3)
+    #expect(LibraryDatabase.editionInMachine("learnllvm17secondedition") == 2)
+    #expect(LibraryDatabase.editionInMachine("learnllvm17") == nil)
 
     let lib = try LibraryDatabase()
     let storeId = try await lib.upsertStore(name: "humble")
@@ -570,7 +582,7 @@ import Testing
     #expect(rows.count == 4)
     let owned = rows.first { $0.title == "Some Great Book" }!
     #expect(owned.ownedCopies == 1)
-    #expect(owned.myPubDates == ["2021"])
+    #expect(owned.owned.map(\.year) == ["2021"])
     _ = i1
     // "Rust for Rustaceans" não tenho → parecido ou novo
     let rust = rows.first { $0.title == "Rust for Rustaceans" }!
@@ -587,9 +599,8 @@ import Testing
     let same = try await lib.bundleReport([.init(title: "Some Great Book")])
     #expect(same[0].ownedCopies == 1 && !same[0].editionMismatch)
     #expect(same[0].editionDirection == nil)
-    #expect(same[0].ownedEditions.count == 1)
-    #expect(same[0].ownedEditions[0].year == "2021")
-    #expect(same[0].ownedEditions[0].workId == wSome)
+    #expect(same[0].owned == [OwnedCopy(name: "Some Great Book",
+                                        year: "2021", workId: wSome)])
 
     // minha edição é ANTERIOR à do bundle (ano no título do bundle)
     let older = try await lib.bundleReport(
@@ -597,8 +608,8 @@ import Testing
     #expect(older[0].ownedCopies == 1)
     #expect(older[0].editionMismatch)
     #expect(older[0].editionDirection == "anterior")
-    #expect(older[0].ownedEditions.first?.year == "2021")
-    #expect(older[0].ownedEditions.first?.workId == wSome)
+    #expect(older[0].owned.first?.year == "2021")
+    #expect(older[0].owned.first?.workId == wSome)
 
     // minha edição é POSTERIOR à do bundle
     let newer = try await lib.bundleReport(
@@ -611,12 +622,133 @@ import Testing
         [.init(title: "Another Book, Third Edition")])
     #expect(ord[0].editionMismatch)
     #expect(ord[0].editionDirection == "anterior")
-    #expect(ord[0].ownedEditions.first?.year == "2019")
+    #expect(ord[0].owned.first?.year == "2019")
 
     // "Another Book" sem sufixo casa a MESMA obra pela base
     let baseHit = try await lib.bundleReport([.init(title: "Another Book")])
     #expect(baseHit[0].ownedCopies == 1)
     #expect(!baseHit[0].editionMismatch)
+}
+
+/// Caso real: o enriquecimento juntou "X 1ed" e "X, 2nd Edition" numa
+/// obra "X". O relatório casava só pela obra e dizia "edição diferente"
+/// pra 2nd Edition que eu já tinha — e não dizia qual eu tinha.
+/// Humble omite a edição no nome; o machine_name diz. A busca por título
+/// devolve a obra com o ano da 1ª — precisa virar o ano da edição comprada.
+@Test func fitEditionUsesMachineNameEdition() {
+    let item = Item(purchaseId: 1, remoteName: "Modern C++ Programming Cookbook",
+                    machineName: "moderncplusplusprogrammingcookbook3e")
+    var d = EditionDraft()
+    d.title = "Modern C++ Programming Cookbook"
+    d.pubDate = "2017"
+    d.publishYears = [2024, 2020, 2017, 2020]
+    #expect(LibraryDatabase.fitEdition(d, to: item)?.pubDate == "2024")
+    // obra com menos edições que a comprada → ano desconhecido, não 2017
+    d.publishYears = [2017]
+    #expect(LibraryDatabase.fitEdition(d, to: item)?.pubDate == nil)
+    // mais anos que edições (reimpressões/homônimos) → ambíguo, em branco
+    d.publishYears = [2004, 2005, 2011, 2022]
+    #expect(LibraryDatabase.fitEdition(d, to: item)?.pubDate == nil)
+    // sem lista de anos (Google Books) também não herda o ano da 1ª
+    d.publishYears = []
+    #expect(LibraryDatabase.fitEdition(d, to: item)?.pubDate == nil)
+    // resultado que declara OUTRA edição → descartado
+    d.title = "Modern C++ Programming Cookbook, Second Edition"
+    #expect(LibraryDatabase.fitEdition(d, to: item) == nil)
+    // item sem marca de edição → draft intocado
+    let plain = Item(purchaseId: 1, remoteName: "Debunking C++ Myths",
+                     machineName: "debunkingcplusplusmyths")
+    #expect(LibraryDatabase.fitEdition(d, to: plain)?.pubDate == "2017")
+}
+
+/// Suspeitos pro re-enriquecimento: livro trocado (C++ → obra de C#) e
+/// 2ª+ edição presa na obra sem número. 1ª edição correta fica de fora.
+@Test func itemsNeedingReenrichFindsWrongLinks() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    let titles = ["C++ and Algorithmic Thinking": "C# and Algorithmic Thinking",
+                  "Python Cookbook, 3E": "Python Cookbook",
+                  "Debunking C++ Myths": "Debunking C++ Myths"]
+    for (name, work) in titles {
+        _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: name,
+                                          machineName: name))
+        _ = try await lib.enrichMissing { q in
+            guard LibraryDatabase.searchVariants(name).contains(q) else { return nil }
+            var d = EditionDraft(); d.title = work; return d
+        }
+    }
+    let bad = Set(try await lib.itemsNeedingReenrich().map(\.name))
+    #expect(bad == ["C++ and Algorithmic Thinking", "Python Cookbook, 3E"])
+}
+
+/// ISBN da URL da Humble só vale se for o mesmo livro — casos reais.
+@Test func isSameBookGuardsWrongPublisherURLs() {
+    func item(_ name: String, _ url: String) -> Item {
+        Item(purchaseId: 1, remoteName: name, machineName: "",
+             extras: #"{"url":"\#(url)"}"#)
+    }
+    func draft(_ t: String) -> EditionDraft { var d = EditionDraft(); d.title = t; return d }
+    // URL de outro produto
+    #expect(!LibraryDatabase.isSameBook(draft("The Docker Workshop"), as: item(
+        "Microsoft Azure Fundamentals Certification and Beyond, 1E",
+        "https://www.packtpub.com/product/the-docker-workshop/9781838983444")))
+    // slug "c-and-…" ambíguo, catálogo diz C#
+    #expect(!LibraryDatabase.isSameBook(
+        draft("C# and Algorithmic Thinking for the Complete Beginner"), as: item(
+        "C++ and Algorithmic Thinking for the Complete Beginner",
+        "https://www.packtpub.com/en-us/product/c-and-algorithmic-thinking-for-the-complete-beginner-9781836205623")))
+    // retitulação: slug confirma o item
+    #expect(LibraryDatabase.isSameBook(draft("Unlocking Creativity with Azure OpenAI"), as: item(
+        "Azure OpenAI Essentials",
+        "https://www.packtpub.com/product/Azure-OpenAI-Essentials/9781805125068")))
+    // catálogo sem subtítulo / sem sufixo de edição
+    #expect(LibraryDatabase.isSameBook(draft("Blockchain Security from the Bottom Up"), as: item(
+        "Blockchain Security from the Bottom Up: Securing and Preventing Attacks on Cryptocurrencies", "")))
+    #expect(LibraryDatabase.isSameBook(draft("Hacking"), as: item("Hacking, 2nd edition", "")))
+    // Wiley ?pq=ISBN (sem slug): ISBN da URL atesta, título é de trabalho
+    var ds = draft("Data Sanitization"); ds.isbn13 = "9781119866169"
+    let wiley = item("Net Zeros and Ones: How Data Erasure Promotes Sustainability",
+                     "http://www.wiley.com/en-us/search?pq=1119866162")
+    #expect(LibraryDatabase.isSameBook(ds, as: wiley))
+    ds.isbn13 = "9781119866176" // outro ISBN → não atesta
+    #expect(!LibraryDatabase.isSameBook(ds, as: wiley))
+}
+
+@Test func bundleReportMatchesPurchasedName() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Handbook 1ed",
+                                      machineName: "h1"))
+    _ = try await lib.enrichMissing { _ in
+        var d = EditionDraft()
+        d.title = "Handbook"
+        d.isbn13 = "9781234567897"
+        d.pubDate = "2017-05-01"
+        return d
+    }
+    // só a 1ª: 2nd do bundle é edição diferente, e a minha é anterior
+    let r1 = try await lib.bundleReport([.init(title: "Handbook, 2nd Edition")])
+    #expect(r1[0].editionMismatch)
+    #expect(r1[0].editionDirection == "anterior")
+    #expect(r1[0].owned.map(\.name) == ["Handbook 1ed"])
+    #expect(r1[0].owned.first?.year == "2017")
+
+    // comprei a 2nd e o enrich jogou na mesma edição → agora é a mesma
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Handbook, 2nd Edition",
+                                      machineName: "h2"))
+    _ = try await lib.enrichMissing { _ in
+        var d = EditionDraft()
+        d.title = "Handbook"
+        d.isbn13 = "9781234567897"
+        return d
+    }
+    let r2 = try await lib.bundleReport([.init(title: "Handbook, 2nd Edition")])
+    #expect(!r2[0].editionMismatch)
+    #expect(r2[0].ownedCopies == 2)
+    #expect(Set(r2[0].owned.map(\.name))
+            == ["Handbook 1ed", "Handbook, 2nd Edition"])
 }
 
 @Test func coversAndOpenLibrary() async throws {

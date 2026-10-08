@@ -21,6 +21,9 @@ public struct EditionDraft: Sendable {
     /// Provedor que gerou o draft ("google_books", "openlibrary", "csv",
     /// "manual") — gravado em extras pra link "Fonte" correto.
     public var source: String = ""
+    /// anos de todas as edições da obra (busca OL por título) — escolhe
+    /// o ano da N-ésima edição quando o item diz qual comprei
+    public var publishYears: [Int] = []
     public init() {}
 
     /// Higieniza os ISBNs no lugar: APIs devolvem hífens, lixo ou o valor
@@ -223,8 +226,25 @@ public enum GoogleBooks {
 
 extension LibraryDatabase {
     public static func normalizeTitle(_ s: String) -> String {
-        s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        spellSymbols(s)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
             .filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// "C++" → "Cplusplus", "C#" → "Csharp", ".NET" → "dotnet" antes
+    /// de descartar pontuação — senão C++, C# e C viram o mesmo "c" e
+    /// "C++ and Algorithmic Thinking" casava com o livro de C#. Colado
+    /// de propósito: um token só, nunca "c" (que casa com livro de C).
+    /// Mesma grafia dos machine_names da Humble ("cplusplus").
+    static func spellSymbols(_ s: String) -> String {
+        // "Programmer's" → "Programmers": o apóstrofo virava token "s"
+        // solto e derrubava o Jaccard de títulos idênticos
+        s.replacingOccurrences(of: "['’]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "++", with: "plusplus")
+            .replacingOccurrences(of: #"(?<=[A-Za-z])#"#, with: "sharp",
+                                  options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\.net\b"#, with: " dotnet",
+                                  options: .regularExpression)
     }
 
     public func itemsMissingEdition(limit: Int = 100, after: Int64 = 0) throws -> [Item] {
@@ -264,11 +284,14 @@ extension LibraryDatabase {
                     // ISBN na URL da editora (Packt: /product/slug/978…) = match exato
                     var draft: EditionDraft?
                     if let isbn = Self.isbnInExtras(item.extras) {
-                        draft = try await isbnFetch(isbn)
+                        draft = try await isbnFetch(isbn).flatMap {
+                            Self.isSameBook($0, as: item) ? $0 : nil
+                        }
                     }
                     if draft == nil {
                         for q in Self.searchVariants(item.remoteName) {
-                            if let d = try await fetch(q) { draft = d; break }
+                            if let d = try await fetch(q)
+                    .flatMap({ Self.fitEdition($0, to: item) }) { draft = d; break }
                         }
                     }
                     if draft == nil {
@@ -277,7 +300,8 @@ extension LibraryDatabase {
                         // Só aceita se o resultado também casar com o
                         // remoteName original do item.
                         for q in Self.slugVariants(item.extras) {
-                            if let d = try await fetch(q),
+                            if let d = try await fetch(q)
+                    .flatMap({ Self.fitEdition($0, to: item) }),
                                let t = d.title,
                                Self.titleMatches(item.remoteName, t) {
                                 draft = d; break
@@ -302,6 +326,93 @@ extension LibraryDatabase {
         return r
     }
 
+    /// ISBN da URL da editora só vale se o resultado é o MESMO livro. A
+    /// Humble erra a URL: "Microsoft Azure Fundamentals…" apontava pra
+    /// /product/the-docker-workshop/…, e "C++ and Algorithmic Thinking"
+    /// pro ISBN da versão C# (a Packt usa o slug "c-and-…" pras duas).
+    /// Aceita se o título casa com o item, ou se o slug casa — o catálogo
+    /// às vezes guarda o título de pré-lançamento do mesmo ISBN
+    /// ("Unlocking Creativity with Azure OpenAI" = "Azure OpenAI Essentials").
+    static func isSameBook(_ d: EditionDraft, as item: Item) -> Bool {
+        titleMatches(item.remoteName, d.title ?? "")
+            // título principal: catálogo sem o subtítulo longo, ou
+            // "Hacking, 2nd edition" x "Hacking"
+            || titleMatches(mainTitle(item.remoteName), mainTitle(d.title ?? ""))
+            || urlVouches(for: d, item: item)
+    }
+
+    /// A URL da editora atesta o draft: slug casa com o item, ou URL sem
+    /// slug (Wiley "?pq=ISBN") cujo ISBN é o do draft — aí o título
+    /// diferente é de trabalho ("Data Sanitization" = "Net Zeros and Ones",
+    /// mesmos autores). Slug que contradiz (the-docker-workshop) não atesta.
+    static func urlVouches(for d: EditionDraft, item: Item) -> Bool {
+        let slugs = slugVariants(item.extras)
+        if !slugs.isEmpty {
+            return slugs.contains { titleMatches(item.remoteName, $0) }
+        }
+        // tudo em ISBN-13 — a URL da Wiley traz o 10, a edição o 13
+        let as13 = { (s: String) in s.count == 10 ? isbn13Of10(s) ?? s : s }
+        guard let url = isbnInExtras(item.extras).map(as13) else { return false }
+        return [d.isbn13, d.isbn10].compactMap { $0 }.contains { isbnEq(as13($0), url) }
+    }
+
+    /// Título sem subtítulo (": …") e sem sufixo de edição.
+    static func mainTitle(_ s: String) -> String {
+        let head = s.split(separator: ":", maxSplits: 1).first.map(String.init) ?? s
+        return searchVariants(head).last ?? head
+    }
+
+    /// Itens que o enriquecimento antigo ligou errado — candidatos ao
+    /// re-enriquecimento:
+    ///  - nome do item não casa com o título da obra (C++ → obra de C#,
+    ///    "Azure Fundamentals" → "The Docker Workshop")
+    ///  - item de 2ª+ edição cuja obra não confirma o número — a busca
+    ///    antiga gravava sempre o ano da 1ª ("Python Cookbook, 3E · 2002")
+    public func itemsNeedingReenrich()
+        throws -> [(id: Int64, name: String, wrongBook: Bool)] {
+        try db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT i.id, i.remote_name, i.machine_name, i.extras, w.title,
+                       e.isbn13, e.isbn10
+                FROM items i JOIN editions e ON e.id = i.edition_id
+                JOIN works w ON w.id = e.work_id
+                """)
+        }.compactMap { r in
+            let name: String = r["remote_name"], wt: String = r["title"]
+            let item = Item(purchaseId: 0, remoteName: name,
+                            machineName: r["machine_name"], extras: r["extras"])
+            var d = EditionDraft()
+            d.title = wt; d.isbn13 = r["isbn13"]; d.isbn10 = r["isbn10"]
+            let wrongBook = !Self.isSameBook(d, as: item)
+            let ed = Self.edition(name: name, machine: item.machineName) ?? 1
+            let wrongEd = ed >= 2 && Self.editionOrdinal(wt) != ed
+            return wrongBook || wrongEd ? (r["id"] as Int64, name, wrongBook) : nil
+        }
+    }
+
+    /// Ajusta o draft de busca POR TÍTULO à edição que comprei. O nome da
+    /// Humble omite a edição ("Modern C++ Programming Cookbook") mas o
+    /// machine_name diz (…cookbook3e); a busca devolve a OBRA e o ano da
+    /// 1ª edição (2017). Sem isto a 3ª edição virava "2017".
+    ///  - draft que declara outra edição no título → descarta
+    ///  - draft OL com anos de todas as edições → ano da N-ésima
+    ///  - N maior que as edições conhecidas → ano desconhecido (nil)
+    static func fitEdition(_ d: EditionDraft, to item: Item) -> EditionDraft? {
+        guard let n = edition(name: item.remoteName, machine: item.machineName),
+              n >= 2 else { return d }
+        let declared = editionOrdinal(d.title ?? "")
+            ?? editionOrdinal(d.subtitle ?? "")
+        if let declared { return declared == n ? d : nil }
+        var d = d
+        // só confia quando há EXATAMENTE n anos (uma por edição): o OL
+        // mistura reimpressões e homônimos na obra — "Linux Cookbook"
+        // tinha 2004, 2005… e o "2º ano" (2005) não era a 2ª ed. (2022).
+        // Ano em branco > ano errado.
+        let years = Array(Set(d.publishYears)).sorted()
+        d.pubDate = years.count == n ? String(years[n - 1]) : nil
+        return d
+    }
+
     /// Stopwords e termos de edição não entram no cômputo de tokens.
     /// ("C" e "R" são tokens legítimos — números puros não, senão edições
     /// inflam a similaridade.)
@@ -309,8 +420,9 @@ extension LibraryDatabase {
         let stop: Set<String> = ["the", "a", "an", "and", "or", "of", "to", "in",
                                  "for", "with", "on", "by", "edition", "ed", "vol"]
         var out = Set<String>()
-        for t in s.folding(options: [.diacriticInsensitive, .caseInsensitive],
-                           locale: nil)
+        for t in spellSymbols(s)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive],
+                     locale: nil)
             .split(whereSeparator: { !($0.isLetter || $0.isNumber) })
             .map(String.init)
         where !stop.contains(t) && !t.allSatisfy(\.isNumber)
@@ -336,6 +448,10 @@ extension LibraryDatabase {
         // igualdade normalizada é suficiente até com 1 token ("Rust" == "Rust")
         if cand == wanted { return true }
         guard !q.isEmpty, !c.isEmpty else { return false }
+        // linguagem diferente = livro diferente, por maior que seja o
+        // Jaccard ("C++ and Algorithmic Thinking" x "C# and …")
+        let langs: Set<String> = ["c", "cplusplus", "csharp", "fsharp", "dotnet"]
+        guard q.intersection(langs) == c.intersection(langs) else { return false }
         let sameRoot = cand.hasPrefix(wanted) || wanted.hasPrefix(cand)
             || c.isSubset(of: q) || q.isSubset(of: c)
         let extras = max(q.subtracting(c).count, c.subtracting(q).count)
@@ -565,18 +681,31 @@ extension LibraryDatabase {
                 """, arguments: [itemId])
         }
         var draft: EditionDraft?
-        if let isbn = Self.isbnInExtras(item.extras) ?? storedISBN {
-            draft = try await isbnFetch(isbn)
+        if let isbn = Self.isbnInExtras(item.extras) {
+            draft = try await isbnFetch(isbn).flatMap {
+                Self.isSameBook($0, as: item) ? $0 : nil
+            }
+        } else if let isbn = storedISBN,
+                  (Self.edition(name: item.remoteName, machine: item.machineName) ?? 1) < 2 {
+            // ISBN gravado pode ter vindo de um casamento ERRADO — reusar
+            // sem conferir repetia o erro pra sempre. Item de 2ª+ edição
+            // nem tenta: a busca antiga só achava a 1ª; vai pro título +
+            // fitEdition (sem ISBN > ISBN errado).
+            draft = try await isbnFetch(isbn).flatMap {
+                Self.isSameBook($0, as: item) ? $0 : nil
+            }
         }
         if draft == nil {
             for q in Self.searchVariants(item.remoteName) {
-                if let d = try await fetch(q) { draft = d; break }
+                if let d = try await fetch(q)
+                    .flatMap({ Self.fitEdition($0, to: item) }) { draft = d; break }
             }
         }
         if draft == nil {
             // idem enrichMissing: slug só vale confirmado pelo remoteName
             for q in Self.slugVariants(item.extras) {
-                if let d = try await fetch(q),
+                if let d = try await fetch(q)
+                    .flatMap({ Self.fitEdition($0, to: item) }),
                    let t = d.title,
                    Self.titleMatches(item.remoteName, t) {
                     draft = d; break
@@ -1851,7 +1980,7 @@ public enum OpenLibrary {
             URLQueryItem(name: "limit", value: "5"),
             // sem fields= a resposta não traz isbn/publisher/páginas
             URLQueryItem(name: "fields", value:
-                "key,title,subtitle,author_name,publisher,first_publish_year,"
+                "key,title,subtitle,author_name,publisher,first_publish_year,publish_year,"
                 + "number_of_pages_median,publish_place,language,isbn,cover_i"),
         ]
         let (data, _) = try await URLSession.shared.data(from: c.url!)
@@ -1870,6 +1999,7 @@ public enum OpenLibrary {
         d.authors = (d0["author_name"] as? [String]) ?? []
         d.publisher = (d0["publisher"] as? [String])?.first
         if let y = d0["first_publish_year"] as? Int { d.pubDate = String(y) }
+        d.publishYears = (d0["publish_year"] as? [Int]) ?? []
         d.pages = d0["number_of_pages_median"] as? Int
         d.place = (d0["publish_place"] as? [String])?.first
         d.language = (d0["language"] as? [String])?.first

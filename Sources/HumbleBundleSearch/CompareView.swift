@@ -231,7 +231,9 @@ struct ReportRowView: View {
 
             // dados do livro: título, editora
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title)
+                // "Modern C++ Programming Cookbook · 3ª ed." — a Humble
+                // esconde a edição no machine_name
+                Text(row.title + (row.editionHint.map { " · \($0)" } ?? ""))
                     .font(rounded(.callout, weight: .semibold))
                     .lineLimit(2)
                 if let p = row.publisher {
@@ -248,31 +250,27 @@ struct ReportRowView: View {
                           systemImage: "books.vertical")
                         .font(uiStyle(.caption)).foregroundStyle(.secondary)
                 }
+                // QUAL cópia eu tenho — sem isso "edição diferente" não
+                // diz nada. Clique abre a obra na biblioteca.
+                ForEach(row.owned, id: \.self) { c in
+                    Button {
+                        if let w = c.workId { onOpenWork?(w) }
+                    } label: {
+                        Label("Você tem: " + c.name
+                              + (c.editionHint.map { " · \($0)" } ?? "")
+                              + (c.year.map { " · \($0)" } ?? ""),
+                              systemImage: "checkmark.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .font(uiStyle(.caption, weight: .semibold))
+                    .foregroundStyle(c.workId == nil ? .secondary : Palette.accent)
+                    .disabled(c.workId == nil)
+                    .help(c.workId == nil ? "Item ainda sem metadados"
+                                          : "Abre na sua biblioteca")
+                }
             }
 
             Spacer(minLength: 8)
-
-            // "Abrir: 2012   2020" — cada ano abre a cópia daquela edição
-            if !row.ownedEditions.isEmpty {
-                HStack(alignment: .top, spacing: 12) {
-                    Text("Abrir:")
-                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
-                    ForEach(row.ownedEditions.indices, id: \.self) { idx in
-                        let ed = row.ownedEditions[idx]
-                        Button(ed.year) { onOpenWork?(ed.workId) }
-                            .buttonStyle(.plain)
-                            .font(uiStyle(.callout, weight: .semibold))
-                            .foregroundStyle(Palette.accent)
-                            .help("Abre a edição de \(ed.year) na sua biblioteca")
-                    }
-                }
-            } else if let wid = row.ownedWorkIds.first, let onOpenWork {
-                Button("Abrir") { onOpenWork(wid) }
-                    .buttonStyle(.plain)
-                    .font(uiStyle(.callout, weight: .semibold))
-                    .foregroundStyle(Palette.accent)
-                    .help("Abre a obra na lista deduplicada")
-            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

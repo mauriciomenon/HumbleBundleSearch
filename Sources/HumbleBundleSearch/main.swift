@@ -141,13 +141,17 @@ struct HumbleBundleSearchApp: App {
                 print("compare: \(entries.count) títulos na página")
                 for row in try await db.bundleReport(entries) {
                     if row.ownedCopies > 0 {
-                        let dates = row.myPubDates.isEmpty ? ""
-                            : " (suas edições: \(row.myPubDates.joined(separator: ", ")))"
                         let kind = row.editionMismatch
                             ? "Possui edição diferente"
                               + (row.editionDirection.map { " (\($0))" } ?? "")
                             : "Possui a mesma edição"
-                        print("  \(kind) ×\(row.ownedCopies)\(dates) — \(row.title)")
+                        print("  \(kind) ×\(row.ownedCopies) — \(row.title)"
+                              + (row.editionHint.map { " · \($0)" } ?? ""))
+                        for c in row.owned {
+                            print("      você tem: \(c.name)"
+                                  + (c.editionHint.map { " · \($0)" } ?? "")
+                                  + (c.year.map { " · \($0)" } ?? ""))
+                        }
                     } else if let sim = row.similarTitle {
                         print("  PARECIDO — \(row.title) ≈ \(sim)")
                     } else {
@@ -162,6 +166,40 @@ struct HumbleBundleSearchApp: App {
             runCLI("linkfiles") { db, _ in
                 let n = try await db.linkLocalFiles(in: dir)
                 print("linkfiles: \(n) arquivos vinculados")
+            }
+        }
+        // re-enriquece itens ligados ao livro/edição errados pelo enrich
+        // antigo; --dry-run só lista
+        if CommandLine.arguments.contains("--reenrich") {
+            let dry = CommandLine.arguments.contains("--dry-run")
+            runCLI("reenrich") { db, _ in
+                let bad = try await db.itemsNeedingReenrich()
+                print("reenrich: \(bad.count) itens suspeitos")
+                var fixed = 0
+                for (n, it) in bad.enumerated() {
+                    if dry {
+                        print("  \(it.id) \(it.wrongBook ? "LIVRO " : "EDIÇÃO") \(it.name)")
+                        continue
+                    }
+                    let ok = (try? await db.enrichItemCore(it.id)) ?? false
+                    if ok { fixed += 1 }
+                    print("  [\(n + 1)/\(bad.count)] \(ok ? "ok " : "—  ") \(it.name)")
+                    try? await Task.sleep(for: .milliseconds(250)) // educado com a API
+                }
+                if !dry {
+                    // livro errado sem substituto achado: melhor esqueleto
+                    // com o nome certo (payload da Humble) que obra alheia
+                    let still = try await db.itemsNeedingReenrich()
+                        .filter(\.wrongBook)
+                    for it in still {
+                        try await db.unlinkItem(it.id)
+                        print("  desvinculado: \(it.name)")
+                    }
+                    _ = try await db.createSkeletalEditions()
+                    try await db.rebuildFTS()
+                    print("reenrich: \(fixed)/\(bad.count) re-enriquecidos, "
+                          + "\(still.count) desvinculados")
+                }
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--export"),
