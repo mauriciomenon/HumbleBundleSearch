@@ -17,11 +17,18 @@ public struct BundleEntry: Sendable, Equatable {
 
 /// Uma linha do relatório "devo comprar este bundle?".
 public struct BundleReportRow: Sendable, Identifiable {
-    public var id: String { title }
+    /// machine_name quando há — dois livros de mesmo título (edições
+    /// diferentes no mesmo bundle) com id = título faziam o ForEach
+    /// do SwiftUI descartar uma linha: livro sumia do relatório
+    public var id: String { machineName ?? title }
     public var title: String
     public var publisher: String?
-    /// itens comprados que casaram com este título (contando repetidos)
+    public var machineName: String?
+    /// itens comprados que casaram com este título (contando repetidos,
+    /// de qualquer edição)
     public var ownedCopies: Int
+    /// desses, quantos são da MESMA edição do bundle — "×N" do status
+    public var sameEditionCopies = 0
     /// melhor match fuzzy em outra obra (título, score) — só quando não tenho
     public var similarTitle: String?
     /// nenhum item comprado tem exatamente este título — só a base casou
@@ -119,18 +126,25 @@ public enum BundleScraper {
     /// ponytail: cada loja nova com markup próprio (Fanatical tiles, Casa do
     /// Código) cairia no fallback — enquanto isso a UI aceita colar títulos.
     public static func parse(html: String) -> [BundleEntry] {
-        var out = humbleEntries(html: html) + ldJsonEntries(html: html)
+        // JSON da Humble é a fonte de verdade quando existe; o JSON-LD
+        // repete os mesmos livros sem machine_name e duplicaria a lista
+        let humble = humbleEntries(html: html)
+        var out = humble.isEmpty ? ldJsonEntries(html: html) : humble
         if out.isEmpty, let t = metaContent(html: html, property: "og:title") {
             let title = htmlUnescape(t)
             // og:title de pagina nova e o NOME DO BUNDLE, nao um livro —
             // reportar 1 "titulo" inventado e pior que dizer que falhou
             if !isBundleName(title) { out = [BundleEntry(title: title)] }
         }
-        // dedup por título normalizado + filtro de lixo (caridade/nav)
+        // dedup + filtro de lixo (caridade/nav). Chave = título + edição:
+        // mesmo livro repetido (ebook/áudio) colapsa, mas duas edições de
+        // mesmo título ("Python Cookbook" 2e e 3e, a edição só no
+        // machine_name) não — antes uma sumia da lista
         var seen = Set<String>()
         return out.filter {
-            !isJunk($0.title)
-                && seen.insert(LibraryDatabase.normalizeTitle($0.title)).inserted
+            let ed = LibraryDatabase.edition(name: $0.title, machine: $0.machineName) ?? 1
+            return !isJunk($0.title)
+                && seen.insert(LibraryDatabase.normalizeTitle($0.title) + "#\(ed)").inserted
         }
     }
 
@@ -345,7 +359,8 @@ extension LibraryDatabase {
         let m = machine.lowercased().replacingOccurrences(
             of: #"_(ebook|book|audiobook|video|bundle)$"#, with: "",
             options: .regularExpression)
-        if let r = m.range(of: #"\d{1,2}(e|ed|edition|(st|nd|rd|th)edition)$"#,
+        // (?<!\d): "office365e" não é 65ª edição — número inteiro só
+        if let r = m.range(of: #"(?<!\d)\d{1,2}(e|ed|edition|(st|nd|rd|th)edition)$"#,
                            options: .regularExpression),
            let d = m[r].range(of: #"\d+"#, options: .regularExpression) {
             return Int(m[d])
@@ -354,6 +369,17 @@ extension LibraryDatabase {
                      "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
                      "ninth": 9, "tenth": 10]
         return words.first { m.hasSuffix($0.key + "edition") }?.value
+    }
+
+    /// O ano gravado é da edição que comprei? A busca por título acha a
+    /// OBRA e grava o ano da 1ª — num item de 2ª+ edição ele só vale se
+    /// a obra declara o mesmo número, ou se o ISBN é o da URL da editora
+    /// (edição específica). Senão "Python Cookbook, 3E · 2002" (a 3ª é 2013).
+    static func yearIsTrusted(edition: Int?, workTitle: String?,
+                              isbn: String?, extras: String?) -> Bool {
+        guard let edition, edition >= 2 else { return true }
+        return workTitle.flatMap(editionOrdinal) == edition
+            || isURLISBN([isbn], extras: extras)
     }
 
     /// Edição de um título: ordinal no nome, senão o do machine_name.
@@ -381,7 +407,8 @@ extension LibraryDatabase {
         let mine: [Mine] = try db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT i.remote_name AS name, i.machine_name AS machine,
-                       e.work_id AS wid, e.pub_date AS dt, w.title AS wtitle
+                       i.extras AS extras, e.work_id AS wid, e.pub_date AS dt,
+                       e.isbn13 AS isbn, w.title AS wtitle
                 FROM items i
                 LEFT JOIN editions e ON e.id = i.edition_id
                 LEFT JOIN works w ON w.id = e.work_id
@@ -389,10 +416,14 @@ extension LibraryDatabase {
         }.map { r in
             let name: String = r["name"]
             let machine: String = r["machine"]
-            let year = (r["dt"] as String?).map { String($0.prefix(4)) }
+            let ed = Self.edition(name: name, machine: machine)
+            let raw = (r["dt"] as String?).map { String($0.prefix(4)) }
                 .flatMap { $0.first?.isNumber == true ? $0 : nil }
+            let year = Self.yearIsTrusted(edition: ed, workTitle: r["wtitle"],
+                                          isbn: r["isbn"], extras: r["extras"])
+                ? raw : nil
             return Mine(copy: OwnedCopy(name: name, year: year, workId: r["wid"],
-                                        edition: Self.edition(name: name, machine: machine)),
+                                        edition: ed),
                         machine: machine, workTitle: r["wtitle"],
                         nameNorms: variants(name))
         }
@@ -410,6 +441,7 @@ extension LibraryDatabase {
             let bundleEd = Self.edition(name: e.title, machine: machine)
                 ?? (machine != nil ? 1 : nil)
             var row = BundleReportRow(title: e.title, publisher: e.publisher,
+                                      machineName: machine,
                                       ownedCopies: 0, similarTitle: nil,
                                       relatedTitles: [])
             row.edition = bundleEd
@@ -423,24 +455,29 @@ extension LibraryDatabase {
             // lista sem repetir: 4 cópias do mesmo livro = 1 linha
             var seen = Set<OwnedCopy>()
             row.owned = hits.map(\.copy).filter { seen.insert($0).inserted }
-            let exactHit = hits.contains { h in
+            // UMA definição de "minha edição", usada no teste de igualdade
+            // E na direção — antes a direção também olhava o título da
+            // obra e as duas discordavam ("diferente" sem direção)
+            let mineEd = { (h: Mine) in h.copy.edition ?? 1 }
+            let same = hits.filter { h in
                 if machine != nil && h.machine == machine { return true }
                 // mesma base + mesma edição + mesmo ano no título
-                return (bundleEd == nil || bundleEd == (h.copy.edition ?? 1))
+                return (bundleEd == nil || bundleEd == mineEd(h))
                     && Self.yearInTitle(e.title) == Self.yearInTitle(h.copy.name)
             }
-            row.editionMismatch = !hits.isEmpty && !exactHit
+            row.sameEditionCopies = same.count
+            row.editionMismatch = !hits.isEmpty && same.isEmpty
             if row.editionMismatch {
-                // direção: ano no título do bundle vs. meu ano mais novo;
-                // senão número da edição — do item, da obra, ou 1ª
-                if let by = Self.yearInTitle(e.title),
-                   let my = row.owned.compactMap({ $0.year.flatMap(Int.init) }).max() {
+                // direção: ano no título do bundle vs. ano no título da
+                // minha cópia; senão número da edição (mesma régua acima)
+                let myYears = hits.compactMap {
+                    Self.yearInTitle($0.copy.name) ?? $0.copy.year.flatMap(Int.init)
+                }
+                if let by = Self.yearInTitle(e.title), let my = myYears.max() {
                     row.editionDirection = my < by ? "anterior"
                         : (my > by ? "posterior" : nil)
                 } else if let bo = bundleEd {
-                    let mo = hits.compactMap {
-                        $0.copy.edition ?? $0.workTitle.flatMap(Self.editionOrdinal)
-                    }.max() ?? 1
+                    let mo = hits.map(mineEd).max() ?? 1
                     row.editionDirection = mo < bo ? "anterior"
                         : (mo > bo ? "posterior" : nil)
                 }

@@ -207,10 +207,12 @@ struct ReportRowView: View {
             if row.editionMismatch {
                 return "Possui edição diferente"
                     + (row.editionDirection.map { " (\($0))" } ?? "")
-                    + (row.ownedCopies > 1 ? " ×\(row.ownedCopies)" : "")
             }
+            // título colado sem edição conhecida: não afirma "mesma"
+            if row.edition == nil { return "Possui (edição não informada)" }
+            // ×N só conta cópias DESTA edição — a lista abaixo mostra todas
             return "Possui a mesma edição"
-                + (row.ownedCopies > 1 ? " ×\(row.ownedCopies)" : "")
+                + (row.sameEditionCopies > 1 ? " ×\(row.sameEditionCopies)" : "")
         }
         return row.similarTitle != nil ? "Parecido" : "Novo"
     }

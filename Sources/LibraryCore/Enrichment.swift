@@ -24,6 +24,8 @@ public struct EditionDraft: Sendable {
     /// anos de todas as edições da obra (busca OL por título) — escolhe
     /// o ano da N-ésima edição quando o item diz qual comprei
     public var publishYears: [Int] = []
+    /// todos os ISBNs da obra (busca OL) — confere contra o ISBN da URL
+    public var workISBNs: [String] = []
     public init() {}
 
     /// Higieniza os ISBNs no lugar: APIs devolvem hífens, lixo ou o valor
@@ -240,7 +242,9 @@ extension LibraryDatabase {
         // "Programmer's" → "Programmers": o apóstrofo virava token "s"
         // solto e derrubava o Jaccard de títulos idênticos
         s.replacingOccurrences(of: "['’]", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "++", with: "plusplus")
+            // espaço depois: "C++20" → "Cplusplus 20", senão o token
+            // "cplusplus20" não casava "C++ STL Cookbook" x "C++20 STL…"
+            .replacingOccurrences(of: "++", with: "plusplus ")
             .replacingOccurrences(of: #"(?<=[A-Za-z])#"#, with: "sharp",
                                   options: .regularExpression)
             .replacingOccurrences(of: #"(?i)\.net\b"#, with: " dotnet",
@@ -335,10 +339,19 @@ extension LibraryDatabase {
     /// ("Unlocking Creativity with Azure OpenAI" = "Azure OpenAI Essentials").
     static func isSameBook(_ d: EditionDraft, as item: Item) -> Bool {
         titleMatches(item.remoteName, d.title ?? "")
-            // título principal: catálogo sem o subtítulo longo, ou
-            // "Hacking, 2nd edition" x "Hacking"
-            || titleMatches(mainTitle(item.remoteName), mainTitle(d.title ?? ""))
+            || omitsSubtitle(item.remoteName, d.title ?? "")
             || urlVouches(for: d, item: item)
+    }
+
+    /// Mesmo livro com um dos lados SEM subtítulo/sufixo de edição —
+    /// catálogo que guardou só "Blockchain Security from the Bottom Up",
+    /// ou "Hacking, 2nd edition" x "Hacking". Os DOIS com subtítulo
+    /// diferente ("Python: Crash Course" x "Python: The Complete
+    /// Reference") são livros distintos com título principal igual.
+    static func omitsSubtitle(_ a: String, _ b: String) -> Bool {
+        let (ma, mb) = (mainTitle(a), mainTitle(b))
+        guard normalizeTitle(ma) == normalizeTitle(mb), ma.count >= 4 else { return false }
+        return normalizeTitle(ma) == normalizeTitle(a) || normalizeTitle(mb) == normalizeTitle(b)
     }
 
     /// A URL da editora atesta o draft: slug casa com o item, ou URL sem
@@ -346,14 +359,20 @@ extension LibraryDatabase {
     /// diferente é de trabalho ("Data Sanitization" = "Net Zeros and Ones",
     /// mesmos autores). Slug que contradiz (the-docker-workshop) não atesta.
     static func urlVouches(for d: EditionDraft, item: Item) -> Bool {
+        // a URL só atesta o que VEIO dela — slug certo com resultado de
+        // outra busca atestava qualquer coisa ("C++ Memory Management"
+        // ligado a um livro de C de 1993 sem ISBN passava)
+        guard isURLISBN([d.isbn13, d.isbn10], extras: item.extras) else { return false }
         let slugs = slugVariants(item.extras)
-        if !slugs.isEmpty {
-            return slugs.contains { titleMatches(item.remoteName, $0) }
-        }
-        // tudo em ISBN-13 — a URL da Wiley traz o 10, a edição o 13
+        return slugs.isEmpty || slugs.contains { titleMatches(item.remoteName, $0) }
+    }
+
+    /// Algum dos ISBNs é o da URL da editora? Tudo em ISBN-13 — a URL da
+    /// Wiley traz o 10 (`?pq=`), a edição grava o 13.
+    static func isURLISBN(_ isbns: [String?], extras: String?) -> Bool {
         let as13 = { (s: String) in s.count == 10 ? isbn13Of10(s) ?? s : s }
-        guard let url = isbnInExtras(item.extras).map(as13) else { return false }
-        return [d.isbn13, d.isbn10].compactMap { $0 }.contains { isbnEq(as13($0), url) }
+        guard let url = isbnInExtras(extras).map(as13) else { return false }
+        return isbns.compactMap { $0 }.contains { isbnEq(as13($0), url) }
     }
 
     /// Título sem subtítulo (": …") e sem sufixo de edição.
@@ -368,8 +387,7 @@ extension LibraryDatabase {
     ///    "Azure Fundamentals" → "The Docker Workshop")
     ///  - item de 2ª+ edição cuja obra não confirma o número — a busca
     ///    antiga gravava sempre o ano da 1ª ("Python Cookbook, 3E · 2002")
-    public func itemsNeedingReenrich()
-        throws -> [(id: Int64, name: String, wrongBook: Bool)] {
+    public func itemsNeedingReenrich() throws -> [(id: Int64, name: String)] {
         try db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT i.id, i.remote_name, i.machine_name, i.extras, w.title,
@@ -383,10 +401,12 @@ extension LibraryDatabase {
                             machineName: r["machine_name"], extras: r["extras"])
             var d = EditionDraft()
             d.title = wt; d.isbn13 = r["isbn13"]; d.isbn10 = r["isbn10"]
-            let wrongBook = !Self.isSameBook(d, as: item)
-            let ed = Self.edition(name: name, machine: item.machineName) ?? 1
-            let wrongEd = ed >= 2 && Self.editionOrdinal(wt) != ed
-            return wrongBook || wrongEd ? (r["id"] as Int64, name, wrongBook) : nil
+            // só LIVRO errado. "Edição não confirmada" pegava 150 itens e
+            // re-enriquecer em massa (com o Google Books sem cota) trocou
+            // ISBN certo por busca de título pior — 96 ISBNs perdidos.
+            // Ano duvidoso de 2ª+ edição é escondido no relatório
+            // (yearIsTrusted), não "consertado" com dado mais fraco.
+            return Self.isSameBook(d, as: item) ? nil : (r["id"] as Int64, name)
         }
     }
 
@@ -398,8 +418,23 @@ extension LibraryDatabase {
     ///  - draft OL com anos de todas as edições → ano da N-ésima
     ///  - N maior que as edições conhecidas → ano desconhecido (nil)
     static func fitEdition(_ d: EditionDraft, to item: Item) -> EditionDraft? {
+        // URL confiável (slug = item) com ISBN e o resultado da busca por
+        // título NÃO tem esse ISBN → é outro livro/edição. "C++ Memory
+        // Management" (Packt 2025, fora do OL) casava o homônimo de 1998
+        // da McGraw-Hill. Sem match > match errado: vira esqueleto.
+        if isbnInExtras(item.extras) != nil,
+           slugVariants(item.extras).contains(where: { titleMatches(item.remoteName, $0) }) {
+            let known = d.workISBNs + [d.isbn13, d.isbn10].compactMap { $0 }
+            if !known.isEmpty, !isURLISBN(known, extras: item.extras) { return nil }
+        }
         guard let n = edition(name: item.remoteName, machine: item.machineName),
               n >= 2 else { return d }
+        // título principal IGUAL — titleMatches aceita contenção e a
+        // busca de 2ª+ edição achava livro vizinho com o mesmo número:
+        // "Python Machine Learning, 3rd" → "Practical Machine Learning
+        // with R and Python: Third Edition"
+        guard normalizeTitle(mainTitle(item.remoteName))
+                == normalizeTitle(mainTitle(d.title ?? "")) else { return nil }
         let declared = editionOrdinal(d.title ?? "")
             ?? editionOrdinal(d.subtitle ?? "")
         if let declared { return declared == n ? d : nil }
@@ -2000,6 +2035,7 @@ public enum OpenLibrary {
         d.publisher = (d0["publisher"] as? [String])?.first
         if let y = d0["first_publish_year"] as? Int { d.pubDate = String(y) }
         d.publishYears = (d0["publish_year"] as? [Int]) ?? []
+        d.workISBNs = (d0["isbn"] as? [String]) ?? []
         d.pages = d0["number_of_pages_median"] as? Int
         d.place = (d0["publish_place"] as? [String])?.first
         d.language = (d0["language"] as? [String])?.first

@@ -534,7 +534,16 @@ import Testing
         }}</script></html>
         """
     let entries = BundleScraper.parse(html: html)
-    #expect(entries.count == 2) // dedup por título
+    #expect(entries.count == 2) // dedup por título (mesma edição)
+    // edições diferentes de mesmo título: as duas ficam
+    let twoEds = BundleScraper.parse(html: """
+        <script type="application/json">{"tier_item_data":{
+          "pythoncookbook2e":{"human_name":"Python Cookbook"},
+          "pythoncookbook3e":{"human_name":"Python Cookbook"}}}</script>
+        """)
+    #expect(twoEds.count == 2)
+    #expect(Set(twoEds.compactMap(\.machineName)) == ["pythoncookbook2e", "pythoncookbook3e"])
+    #expect(LibraryDatabase.editionInMachine("office365e") == nil)
     // dedup mantém a e ou c (ordem de dicionário) — compara sem a chave
     #expect(entries.contains { $0.title == "Some Great Book"
                                && $0.publisher == "No Starch Press" })
@@ -678,8 +687,10 @@ import Testing
             var d = EditionDraft(); d.title = work; return d
         }
     }
+    // só LIVRO errado — edição duvidosa (Python Cookbook 3E na obra sem
+    // número) não entra: re-enriquecer em massa destruiu ISBNs certos
     let bad = Set(try await lib.itemsNeedingReenrich().map(\.name))
-    #expect(bad == ["C++ and Algorithmic Thinking", "Python Cookbook, 3E"])
+    #expect(bad == ["C++ and Algorithmic Thinking"])
 }
 
 /// ISBN da URL da Humble só vale se for o mesmo livro — casos reais.
@@ -698,10 +709,20 @@ import Testing
         draft("C# and Algorithmic Thinking for the Complete Beginner"), as: item(
         "C++ and Algorithmic Thinking for the Complete Beginner",
         "https://www.packtpub.com/en-us/product/c-and-algorithmic-thinking-for-the-complete-beginner-9781836205623")))
-    // retitulação: slug confirma o item
-    #expect(LibraryDatabase.isSameBook(draft("Unlocking Creativity with Azure OpenAI"), as: item(
-        "Azure OpenAI Essentials",
-        "https://www.packtpub.com/product/Azure-OpenAI-Essentials/9781805125068")))
+    // retitulação: resultado com o ISBN da URL + slug confirma o item
+    let azure = item("Azure OpenAI Essentials",
+                     "https://www.packtpub.com/product/Azure-OpenAI-Essentials/9781805125068")
+    var unlocking = draft("Unlocking Creativity with Azure OpenAI")
+    unlocking.isbn13 = "9781805125068"
+    #expect(LibraryDatabase.isSameBook(unlocking, as: azure))
+    // mesmo slug certo NÃO atesta resultado que não veio da URL (caso
+    // real: "C++ Memory Management" x livro de C de 1993 sem ISBN)
+    #expect(!LibraryDatabase.isSameBook(draft("C pointers and dynamic memory management"),
+        as: item("C++ Memory Management",
+                 "https://www.packtpub.com/product/C++-Memory-Management/9781805129806")))
+    // dois subtítulos diferentes = livros diferentes
+    #expect(!LibraryDatabase.isSameBook(draft("Python: Crash Course"),
+                                        as: item("Python: The Complete Reference", "")))
     // catálogo sem subtítulo / sem sufixo de edição
     #expect(LibraryDatabase.isSameBook(draft("Blockchain Security from the Bottom Up"), as: item(
         "Blockchain Security from the Bottom Up: Securing and Preventing Attacks on Cryptocurrencies", "")))
