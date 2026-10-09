@@ -68,9 +68,22 @@ final class LibraryModel {
     var busyLabel: String?
     /// Serializa TODAS as formas de enriquecimento (all/pending/selecao).
     private var enrichRunning = false
+    /// Enrich global em processo separado (--enrich): sobrevive ao app
+    /// fechar, commita por item e morre de verdade no Cancelar (SIGKILL
+    /// se o SIGTERM nao bastar). O monitor so le o status file do filho.
+    var enrichChildRunning = false
+    private var enrichMonitor: Task<Void, Never>?
+    /// Cancelar clicado — o fim do monitor distingue "matado" de "acabou".
+    private var enrichUserCancelled = false
     /// Enrich em andamento em qualquer forma — isBusy sobe DEPOIS do
     /// guard num caminho e deixava uma janela com o retry clicavel.
-    var enrichBusy: Bool { enrichRunning || enrichTask != nil }
+    var enrichBusy: Bool {
+        enrichRunning || enrichTask != nil || enrichChildRunning
+    }
+    /// Relatorio/Comparar rodando — "Buscando pagina…" so pode aparecer
+    /// com isto true; isBusy generico exibia o texto durante enrich,
+    /// import e sync que nao tinham pagina nenhuma.
+    var reportRunning = false
     private func withBusy<R>(_ op: String,
                              _ work: () async -> R) async -> R {
         let labels: [String: String] = [
@@ -178,6 +191,12 @@ final class LibraryModel {
         await reloadItems(debounced: false)
         syncRuns = (try? await db?.syncRuns()) ?? []
         if let s = try? await db?.lastSync() { lastSync = s.finishedAt }
+        // enrich em processo separado sobreviveu ao relaunch — adota
+        // banner + Cancelar do job que outra sessao deixou rodando
+        if enrichMonitor == nil, let st = EnrichJob.read(),
+           EnrichJob.alive(st.pid) {
+            startEnrichMonitor()
+        }
         dataVersion += 1
     }
 
@@ -291,6 +310,8 @@ final class LibraryModel {
 
     func runReport() async {
         guard let db else { return }
+        reportRunning = true
+        defer { reportRunning = false }
         reportError = nil
         reportRows = nil; dlCheckRows = nil
         // link de pedido (/downloads?key=…) → conferência de baixados;
@@ -385,56 +406,123 @@ final class LibraryModel {
         }
     }
 
-    /// Enrich global da toolbar — virou enrichTask pra poder CANCELAR:
-    /// antes rodava solto (spinner mudo, botao Cancelar nao aparecia e
-    /// os loops internos nem checavam isCancelled).
+    /// Enrich global da toolbar: processo separado (`--enrich` no
+    /// próprio binário). Roda fora da UI — a janela nunca trava, o app
+    /// pode fechar que o filho continua commitando por item, e o
+    /// Cancelar mata o pid de verdade. Se ja ha um enrich vivo (desta
+    /// sessao ou orfao de uma anterior), apenas adota o monitoramento.
     func enrich() {
-        guard db != nil, enrichTask == nil, !enrichRunning else { return }
-        enrichRunning = true
-        enrichTask = Task {
-            defer { enrichTask = nil; enrichRunning = false
-                    enrichProgress = nil }
-            await runEnrichAll()
+        guard db != nil, enrichTask == nil, !enrichRunning,
+              !enrichChildRunning else { return }
+        if let st = EnrichJob.read(), EnrichJob.alive(st.pid) {
+            startEnrichMonitor()
+            return
+        }
+        EnrichJob.clear() // status de processo morto
+        guard let exe = Bundle.main.executableURL else { return }
+        let p = Process()
+        p.executableURL = exe
+        p.arguments = ["--enrich"]
+        // stdout/stderr do filho vao pro mesmo log circular do app —
+        // o resumo (matched/failed/covers) fica la quando o job acaba
+        var logFH: FileHandle?
+        if !FileManager.default.fileExists(atPath: Log.url.path) {
+            FileManager.default.createFile(atPath: Log.url.path, contents: nil)
+        }
+        if let fh = FileHandle(forWritingAtPath: Log.url.path) {
+            fh.seekToEndOfFile()
+            p.standardOutput = fh
+            p.standardError = fh
+            logFH = fh
+        }
+        // sem isto o fd do log ficava aberto no app pra sempre
+        let fhToClose = logFH
+        p.terminationHandler = { _ in try? fhToClose?.close() }
+        do {
+            try p.run()
+        } catch {
+            alertTitle = "Falha no enriquecimento"
+            alertMessage = error.localizedDescription
+            return
+        }
+        enrichProgress = "Enriquecendo em segundo plano…"
+        startEnrichMonitor()
+    }
+
+    /// Enquanto o filho vive: mostra a fase do status file + restantes.
+    /// Quando morre (fim, kill ou crash): limpa, recarrega e avisa.
+    private func startEnrichMonitor() {
+        guard enrichMonitor == nil else { return }
+        enrichChildRunning = true
+        let started = Date().timeIntervalSince1970
+        enrichMonitor = Task { [weak self] in
+            defer {
+                self?.enrichMonitor = nil
+                self?.enrichChildRunning = false
+                self?.enrichProgress = nil
+            }
+            var seen = false
+            var misses = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                if Task.isCancelled { break }
+                guard let self else { return }
+                let st = EnrichJob.read()
+                if let st, EnrichJob.alive(st.pid) {
+                    seen = true
+                    let pend = (try? await self.db?.pendingCount())
+                        ?? self.pendingCount
+                    self.pendingCount = pend
+                    self.enrichProgress = st.phase.isEmpty
+                        ? "Enriquecendo em segundo plano (restam \(pend))…"
+                        : "\(st.phase) — restam \(pend)"
+                    continue
+                }
+                // sem status ainda = filho arrancando (Process.run e
+                // assincrono); status sumido depois de existir = acabou
+                if st == nil && !seen {
+                    misses += 1
+                    if misses <= 10 { continue }
+                }
+                break // fim, kill ou crash
+            }
+            guard let self else { return }
+            EnrichJob.clear()
+            await self.load()
+            self.alertTitle = "Enriquecimento"
+            if self.enrichUserCancelled {
+                self.alertMessage =
+                    "Cancelado — o que já foi gravado continua na biblioteca."
+            } else if let res = EnrichJob.lastResult(),
+                      // tolerancia: adotado pode ter comecado antes do monitor
+                      res.updated >= started - 10 {
+                // resumo real do job: matched/checked/falhas/capas/
+                // sinopses e quantos ficaram pendentes
+                self.alertMessage = res.summary
+            } else {
+                self.alertMessage =
+                    "Encerrado sem resumo — veja o log (Ajustes → Ver log)."
+            }
+            self.enrichUserCancelled = false
         }
     }
 
-    private func runEnrichAll() async {
-        guard let db else { return }
-        await withBusy("enrich") {
-            do {
-                enrichProgress = "Iniciando…"
-                let (r, covers, ol, descs) = try await db.enrichAll { [weak self] phase in
-                    Task { @MainActor in
-                        self?.enrichProgress = phase
-                    }
-                }
-                if Task.isCancelled {
-                    enrichProgress = nil
-                    alertTitle = "Enriquecimento"
-                    alertMessage = "Cancelado — o que já foi gravado continua na biblioteca."
-                    await load()
-                    return
-                }
-                enrichProgress = nil
-                Log.write("enrich",
-                          "\(r.matched)/\(r.checked) matched, \(r.failed) falhas, "
-                          + "\(r.netErrors) rede, \(covers) capas, "
-                          + "\(descs) sinopses, ol:\(ol)")
-                alertTitle = "Enriquecimento"
-                alertMessage = "Enriquecidos: \(r.matched)/\(r.checked)"
-                    + (r.failed > 0 ? " (\(r.failed) falhas)" : "")
-                    + (r.netErrors > 0
-                       ? " (\(r.netErrors) erros de rede — retentar depois)" : "")
-                    + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
-                await load()
-            } catch is CancellationError {
-                // cancelar no meio: as mudancas ja commitadas valem —
-                // recarrega em vez de mostrar "falha" com dados velhos
-                await load()
-            } catch {
-                alertTitle = "Falha no enriquecimento"
-                alertMessage = error.localizedDescription
-            }
+    /// Cancelar de verdade: SIGTERM primeiro (o item corrente ainda
+    /// commita), SIGKILL depois de 2s se ele estiver preso numa
+    /// requisicao. Processo separado nao ignora kill como uma flag
+    /// cooperativa podia ser ignorada.
+    func cancelEnrich() {
+        enrichTask?.cancel()
+        guard let st = EnrichJob.read(), EnrichJob.alive(st.pid)
+        else { return }
+        // so marca quando ha filho pra matar — senao o flag ficava sujo
+        // e o proximo job que ACABAVA exibia "Cancelado" no box
+        enrichUserCancelled = true
+        kill(st.pid, SIGTERM)
+        let pid = st.pid
+        Task.detached {
+            try? await Task.sleep(for: .seconds(2))
+            if EnrichJob.alive(pid) { kill(pid, SIGKILL) }
         }
     }
 
@@ -539,7 +627,7 @@ final class LibraryModel {
         // enrichAll e nao marcava isBusy (botao seguia clicavel).
         // Sem alerta aqui era no-op mudo — o chamador trata nil como
         // "alerta ja exibido" e nao mostraria nada.
-        guard !enrichRunning else {
+        guard !enrichRunning, !enrichChildRunning else {
             alertTitle = "Enriquecimento"
             alertMessage = "Já existe um enriquecimento em andamento."
             return nil
@@ -568,7 +656,8 @@ final class LibraryModel {
     /// da toolbar; o guard por enrichTask sozinho deixava batch e "re-
     /// tentar item" correrem em paralelo (dobra de chamadas na API).
     private func startEnrich(_ work: @escaping () async -> Void) {
-        guard enrichTask == nil, !enrichRunning else { return }
+        guard enrichTask == nil, !enrichRunning, !enrichChildRunning
+        else { return }
         enrichRunning = true
         enrichTask = Task {
             defer { enrichTask = nil; enrichRunning = false }

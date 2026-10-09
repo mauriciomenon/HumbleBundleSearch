@@ -966,8 +966,14 @@ extension LibraryDatabase {
         }, olFetch: OpenLibrary.fetch)
         progress?("Páginas das editoras…")
         _ = try await publisherPass()
+        // capa do proprio livro: offline, antes do download remoto
+        progress?("Extraindo capas dos arquivos…")
+        let bookCovers = try await extractLocalCovers()
         progress?("Baixando capas…")
-        let covers = try backfillCovers() + (await prefetchCovers())
+        let covers = try backfillCovers() + bookCovers
+            + (await prefetchCovers())
+        // volume por host no log — antes nenhuma chamada nem 429 aparecia
+        Log.write("rate", await RateGate.shared.summary())
         return (r, covers, meta.ol, meta.descriptions)
     }
 

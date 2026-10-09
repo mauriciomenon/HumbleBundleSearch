@@ -14,13 +14,40 @@ private final class ExitBox: @unchecked Sendable {
 /// do App é @MainActor; o RunLoop.main é bombeado até terminar — o
 /// WKWebView do --compare entrega callbacks na main queue e sema.wait()
 /// puro travava a main (inócuo pros modos sem webview).
+/// Corpo compartilhado do enrich em processo separado: flock + status
+/// file + resumo final em `enrich-result.json` (o app mostra num box).
+/// `false` = ja existe enrich rodando (lock ocupado).
+private func runEnrichJob(_ db: LibraryDatabase) async throws -> Bool {
+    guard let lockFd = EnrichJob.acquireLock() else { return false }
+    defer { close(lockFd); EnrichJob.clear() }
+    EnrichJob.update("Iniciando…")
+    let (r, covers, ol, descs) = try await db.enrichAll { phase in
+        // cada fase vai pro status file — o app lê e mostra
+        EnrichJob.update(phase)
+    }
+    let pend = (try? await db.pendingCount()) ?? -1
+    let summary = "\(r.matched)/\(r.checked) com metadados"
+        + (r.failed > 0 ? ", \(r.failed) falhas" : "")
+        + (r.netErrors > 0 ? ", \(r.netErrors) erros de rede" : "")
+        + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
+        + " · restam \(pend) pendentes"
+    print("enrich: " + summary)
+    // resumo efemero: result file pro box do app + log acima
+    EnrichJob.finish(summary)
+    return true
+}
+
 private func runCLI(_ label: String,
                     _ work: @escaping @Sendable (LibraryDatabase, ExitBox) async throws -> Void) -> Never {
     let sema = DispatchSemaphore(value: 0)
     let box = ExitBox()
     Task.detached {
         do {
-            let db = try LibraryDatabase(path: LibraryDatabase.defaultURL().path)
+            // HBS_DB: roda o CLI numa CÓPIA do banco — valida reparo em
+            // dado real sem arriscar a biblioteca
+            let path = try ProcessInfo.processInfo.environment["HBS_DB"]
+                ?? LibraryDatabase.defaultURL().path
+            let db = try LibraryDatabase(path: path)
             try await work(db, box)
         } catch is LibraryDatabase.SyncAuthError {
             print("sync: sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes")
@@ -113,9 +140,13 @@ struct HumbleBundleSearchApp: App {
             }
         }
         if CommandLine.arguments.contains("--enrich") {
-            runCLI("enrich") { db, _ in
-                let (r, covers, ol, descs) = try await db.enrichAll()
-                print("enrich: \(r.matched)/\(r.checked) matched, \(r.failed) failed, \(r.netErrors) net, \(covers) covers, \(descs) sinopses, ol:\(ol)")
+            runCLI("enrich") { db, box in
+                // flock: um enrich por vez (toolbar do app + launchd
+                // --daily + CLI manual disputam o mesmo lock)
+                if try await !runEnrichJob(db) {
+                    print("enrich: já há um enriquecimento em andamento")
+                    box.code = 2
+                }
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--compare"),
@@ -219,8 +250,9 @@ struct HumbleBundleSearchApp: App {
                     box.code = 1
                 }
                 if alsoEnrich {
-                    let (r2, covers, ol, descs) = try await db.enrichAll()
-                    print("enrich: \(r2.matched)/\(r2.checked) matched, \(r2.failed) failed, \(r2.netErrors) net, \(covers) covers, \(descs) sinopses, ol:\(ol)")
+                    if try await !runEnrichJob(db) {
+                        print("enrich: já há um enriquecimento em andamento — pulado")
+                    }
                 }
             }
         }

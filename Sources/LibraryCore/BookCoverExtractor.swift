@@ -290,4 +290,32 @@ extension LibraryDatabase {
         }
         return nil
     }
+
+    /// Extrai capa de TODAS as edições com arquivo vinculado que ainda
+    /// não têm candidato `book` — fase do enrichAll. Idempotente: a
+    /// query exclui edições já cobertas, então re-rodar não re-renderiza
+    /// PDFs nem duplica candidatos. Commit por edição, como o resto do
+    /// enrich — um kill no meio não perde o que já saiu.
+    public func extractLocalCovers() async throws -> Int {
+        let ids: [Int64] = try await db.read { d in
+            try Int64.fetchAll(d, sql: """
+                SELECT DISTINCT i.edition_id
+                FROM items i
+                JOIN downloads dn ON dn.item_id = i.id
+                WHERE i.edition_id IS NOT NULL
+                  AND dn.local_path IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM edition_covers c
+                                  WHERE c.edition_id = i.edition_id
+                                    AND c.source = 'book')
+                ORDER BY i.edition_id
+                """)
+        }
+        var n = 0
+        for id in ids {
+            if Task.isCancelled { break }
+            if try extractEditionCover(editionId: id) != nil { n += 1 }
+        }
+        Log.write("enrich", "extractLocalCovers: \(n)/\(ids.count) capas de arquivo")
+        return n
+    }
 }

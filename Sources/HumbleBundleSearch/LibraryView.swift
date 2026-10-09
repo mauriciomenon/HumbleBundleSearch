@@ -311,7 +311,9 @@ struct LibraryView: View {
                 Button { model.enrich() } label: {
                     Label("Enriquecer", systemImage: "wand.and.stars")
                 }
-                .disabled(model.isBusy)
+                // enrichBusy inclui o processo separado — isBusy sozinho
+                // deixava o botao clicavel com o filho ja rodando
+                .disabled(model.enrichBusy)
                 .keyboardShortcut("e", modifiers: .command)
                 .help("Busca metadados (ISBN, autor, editora, capa, sinopse) no Google Books e OpenLibrary")
             }
@@ -336,7 +338,9 @@ struct LibraryView: View {
                 .keyboardShortcut("i", modifiers: .command)
             }
             ToolbarItem(placement: .status) {
-                if model.isBusy {
+                // enrich em processo separado nao sobe isBusy — entra
+                // aqui pelo enrichChildRunning (banner + Cancelar=kill)
+                if model.isBusy || model.enrichChildRunning {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
                         // progresso do enrich (fase/item) ou o nome da
@@ -346,8 +350,8 @@ struct LibraryView: View {
                             Text(label).font(uiStyle(.caption))
                                 .foregroundStyle(.secondary)
                         }
-                        if model.enrichTask != nil {
-                            Button("Cancelar") { model.enrichTask?.cancel() }
+                        if model.enrichTask != nil || model.enrichChildRunning {
+                            Button("Cancelar") { model.cancelEnrich() }
                                 .buttonStyle(.plain).font(uiStyle(.caption))
                                 .foregroundStyle(.secondary)
                         }

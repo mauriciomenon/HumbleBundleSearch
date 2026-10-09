@@ -19,7 +19,7 @@ struct CompareView: View {
                             Task { await model.runReport() }
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(model.isBusy
+                        .disabled(model.reportRunning
                                   || (model.reportURL.isEmpty
                                       && model.reportPaste.isEmpty))
                     }
@@ -35,7 +35,9 @@ struct CompareView: View {
                             RoundedRectangle(cornerRadius: 6)
                                 .strokeBorder(.quaternary, lineWidth: 1)
                         }
-                    if model.isBusy {
+                    // reportRunning, nao isBusy: enrich/import/sync
+                    // exibiam "Buscando pagina" sem pagina nenhuma
+                    if model.reportRunning {
                         HStack { ProgressView().controlSize(.small)
                                  Text("Buscando página…").font(uiStyle(.caption))
                                     .foregroundStyle(.secondary) }
