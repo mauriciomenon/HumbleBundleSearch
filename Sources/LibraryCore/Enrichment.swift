@@ -111,6 +111,7 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
         case "csv": return "importação CSV"
         case "manual": return "cadastro manual"
         case "humble_payload": return "payload do Humble"
+        case "apple_books": return "Apple Books"
         default: return "Google Books"
         }
     }
@@ -123,6 +124,9 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
             return sid.hasPrefix("/")
                 ? URL(string: "https://openlibrary.org\(sid)")
                 : URL(string: "https://openlibrary.org/isbn/\(sid)")
+        }
+        if (extrasDict?["source"] as? String) == "apple_books" {
+            return URL(string: "https://books.apple.com/book/id\(sid)")
         }
         return URL(string: "https://books.google.com/books?id=\(sid)")
     }
@@ -860,12 +864,17 @@ extension LibraryDatabase {
                   pub_date=COALESCE(NULLIF(pub_date,''),?),
                   pages=COALESCE(pages,?),
                   place=COALESCE(NULLIF(place,''),?),
-                  extras=json_remove(COALESCE(extras,'{}'),'$.skeleton')
+                  -- a fonte real (google/openlibrary/apple) substitui
+                  -- humble_payload: o link "Fonte" do detalhe apontava errado
+                  extras=json_set(json_remove(COALESCE(extras,'{}'),'$.skeleton'),
+                    '$.source', COALESCE(NULLIF(?,''), json_extract(extras,'$.source')),
+                    '$.source_id', COALESCE(?, json_extract(extras,'$.source_id')))
                 WHERE id=(SELECT edition_id FROM items WHERE id=?)
                   AND json_extract(extras,'$.skeleton') = 1
                 """, arguments: [resolved.isbn13, resolved.isbn10,
                                resolved.publisher, resolved.pubDate,
-                               resolved.pages, resolved.place, itemId])
+                               resolved.pages, resolved.place,
+                               resolved.source, resolved.sourceId, itemId])
             try Self.pruneOrphans(d)
         }
         // mesma profundidade da passada em lote — o draft já veio de graça;
@@ -1314,10 +1323,13 @@ extension LibraryDatabase {
                               pub_date=COALESCE(NULLIF(pub_date,''),?),
                               pages=COALESCE(pages,?),
                               place=COALESCE(NULLIF(place,''),?),
-                              extras=json_remove(COALESCE(extras,'{}'),'$.skeleton')
+                              extras=json_set(json_remove(COALESCE(extras,'{}'),'$.skeleton'),
+                                '$.source', COALESCE(NULLIF(?,''), json_extract(extras,'$.source')),
+                                '$.source_id', COALESCE(?, json_extract(extras,'$.source_id')))
                             WHERE id=?
                             """, arguments: [d.isbn13, d.isbn10, d.publisher,
-                                           d.pubDate, d.pages, d.place, e.id])
+                                           d.pubDate, d.pages, d.place,
+                                           d.source, d.sourceId, e.id])
                         for (i, name) in d.authors.enumerated() {
                             try db.execute(sql:
                                 "INSERT OR IGNORE INTO authors(name) VALUES(?)",
