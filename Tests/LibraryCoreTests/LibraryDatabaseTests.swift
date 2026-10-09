@@ -1659,3 +1659,48 @@ import Testing
     AutomationPrefs.readSafariSession = false
     #expect(SafariCookies.humbleSession() == nil)
 }
+
+/// Esqueleto com icon do Humble: capa entra em extras E no registro
+/// edition_covers (antes so no extras — 26 edicoes "sem capa" no seletor).
+@Test func skeletonIconIsRegisteredAsCover() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    let icon = "https://hb.imgix.net/abc.png"
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Book",
+                                      machineName: "m",
+                                      extras: #"{"icon":"\#(icon)","payee":"Packt"}"#))
+    _ = try await lib.createSkeletalEditions()
+    let eid = try #require(try await lib.items(purchaseId: p)[0].editionId)
+    let covers = try await lib.editionCovers(eid)
+    #expect(covers.map(\.url) == [icon])
+    #expect(covers.first?.selected == true)
+}
+
+/// Autor por ISBN: grava so quando o titulo do resultado bate com a obra;
+/// ISBN que aponta pra outro livro nao doa autor.
+@Test func fillMissingAuthorsRequiresTitleMatch() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    for (name, isbn) in [("DuckDB: Up and Running", "9781098159689"),
+                         ("Linux Basics for Hackers", "9781593278557")] {
+        var item = Item(purchaseId: p, remoteName: name, machineName: isbn)
+        item.id = try await lib.upsertItem(item)
+        var d = EditionDraft(); d.title = name; d.isbn13 = isbn
+        try await lib.apply(d, to: item)
+    }
+    let n = try await lib.fillMissingAuthors { isbn in
+        var d = EditionDraft()
+        if isbn == "9781098159689" {
+            d.title = "DuckDB: Up and Running"; d.authors = ["Wei-Meng Lee"]
+        } else {
+            d.title = "Cooking for Cats"; d.authors = ["Wrong Person"] // outro livro
+        }
+        return d
+    }
+    #expect(n == 1)
+    let rows = try await lib.workRows()
+    #expect(rows.first { $0.title.hasPrefix("DuckDB") }?.authors == "Wei-Meng Lee")
+    #expect(rows.first { $0.title.hasPrefix("Linux") }?.authors ?? "" == "")
+}

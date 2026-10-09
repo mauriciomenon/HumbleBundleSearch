@@ -964,6 +964,8 @@ extension LibraryDatabase {
             if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
             return try await OpenLibrary.searchISBN(isbn)
         }, olFetch: OpenLibrary.fetch)
+        progress?("Autores faltantes por ISBN…")
+        _ = try await fillMissingAuthors()
         progress?("Páginas das editoras…")
         _ = try await publisherPass()
         // capa do proprio livro: offline, antes do download remoto
@@ -1121,6 +1123,15 @@ extension LibraryDatabase {
                                                     isbn13: isbn, pages: nil,
                                                     place: nil, kind: "digital",
                                                     language: nil, extras: extras))
+                    // a capa entrava so em extras.cover, fora do registro
+                    // edition_covers — o seletor e a auditoria nao a viam
+                    if let icon = extrasDict["cover"] as? String {
+                        try db.write { d in
+                            try CoverStore.registerCover(d, editionId: eid,
+                                                         source: "humble",
+                                                         url: icon, selected: true)
+                        }
+                    }
                 }
                 for item in sub {
                     guard let itemId = item.id else { continue }
@@ -1452,6 +1463,47 @@ extension LibraryDatabase {
             try w.insert(d)
             return w.id!
         }
+    }
+
+    /// Obras SEM autor cuja edicao tem ISBN: busca o ISBN exato no
+    /// OpenLibrary e grava os autores — so se o titulo do resultado bate
+    /// com o da obra (titleMatches), entao um ISBN errado nao doa autor de
+    /// outro livro. So acrescenta: nada existente e alterado.
+    @discardableResult
+    public func fillMissingAuthors(
+        limit: Int = 200,
+        fetch: @Sendable (String) async throws -> EditionDraft?
+            = OpenLibrary.searchISBN
+    ) async throws -> Int {
+        let rows: [(wid: Int64, title: String, isbn: String)] =
+            try await db.read { d in
+                try Row.fetchAll(d, sql: """
+                    SELECT w.id AS wid, w.title AS title,
+                           MIN(COALESCE(NULLIF(e.isbn13,''), e.isbn10)) AS isbn
+                    FROM works w JOIN editions e ON e.work_id = w.id
+                    WHERE NOT EXISTS (SELECT 1 FROM work_authors wa
+                                      WHERE wa.work_id = w.id)
+                      AND COALESCE(NULLIF(e.isbn13,''), e.isbn10) IS NOT NULL
+                    GROUP BY w.id LIMIT ?
+                    """, arguments: [limit])
+                .map { ($0["wid"], $0["title"], $0["isbn"]) }
+            }
+        var filled = 0
+        for r in rows {
+            if Task.isCancelled { break }
+            guard let draft = try? await fetch(r.isbn),
+                  !draft.authors.isEmpty,
+                  let t = draft.title, Self.titleMatches(r.title, t)
+            else { continue }
+            for (i, name) in draft.authors.enumerated() {
+                let a = try upsertAuthor(name: name)
+                try linkWorkAuthor(workId: r.wid, authorId: a, position: i)
+            }
+            filled += 1
+        }
+        if filled > 0 { try rebuildFTS() }
+        Log.write("enrich", "autores por ISBN: \(filled)/\(rows.count) obras")
+        return filled
     }
 
     func upsertAuthor(name: String) throws -> Int64 {

@@ -158,6 +158,27 @@ enum Schema {
                     .defaults(sql: "CURRENT_TIMESTAMP")
             }
         }
+        // capa em extras.cover sem linha em edition_covers (edicoes
+        // esqueleticas antigas gravavam so o extras) — registra como a
+        // selecionada; mesma classificacao de fonte da v2
+        m.registerMigration("v4-cover-registry-repair") { db in
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO edition_covers(edition_id,source,url,selected)
+                SELECT id,
+                    CASE WHEN json_extract(extras,'$.cover') LIKE '%books.google%' THEN 'google'
+                         WHEN json_extract(extras,'$.cover') LIKE '%covers.openlibrary.org%' THEN 'openlibrary'
+                         WHEN json_extract(extras,'$.cover') LIKE 'custom://%' THEN 'custom'
+                         WHEN json_extract(extras,'$.cover') LIKE 'book://%' THEN 'book'
+                         WHEN json_extract(extras,'$.cover') LIKE '%imgix%'
+                           OR json_extract(extras,'$.cover') LIKE '%humble%' THEN 'humble'
+                         ELSE 'publisher' END,
+                    json_extract(extras,'$.cover'), 1
+                FROM editions e
+                WHERE COALESCE(json_extract(extras,'$.cover'),'') != ''
+                  AND NOT EXISTS (SELECT 1 FROM edition_covers c
+                                  WHERE c.edition_id = e.id)
+                """)
+        }
         return m
     }()
 }
