@@ -162,7 +162,10 @@ struct LibraryView: View {
                                 nonce: colResetID))
                         VStack(spacing: 0) {
                             backBar
+                            // placeholder sem altura propria centralizava
+                            // o VStack inteiro — a barra Voltar ia pro meio
                             detailColumn
+                                .frame(maxHeight: .infinity)
                         }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minWidth: detMin(area.size.width))
