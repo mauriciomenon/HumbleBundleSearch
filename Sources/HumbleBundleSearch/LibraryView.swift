@@ -144,7 +144,14 @@ struct LibraryView: View {
                 // e monitores de tamanhos diferentes.
                 GeometryReader { area in
                     HSplitView {
-                        middleColumn
+                        VStack(spacing: 0) {
+                            // bundle mostra a ficha inteira, sem filtros
+                            if !model.selection.isPurchase {
+                                ActiveFiltersBar(model: model)
+                            }
+                            middleColumn
+                                .frame(maxHeight: .infinity)
+                        }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minWidth: midMin(area.size.width),
                                    idealWidth: colMiddleFrac > 0
