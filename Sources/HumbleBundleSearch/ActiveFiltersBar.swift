@@ -8,6 +8,58 @@ import SwiftUI
 struct ActiveFiltersBar: View {
     @Bindable var model: LibraryModel
 
+    private var isWorks: Bool { model.selection == .works }
+
+    /// So o que ESTA tela aplica: pendentes/fuzzy filtram itens (Todos),
+    /// "duplicadas" filtra obras. Antes o chip de um aparecia no outro
+    /// sem efeito nem controle para desligar.
+    @ViewBuilder
+    private var filterMenu: some View {
+        Menu {
+            if isWorks {
+                Toggle("Só obras duplicadas", isOn: $model.dupOnly)
+            } else {
+                Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
+                Toggle("Só pendentes de metadados"
+                       + (model.pendingCount > 0 ? " (\(model.pendingCount))" : ""),
+                       isOn: $model.pendingOnly)
+                if model.pendingCount > 0 {
+                    Button("Enriquecer pendentes (\(model.pendingCount))…") {
+                        model.enrichPending()
+                    }
+                    .disabled(model.isBusy)
+                }
+            }
+            Divider()
+            Picker("Formato", selection: $model.formatFilter) {
+                Text("Todos").tag(String?.none)
+                ForEach(model.formats, id: \.self) { Text($0.uppercased()).tag(String?($0)) }
+            }
+            Picker("Editora", selection: $model.publisherFilter) {
+                Text("Todas").tag(String?.none)
+                ForEach(model.publishers, id: \.self) { Text($0).tag(String?($0)) }
+            }
+            Picker("Ano de compra", selection: $model.yearFilter) {
+                Text("Todos").tag(String?.none)
+                ForEach(model.years, id: \.self) { Text($0).tag(String?($0)) }
+            }
+            Picker("Ano de publicação", selection: $model.pubYearFilter) {
+                Text("Todos").tag(String?.none)
+                ForEach(model.pubYears, id: \.self) { Text($0).tag(String?($0)) }
+            }
+            Picker("Loja", selection: $model.storeFilter) {
+                Text("Todas").tag(String?.none)
+                ForEach(model.stores, id: \.self) { Text($0).tag(String?($0)) }
+            }
+        } label: {
+            Label("Filtrar", systemImage: "line.3.horizontal.decrease.circle")
+                .font(uiStyle(.caption, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Filtrar por formato, editora, ano, loja…")
+    }
+
     /// (rotulo, acao de remover) de cada filtro ligado, na ordem do menu.
     private var chips: [(String, () -> Void)] {
         var c: [(String, () -> Void)] = []
@@ -29,13 +81,13 @@ struct ActiveFiltersBar: View {
         if let v = model.storeFilter {
             c.append(("Loja: \(v)", { model.storeFilter = nil }))
         }
-        if model.pendingOnly {
+        if !isWorks && model.pendingOnly {
             c.append(("Só pendentes", { model.pendingOnly = false }))
         }
-        if model.dupOnly {
+        if isWorks && model.dupOnly {
             c.append(("Só duplicadas", { model.dupOnly = false }))
         }
-        if model.fuzzyMode {
+        if !isWorks && model.fuzzyMode {
             c.append(("Busca fuzzy", { model.fuzzyMode = false }))
         }
         return c
@@ -43,11 +95,14 @@ struct ActiveFiltersBar: View {
 
     var body: some View {
         let chips = chips
-        if !chips.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
+        // sempre visivel: e o lugar de APLICAR filtro, nao so de ver
+        ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal.decrease.circle.fill")
-                        .foregroundStyle(Palette.accent)
+                    filterMenu
+                    if chips.isEmpty {
+                        Text("nenhum filtro")
+                            .font(uiStyle(.caption)).foregroundStyle(.tertiary)
+                    }
                     ForEach(chips.indices, id: \.self) { i in
                         Button { chips[i].1() } label: {
                             HStack(spacing: 4) {
@@ -75,8 +130,7 @@ struct ActiveFiltersBar: View {
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
-            }
-            Divider()
         }
+        Divider()
     }
 }

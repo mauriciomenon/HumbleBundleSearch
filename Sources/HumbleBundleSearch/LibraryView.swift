@@ -232,63 +232,9 @@ struct LibraryView: View {
         }
         .toolbar {
             ToolbarItem {
+                // filtros sairam daqui pro botao Filtrar acima da lista —
+                // o icone sem rotulo na toolbar ninguem achava
                 Menu {
-                    // toggles por modo — cada um só aparece onde é aplicado:
-                    // fuzzy/pendentes filtram itens, "duplicadas" filtra obras
-                    // filtros de itens só fazem sentido nas listas de
-                    // itens/obras — no modo bundle a lista é a ficha do
-                    // bundle e filtros clicáveis seriam no-ops
-                    if case .purchase = model.selection {
-                        Toggle("Só pendentes de metadados"
-                               + (model.pendingCount > 0
-                                  ? " (\(model.pendingCount))" : ""),
-                               isOn: $model.pendingOnly)
-                            .disabled(true)
-                            .help("Bundle mostra sempre a lista inteira")
-                    } else if case .works = model.selection {
-                        Toggle("Só obras duplicadas", isOn: $model.dupOnly)
-                    } else {
-                        Toggle("Busca fuzzy", isOn: $model.fuzzyMode)
-                        Toggle("Só pendentes de metadados"
-                               + (model.pendingCount > 0
-                                  ? " (\(model.pendingCount))" : ""),
-                               isOn: $model.pendingOnly)
-                        if model.pendingCount > 0 {
-                            Button("Enriquecer pendentes (\(model.pendingCount))…") {
-                                model.enrichPending()
-                            }
-                            .disabled(model.isBusy)
-                        }
-                    }
-                    if !model.selection.isPurchase {
-                        Divider()
-                        Picker("Formato", selection: $model.formatFilter) {
-                            Text("Todos").tag(String?.none)
-                            ForEach(model.formats, id: \.self) { Text($0.uppercased()).tag(String?($0)) }
-                        }
-                        Picker("Editora", selection: $model.publisherFilter) {
-                            Text("Todas").tag(String?.none)
-                            ForEach(model.publishers, id: \.self) { Text($0).tag(String?($0)) }
-                        }
-                        Picker("Ano de compra", selection: $model.yearFilter) {
-                            Text("Todos").tag(String?.none)
-                            ForEach(model.years, id: \.self) { Text($0).tag(String?($0)) }
-                        }
-                        Picker("Ano de publicação", selection: $model.pubYearFilter) {
-                            Text("Todos").tag(String?.none)
-                            ForEach(model.pubYears, id: \.self) { Text($0).tag(String?($0)) }
-                        }
-                        if model.authorFilter != nil {
-                            Button("Autor: \(model.authorFilter ?? "") ✕") {
-                                model.authorFilter = nil
-                            }
-                        }
-                        Picker("Loja", selection: $model.storeFilter) {
-                            Text("Todas").tag(String?.none)
-                            ForEach(model.stores, id: \.self) { Text($0).tag(String?($0)) }
-                        }
-                    }
-                    Divider()
                     Picker("Ordenar por", selection: $model.sortMode) {
                         Text("Título").tag(LibraryDatabase.ItemSort.title)
                         Text("Autor").tag(LibraryDatabase.ItemSort.author)
@@ -320,7 +266,7 @@ struct LibraryView: View {
                         colResetID += 1
                     }
                 } label: {
-                    Label("Filtros", systemImage: "line.3.horizontal.decrease.circle")
+                    Label("Opções", systemImage: "ellipsis.circle")
                 }
             }
             ToolbarItem {
