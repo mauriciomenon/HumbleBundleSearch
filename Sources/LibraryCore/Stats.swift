@@ -138,6 +138,9 @@ public func canonicalPublisher(_ name: String) -> String {
     // ordem importa: padrões de selo/grupo antes do genérico
     let aliases: [(String, String)] = [
         ("oreilly", "O'Reilly"),
+        // selos O'Reilly (a Humble vende como O'Reilly)
+        ("maker media", "O'Reilly"), ("make books", "O'Reilly"),
+        ("make community", "O'Reilly"),
         ("packt", "Packt"), ("no starch", "No Starch Press"),
         ("manning", "Manning"), ("pragmatic", "Pragmatic Bookshelf"),
         ("sitepoint", "SitePoint"), ("leanpub", "Leanpub"),
@@ -146,7 +149,12 @@ public func canonicalPublisher(_ name: String) -> String {
         ("wrox", "Wiley"), ("sybex", "Wiley"), ("for dummies", "Wiley"),
         ("wiley", "Wiley"),
         ("informit", "Pearson"), ("cisco press", "Pearson"),
-        ("addison-wesley", "Pearson"), ("pearson", "Pearson"),
+        // com e sem hífen: "Addison Wesley Professional" ficava fora
+        ("addison-wesley", "Pearson"), ("addison wesley", "Pearson"),
+        ("que publishing", "Pearson"), ("pearson", "Pearson"),
+        // selos Pearson (Microsoft Press é publicada/distribuída por ela)
+        ("microsoft press", "Pearson"), ("sams", "Pearson"),
+        ("prentice", "Pearson"), ("adobe press", "Pearson"),
         ("apress", "Apress"), ("springer", "Springer"),
         ("beammg", "BeamNG"), ("fanatical", "Fanatical"),
     ]

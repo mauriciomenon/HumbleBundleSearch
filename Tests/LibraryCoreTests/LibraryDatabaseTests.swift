@@ -448,6 +448,34 @@ import Testing
     }
 }
 
+/// Casos REAIS da biblioteca (auditoria 2026-10-08), não inventados.
+@Test func realWorldWrongLinksAreRejected() {
+    let m = LibraryDatabase.titleMatches
+    // contido sem ser prefixo = outro livro
+    #expect(!m("Web Application Security, 2nd Edition", "Grokking Web Application Security"))
+    #expect(!m("Python Machine Learning, Third Edition",
+               "Practical Machine Learning with R and Python : Third Edition"))
+    #expect(!m("The Book of Kubernetes", "Kubernetes Book"))
+    // uma palavra no meio de título longo = mesmo livro
+    #expect(m("Certified Kubernetes Security Specialist (CKS) Study Guide",
+              "Certified Kubernetes Security Specialist  Study Guide"))
+    #expect(m("Build a Frontend Framework from Scratch",
+              "Build a Frontend Web Framework (from Scratch)"))
+    // homônimo de outra editora
+    #expect(LibraryDatabase.publisherConflicts(payee: "No Starch Press", publishers: ["Sams"]))
+    #expect(LibraryDatabase.publisherConflicts(payee: "O'Reilly", publishers: ["Anaya Multimedia"]))
+    // selo/distribuidor não é conflito
+    #expect(!LibraryDatabase.publisherConflicts(payee: "Springer", publishers: ["Apress L. P."]))
+    #expect(!LibraryDatabase.publisherConflicts(payee: "Pearson", publishers: ["Addison Wesley Professional"]))
+    #expect(!LibraryDatabase.publisherConflicts(payee: "Packt", publishers: ["de Gruyter GmbH, Walter"]))
+    // par ISBN coerente: 10 do impresso + 13 do audiobook (Art of Deception)
+    var d = EditionDraft(); d.isbn13 = "9781665197052"; d.isbn10 = "076454280X"
+    d.normalizeISBNs()
+    // o 10 passa a ser o DERIVADO do 13, não o do impresso — par coerente
+    #expect(d.isbn10 != "076454280X")
+    #expect(d.isbn10.flatMap(LibraryDatabase.isbn13Of10) == d.isbn13)
+}
+
 /// Fonte RESPONDEU "não tenho registro" (nil) → não re-consulta por 30
 /// dias. Antes re-consultava em toda rodada: 841 chamadas/dia ao OL.
 @Test func noRecordAnswerIsNotRetriedEveryRun() async throws {

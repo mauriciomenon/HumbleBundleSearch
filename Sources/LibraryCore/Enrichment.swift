@@ -26,6 +26,9 @@ public struct EditionDraft: Sendable {
     public var publishYears: [Int] = []
     /// todos os ISBNs da obra (busca OL) — confere contra o ISBN da URL
     public var workISBNs: [String] = []
+    /// todas as editoras da obra (busca OL) — `publisher` é só a primeira,
+    /// muitas vezes distribuidor; confere contra a editora da Humble
+    public var publishers: [String] = []
     public init() {}
 
     /// Higieniza os ISBNs no lugar: APIs devolvem hífens, lixo ou o valor
@@ -34,7 +37,10 @@ public struct EditionDraft: Sendable {
         let all = [isbn13, isbn10].compactMap { $0 }
             .compactMap(LibraryDatabase.normalizeISBN)
         isbn13 = all.first { $0.count == 13 }
-        isbn10 = all.first { $0.count == 10 }
+            ?? all.first { $0.count == 10 }.flatMap(LibraryDatabase.isbn13Of10)
+        // par SEMPRE coerente: o 10 é derivado do 13. API às vezes lista o
+        // 10 do impresso e o 13 do e-book/outra edição no mesmo volume
+        isbn10 = isbn13.flatMap(LibraryDatabase.isbn10Of13)
     }
 }
 
@@ -348,9 +354,43 @@ extension LibraryDatabase {
     /// às vezes guarda o título de pré-lançamento do mesmo ISBN
     /// ("Unlocking Creativity with Azure OpenAI" = "Azure OpenAI Essentials").
     static func isSameBook(_ d: EditionDraft, as item: Item) -> Bool {
-        titleMatches(item.remoteName, d.title ?? "")
+        if urlVouches(for: d, item: item) { return true }
+        // homônimo: título igual, editora outra — "MySQL Crash Course" (No
+        // Starch 2023) x Ben Forta (Sams 2005); tradução espanhola (Anaya)
+        // de livro O'Reilly. Título nenhum separa; a editora da Humble sim
+        if publisherConflicts(payee: payeeInExtras(item.extras),
+                              publishers: d.publishers + [d.publisher].compactMap { $0 }) {
+            return false
+        }
+        return titleMatches(item.remoteName, d.title ?? "")
             || omitsSubtitle(item.remoteName, d.title ?? "")
-            || urlVouches(for: d, item: item)
+    }
+
+    /// Distribuidores que o OL lista no lugar da editora — não são evidência.
+    private static let distributors = ["gruyter", "ingram", "baker & taylor",
+                                       "simon & schuster", "penguin random", "macmillan"]
+
+    /// Conflito só com evidência: payee conhecido E toda editora do
+    /// resultado conhecida (nenhum distribuidor) E nenhuma é a do payee.
+    /// Selos da mesma casa pelo `canonicalPublisher` das estatísticas.
+    static func publisherConflicts(payee: String?, publishers: [String]) -> Bool {
+        guard let payee, !payee.isEmpty, !publishers.isEmpty else { return false }
+        if publishers.contains(where: { p in
+            distributors.contains(where: { p.lowercased().contains($0) })
+        }) { return false }
+        let mine = publishingHouse(payee)
+        return !publishers.contains { publishingHouse($0) == mine }
+    }
+
+    /// Casa editorial pra conflito — mais larga que o rótulo das
+    /// estatísticas: a Humble vende Apress como "Springer" e Que como
+    /// "Pearson" (selos), mas as estatísticas os mostram separados.
+    static func publishingHouse(_ s: String) -> String {
+        switch canonicalPublisher(s).lowercased() {
+        case "apress": return "springer"
+        case "que": return "pearson"
+        case let c: return c
+        }
     }
 
     /// Mesmo livro com um dos lados SEM subtítulo/sufixo de edição —
@@ -401,7 +441,7 @@ extension LibraryDatabase {
         try db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT i.id, i.remote_name, i.machine_name, i.extras, w.title,
-                       e.isbn13, e.isbn10
+                       e.isbn13, e.isbn10, e.publisher
                 FROM items i JOIN editions e ON e.id = i.edition_id
                 JOIN works w ON w.id = e.work_id
                 """)
@@ -411,6 +451,7 @@ extension LibraryDatabase {
                             machineName: r["machine_name"], extras: r["extras"])
             var d = EditionDraft()
             d.title = wt; d.isbn13 = r["isbn13"]; d.isbn10 = r["isbn10"]
+            d.publisher = r["publisher"]
             // só LIVRO errado. "Edição não confirmada" pegava 150 itens e
             // re-enriquecer em massa (com o Google Books sem cota) trocou
             // ISBN certo por busca de título pior — 96 ISBNs perdidos.
@@ -428,6 +469,21 @@ extension LibraryDatabase {
     ///  - draft OL com anos de todas as edições → ano da N-ésima
     ///  - N maior que as edições conhecidas → ano desconhecido (nil)
     static func fitEdition(_ d: EditionDraft, to item: Item) -> EditionDraft? {
+        let payee = payeeInExtras(item.extras)
+        // homônimo de outra editora (ver isSameBook) — não é este livro
+        if publisherConflicts(payee: payee,
+                              publishers: d.publishers + [d.publisher].compactMap { $0 }) {
+            return nil
+        }
+        var d = d
+        // grava a editora QUE A HUMBLE INFORMA quando ela está na lista —
+        // `publisher` era só a 1ª do OL (às vezes a da tradução, "Marcombo"
+        // no Raschka da Packt) e a checagem seguinte via conflito falso
+        if let payee, let mine = d.publishers.first(where: {
+            publishingHouse($0) == publishingHouse(payee)
+        }) {
+            d.publisher = mine
+        }
         // URL confiável (slug = item) com ISBN e o resultado da busca por
         // título NÃO tem esse ISBN → é outro livro/edição. "C++ Memory
         // Management" (Packt 2025, fora do OL) casava o homônimo de 1998
@@ -448,7 +504,6 @@ extension LibraryDatabase {
         let declared = editionOrdinal(d.title ?? "")
             ?? editionOrdinal(d.subtitle ?? "")
         if let declared { return declared == n ? d : nil }
-        var d = d
         // só confia quando há EXATAMENTE n anos (uma por edição): o OL
         // mistura reimpressões e homônimos na obra — "Linux Cookbook"
         // tinha 2004, 2005… e o "2º ano" (2005) não era a 2ª ed. (2022).
@@ -461,21 +516,26 @@ extension LibraryDatabase {
     /// Stopwords e termos de edição não entram no cômputo de tokens.
     /// ("C" e "R" são tokens legítimos — números puros não, senão edições
     /// inflam a similaridade.)
-    static func sigTokens(_ s: String) -> Set<String> {
+    static func sigTokens(_ s: String) -> Set<String> { Set(sigSequence(s)) }
+
+    /// Palavras significativas EM ORDEM — a ordem decide "mesma raiz"
+    /// (prefixo), o conjunto sozinho não ("Web Application Security" está
+    /// contido em "Grokking Web Application Security", outro livro).
+    static func sigSequence(_ s: String) -> [String] {
         let stop: Set<String> = ["the", "a", "an", "and", "or", "of", "to", "in",
-                                 "for", "with", "on", "by", "edition", "ed", "vol"]
-        var out = Set<String>()
-        for t in spellSymbols(s)
-            .folding(options: [.diacriticInsensitive, .caseInsensitive],
-                     locale: nil)
+                                 "for", "with", "on", "by", "edition", "ed", "vol",
+                                 // ordinal por extenso = marca de edição, não conteúdo
+                                 "first", "second", "third", "fourth", "fifth",
+                                 "sixth", "seventh", "eighth", "ninth", "tenth"]
+        return spellSymbols(s)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
             .split(whereSeparator: { !($0.isLetter || $0.isNumber) })
             .map(String.init)
-        where !stop.contains(t) && !t.allSatisfy(\.isNumber)
-            // ordinais de edição ("2nd", "3rd") não são conteúdo
-            && !["st", "nd", "rd", "th"].contains(t.drop(while: \.isNumber)) {
-            out.insert(t)
-        }
-        return out
+            .filter { t in
+                !stop.contains(t) && !t.allSatisfy(\.isNumber)
+                    // ordinais de edição ("2nd", "3rd") não são conteúdo
+                    && !["st", "nd", "rd", "th"].contains(String(t.drop(while: \.isNumber)))
+            }
     }
 
     /// O título buscado casa com o resultado? Prefixo normalizado sozinho é
@@ -497,9 +557,20 @@ extension LibraryDatabase {
         // Jaccard ("C++ and Algorithmic Thinking" x "C# and …")
         let langs: Set<String> = ["c", "cplusplus", "csharp", "fsharp", "dotnet"]
         guard q.intersection(langs) == c.intersection(langs) else { return false }
-        let sameRoot = cand.hasPrefix(wanted) || wanted.hasPrefix(cand)
-            || c.isSubset(of: q) || q.isSubset(of: c)
+        // mesma raiz = um é PREFIXO do outro (catálogo acrescentou subtítulo
+        // no fim). Contido sem ser prefixo — palavra a mais no começo/meio —
+        // é outro livro: "Web Application Security" x "Grokking Web
+        // Application Security"; "Python Machine Learning" x "Practical
+        // Machine Learning with R and Python". Antes subset bastava.
+        let qs = sigSequence(query), cs = sigSequence(result)
+        let seqPrefix = cs.starts(with: qs) || qs.starts(with: cs)
+        let sameRoot = cand.hasPrefix(wanted) || wanted.hasPrefix(cand) || seqPrefix
         let extras = max(q.subtracting(c).count, c.subtracting(q).count)
+        // exceção medida em dado real: título LONGO (≥4 palavras) com UMA
+        // a mais/menos no meio é o mesmo livro — "(CKS)" na sigla,
+        // "Frontend (Web) Framework". Curto ou 2+ palavras: outro livro
+        if !sameRoot, q != c, q.isSubset(of: c) || c.isSubset(of: q),
+           !(extras <= 1 && min(q.count, c.count) >= 4) { return false }
         // direcao do excesso separa legítimo de ambíguo:
         //  - query é prefixo literal do resultado (slug curto de URL casa com
         //    qualquer título que comece igual): cap apertado
@@ -797,8 +868,13 @@ extension LibraryDatabase {
             // campos que faltam e desmarca — senão fica "resolvida" sem dados
             try d.execute(sql: """
                 UPDATE editions SET
-                  isbn13=COALESCE(NULLIF(isbn13,''),?),
-                  isbn10=COALESCE(NULLIF(isbn10,''),?),
+                  -- par de ISBN só INTEIRO e de uma fonte: preencher cada
+                  -- metade separado juntava produtos diferentes (148 edições
+                  -- com ISBN-10 de uma edição e ISBN-13 de outra)
+                  isbn13=CASE WHEN COALESCE(isbn13,'')='' AND COALESCE(isbn10,'')=''
+                              THEN ? ELSE isbn13 END,
+                  isbn10=CASE WHEN COALESCE(isbn13,'')='' AND COALESCE(isbn10,'')=''
+                              THEN ? ELSE isbn10 END,
                   publisher=COALESCE(NULLIF(publisher,''),?),
                   pub_date=COALESCE(NULLIF(pub_date,''),?),
                   pages=COALESCE(pages,?),
@@ -1237,8 +1313,11 @@ extension LibraryDatabase {
                             arguments: [e.id]) else { return false }
                         try db.execute(sql: """
                             UPDATE editions SET
-                              isbn13=COALESCE(NULLIF(isbn13,''),?),
-                              isbn10=COALESCE(NULLIF(isbn10,''),?),
+                              -- par inteiro de uma fonte (ver enrichItemCore)
+                              isbn13=CASE WHEN COALESCE(isbn13,'')='' AND COALESCE(isbn10,'')=''
+                                          THEN ? ELSE isbn13 END,
+                              isbn10=CASE WHEN COALESCE(isbn13,'')='' AND COALESCE(isbn10,'')=''
+                                          THEN ? ELSE isbn10 END,
                               publisher=COALESCE(NULLIF(publisher,''),?),
                               pub_date=COALESCE(NULLIF(pub_date,''),?),
                               pages=COALESCE(pages,?),
@@ -2063,6 +2142,7 @@ public enum OpenLibrary {
         if let y = d0["first_publish_year"] as? Int { d.pubDate = String(y) }
         d.publishYears = (d0["publish_year"] as? [Int]) ?? []
         d.workISBNs = (d0["isbn"] as? [String]) ?? []
+        d.publishers = (d0["publisher"] as? [String]) ?? []
         d.pages = d0["number_of_pages_median"] as? Int
         d.place = (d0["publish_place"] as? [String])?.first
         d.language = (d0["language"] as? [String])?.first
