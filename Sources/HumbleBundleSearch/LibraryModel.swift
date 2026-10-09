@@ -229,6 +229,7 @@ final class LibraryModel {
                   let db = try? LibraryDatabase(path: url.path) else { return }
             self.db = db
             CoverStore.attach(db) // capas moram neste banco
+            SourceArchive.attach(db) // respostas das fontes tambem
         }
         purchases = (try? await db?.purchaseRows(sort: purchaseSort)) ?? []
         works = (try? await db?.workRows()) ?? []

@@ -93,7 +93,8 @@ public enum HumbleSync {
 
     /// `failed` conta orders que a API não devolveu — o chamador reporta
     /// sync parcial em vez de fingir sucesso completo.
-    public static func fetchOrders(cookie: String) async throws -> (orders: [Any], failed: Int) {
+    public static func fetchOrders(cookie: String, skip: Set<String> = [])
+        async throws -> (orders: [Any], failed: Int) {
         let (listData, listResp) = try await authedGet(
             "https://www.humblebundle.com/api/v1/user/order?all_tpkds=true&ajax=true",
             cookie: cookie)
@@ -109,7 +110,7 @@ public enum HumbleSync {
             // e ["ABC123",…] — so dict deixava o sync passar com 0 orders
             let key = (entry as? [String: Any])?["gamekey"] as? String
                 ?? entry as? String
-            guard let key,
+            guard let key, !skip.contains(key),
                   let safe = key.addingPercentEncoding(
                       withAllowedCharacters: .alphanumerics)
             else { continue }
@@ -162,12 +163,32 @@ extension LibraryDatabase {
     /// Sync ao vivo — M2/M3: busca orders e passa pelo mesmo pipeline idempotente.
     @discardableResult
     public func syncHumble(cookie: String) async throws -> ImportResult {
-        let (orders, failed) = try await HumbleSync.fetchOrders(cookie: cookie)
+        // incremental: pedido ja baixado nos ultimos 30 dias nao e
+        // rebaixado (antes: os 62 pedidos TODO DIA, pedido antigo nao muda)
+        let known = try recentlySyncedKeys()
+        let (orders, failed) = try await HumbleSync.fetchOrders(cookie: cookie,
+                                                               skip: known)
+        var notes: [String] = []
+        if failed > 0 { notes.append("\(failed) orders falharam na API") }
+        if !known.isEmpty { notes.append("\(known.count) pedidos já atualizados, não rebaixados") }
         var r = try importOrders(orders, source: "humble-sync",
-                                 notes: failed > 0
-                                    ? "\(failed) orders falharam na API" : nil)
+                                 notes: notes.isEmpty ? nil : notes.joined(separator: "; "))
         r.ordersFailed += failed // soma com falhas de decode do import
         return r
+    }
+
+    /// Gamekeys do Humble com payload gravado ha menos de `days` dias —
+    /// o sync pula esses; cada pedido ainda e revisto 1x por mes
+    /// (o Humble pode acrescentar formato/arquivo a um pedido antigo).
+    func recentlySyncedKeys(days: Int = 30) throws -> Set<String> {
+        try db.read { d in
+            Set(try String.fetchAll(d, sql: """
+                SELECT p.remote_key FROM purchases p
+                JOIN stores s ON s.id = p.store_id
+                WHERE s.name = 'humble' AND p.remote_payload IS NOT NULL
+                  AND p.synced_at >= datetime('now', ?)
+                """, arguments: ["-\(days) days"]))
+        }
     }
 
     public enum SyncAuthError: Error { case noSession }

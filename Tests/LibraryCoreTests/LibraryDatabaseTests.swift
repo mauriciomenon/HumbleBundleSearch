@@ -1786,3 +1786,55 @@ import Testing
     """#
     #expect(AppleBooks.parse(Data(json.utf8), title: "SQL Pocket Guide") == nil)
 }
+
+/// Arquivo das respostas: chave sem credencial, so texto, validade,
+/// 404 lembrado — e o RateGate responde do arquivo SEM rede (host
+/// .invalid nao resolve: se fosse a rede, o teste falharia).
+@Test func sourceArchiveServesWithoutNetwork() async throws {
+    let path = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-arch-\(UUID().uuidString).sqlite").path
+    defer { for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + s) } }
+    let lib = try LibraryDatabase(path: path)
+    SourceArchive.attach(lib)
+    defer { SourceArchive.attach(queue: nil) }
+
+    let u = URL(string: "https://books.example.invalid/v1?q=isbn:1&key=SECRET")!
+    #expect(SourceArchive.key(u) == "https://books.example.invalid/v1?q=isbn:1")
+    #expect(SourceArchive.isText(Data(" {\"a\":1}".utf8)))
+    #expect(!SourceArchive.isText(Data([0xFF, 0xD8, 0xFF]))) // jpeg
+
+    let body = Data(#"{"title":"X"}"#.utf8)
+    SourceArchive.store(u, status: 200, body: body)
+    let (d, r) = try await RateGate.shared.data(from: u)
+    #expect(d == body && r.statusCode == 200)
+
+    let gone = URL(string: "https://books.example.invalid/missing")!
+    SourceArchive.store(gone, status: 404, body: Data())
+    await #expect(throws: RateGate.HTTPStatus.self) {
+        _ = try await RateGate.shared.data(from: gone)
+    }
+    // vencido nao serve: 200 vale 180 dias
+    let old = Date().addingTimeInterval(-200 * 86400)
+    SourceArchive.store(u, status: 200, body: body, now: old)
+    #expect(SourceArchive.lookup(u) == nil)
+    // imagem nao e arquivada
+    let img = URL(string: "https://books.example.invalid/c.jpg")!
+    SourceArchive.store(img, status: 200, body: Data([0xFF, 0xD8, 0xFF]))
+    #expect(SourceArchive.lookup(img) == nil)
+}
+
+/// Sync incremental: so pula pedido do Humble com payload gravado ha
+/// menos de 30 dias; antigo (revisao mensal) e sem payload voltam.
+@Test func recentlySyncedKeysSkipsOnlyFreshHumbleOrders() async throws {
+    let lib = try LibraryDatabase()
+    let h = try await lib.upsertStore(name: "humble")
+    _ = try await lib.upsertPurchase(Purchase(storeId: h, remoteKey: "fresh", title: "A",
+                                              remotePayload: "{}"))
+    _ = try await lib.upsertPurchase(Purchase(storeId: h, remoteKey: "old", title: "B",
+                                              remotePayload: "{}"))
+    _ = try await lib.upsertPurchase(Purchase(storeId: h, remoteKey: "nopayload", title: "C"))
+    try await lib.db.write { d in
+        try d.execute(sql: "UPDATE purchases SET synced_at = datetime('now','-40 days') WHERE remote_key='old'")
+    }
+    #expect(try await lib.recentlySyncedKeys() == ["fresh"])
+}

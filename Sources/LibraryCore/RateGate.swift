@@ -31,6 +31,8 @@ public actor RateGate {
     private var blockedUntil: [String: Date] = [:]
     private var calls: [String: Int] = [:]
     private var refusals: [String: Int] = [:]
+    /// respostas servidas pelo SourceArchive, sem rede
+    private var cacheHits: [String: Int] = [:]
 
     init(store: URL?) {
         self.store = store
@@ -69,7 +71,17 @@ public actor RateGate {
     /// GET pelo portão. 200 → dados; 429/403/503 → bloqueia o host e
     /// lança `Blocked`; outro status → `HTTPStatus`.
     public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard let host = request.url?.host else { throw URLError(.badURL) }
+        guard let url = request.url, let host = url.host else { throw URLError(.badURL) }
+        // resposta ja arquivada e valida: sem rede, sem fila, sem bloqueio
+        // (o host barrado nao impede reler o que ja foi buscado)
+        let isGET = (request.httpMethod ?? "GET") == "GET"
+        if isGET, let hit = SourceArchive.lookup(url) {
+            cacheHits[host, default: 0] += 1
+            if hit.status != 200 { throw HTTPStatus(code: hit.status) }
+            let resp = HTTPURLResponse(url: url, statusCode: 200,
+                                       httpVersion: nil, headerFields: nil)!
+            return (hit.body, resp)
+        }
         let now = Date()
         if let until = blockedUntil[host], until > now {
             refusals[host, default: 0] += 1
@@ -97,6 +109,7 @@ public actor RateGate {
         }
         let (data, resp) = try await URLSession.shared.data(for: request)
         guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if isGET { SourceArchive.store(url, status: http.statusCode, body: data) }
         switch http.statusCode {
         case 200:
             return (data, http)
@@ -124,10 +137,12 @@ public actor RateGate {
     /// "openlibrary.org 120 chamadas, www.googleapis.com bloqueado…" —
     /// vai pro log no fim de cada passada: volume visível, não silencioso.
     public func summary() -> String {
-        let hosts = Set(calls.keys).union(refusals.keys).union(blockedUntil.keys).sorted()
+        let hosts = Set(calls.keys).union(refusals.keys).union(cacheHits.keys)
+            .union(blockedUntil.keys).sorted()
         return hosts.map { h in
             var s = "\(h) \(calls[h] ?? 0) chamadas"
             if let r = refusals[h], r > 0 { s += ", \(r) recusadas sem rede" }
+            if let c = cacheHits[h], c > 0 { s += ", \(c) do arquivo (sem rede)" }
             if isBlocked(h) { s += ", BLOQUEADO até \(blockedUntil[h]!)" }
             return s
         }.joined(separator: "; ")

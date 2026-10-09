@@ -188,6 +188,17 @@ enum Schema {
                 WHERE json_extract(extras,'$.upgrade_tried') IS NOT NULL
                 """)
         }
+        // respostas cruas das fontes externas (SourceArchive) — reprocessar
+        // com regra nova sem voltar a rede
+        m.registerMigration("v6-source-archive") { db in
+            try db.create(table: "source_records") { t in
+                t.primaryKey("key", .text)
+                t.column("host", .text).notNull()
+                t.column("status", .integer).notNull()
+                t.column("body", .blob).notNull()
+                t.column("fetched_at", .datetime).notNull()
+            }
+        }
         return m
     }()
 }
