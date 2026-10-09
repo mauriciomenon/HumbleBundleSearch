@@ -455,13 +455,7 @@ public actor LibraryDatabase {
                           WHERE wa.work_id = ed.work_id) AS authors,
                        COALESCE(ed.publisher,
                                 json_extract(i.extras,'$.payee')) AS publisher,
-                       CASE WHEN ed.id IS NULL
-                            OR json_extract(ed.extras,'$.skeleton') = 1
-                            OR (COALESCE(wk.description,'') = ''
-                                AND COALESCE(
-                                    json_extract(ed.extras,'$.desc'),0) = 0
-                                AND COALESCE(NULLIF(ed.isbn13,''),
-                                    NULLIF(ed.isbn10,'')) IS NOT NULL)
+                       CASE WHEN \(Self.pendingSQL(item: "i", edition: "ed", work: "wk"))
                             THEN 1 ELSE 0 END AS needs_enrich
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
@@ -518,14 +512,7 @@ public actor LibraryDatabase {
                 args.append(store)
             }
             if pendingOnly {
-                conds.append("""
-                    (i.edition_id IS NULL
-                     OR json_extract(ed.extras,'$.skeleton') = 1
-                     OR (COALESCE(wk.description,'') = ''
-                         AND COALESCE(json_extract(ed.extras,'$.desc'),0) = 0
-                         AND COALESCE(NULLIF(ed.isbn13,''),
-                             NULLIF(ed.isbn10,'')) IS NOT NULL))
-                    """)
+                conds.append(Self.pendingSQL(item: "i", edition: "ed", work: "wk"))
             }
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
             sql += " GROUP BY i.id"
@@ -575,15 +562,43 @@ public actor LibraryDatabase {
                 SELECT i.id FROM items i
                 LEFT JOIN editions e ON e.id = i.edition_id
                 LEFT JOIN works w ON w.id = e.work_id
-                WHERE i.edition_id IS NULL
-                   OR json_extract(e.extras,'$.skeleton') = 1
-                   OR (COALESCE(w.description,'') = ''
-                       AND COALESCE(json_extract(e.extras,'$.desc'),0) = 0
-                       AND COALESCE(NULLIF(e.isbn13,''),
-                           NULLIF(e.isbn10,'')) IS NOT NULL)
+                WHERE \(Self.pendingSQL(item: "i", edition: "e", work: "w"))
                 ORDER BY i.id
                 """)
         }
+    }
+
+    /// Formatos que fazem de um item um LIVRO (ebook ou audiobook).
+    static let bookFormats = "'pdf','epub','epub3','mobi','azw','azw3','kf8',"
+        + "'prc','cbz','cbr','mp3','m4b','flac','audiobook','mobi_zip'"
+
+    /// Item e livro: tem arquivo em formato de livro, ou nao veio do Humble
+    /// (livro manual/fisico nao tem arquivo). Item do Humble so com
+    /// instalador/zip (jogo) ou sem arquivo nenhum (oferta, assinatura)
+    /// NAO e livro — nao entra na fila nem e "enriquecido" com livro alheio.
+    static func isBookSQL(item i: String) -> String {
+        """
+        (EXISTS (SELECT 1 FROM downloads bk WHERE bk.item_id = \(i).id
+                 AND lower(bk.format) IN (\(bookFormats)))
+         OR NOT EXISTS (SELECT 1 FROM purchases bp
+                        JOIN stores bs ON bs.id = bp.store_id
+                        WHERE bp.id = \(i).purchase_id AND bs.name = 'humble'))
+        """
+    }
+
+    /// UMA definicao de "pendente de metadados" — antes copiada em tres
+    /// lugares (contador, selo da lista, filtro) e facil de divergir.
+    /// Sem edicao, esqueletica, ou com ISBN mas sem sinopse nem tentativa.
+    static func pendingSQL(item i: String, edition e: String, work w: String) -> String {
+        """
+        (\(isBookSQL(item: i)) AND (
+            \(i).edition_id IS NULL
+            OR json_extract(\(e).extras,'$.skeleton') = 1
+            OR (COALESCE(\(w).description,'') = ''
+                AND COALESCE(json_extract(\(e).extras,'$.desc'),0) = 0
+                AND COALESCE(NULLIF(\(e).isbn13,''),
+                    NULLIF(\(e).isbn10,'')) IS NOT NULL)))
+        """
     }
 
     /// Itens cuja edição enriquecida não passaria no `titleMatches` de hoje

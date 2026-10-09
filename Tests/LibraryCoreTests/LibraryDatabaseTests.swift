@@ -280,6 +280,8 @@ import Testing
     let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
     var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
     item.id = try await lib.upsertItem(item)
+    // livro do Humble sempre tem arquivo — sem ele vira "nao e livro"
+    _ = try await lib.upsertDownload(Download(itemId: item.id!, format: "pdf"))
     var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567897"
     try await lib.apply(d, to: item)
 
@@ -1033,8 +1035,11 @@ import Testing
     let extras = #"{"url":"https://www.packtpub.com/product/Thing-Book/9781836208419","payee":"Packt"}"#
     let i1 = try await lib.upsertItem(Item(purchaseId: p1, remoteName: "Thing Book",
                                            machineName: "x", extras: extras))
-    _ = try await lib.upsertItem(Item(purchaseId: p2, remoteName: "Thing Book",
-                                      machineName: "y", extras: extras))
+    let i2 = try await lib.upsertItem(Item(purchaseId: p2, remoteName: "Thing Book",
+                                           machineName: "y", extras: extras))
+    for id in [i1, i2] { // livros do Humble tem arquivo
+        _ = try await lib.upsertDownload(Download(itemId: id, format: "pdf"))
+    }
 
     // sem match externo, o payload basta pra obra+edição (dedup entre bundles)
     #expect(try await lib.createSkeletalEditions() == 1)
@@ -1360,6 +1365,9 @@ import Testing
                    machineName: "b")
     good.id = try await lib.upsertItem(good)
     bad.id = try await lib.upsertItem(bad)
+    for id in [good.id!, bad.id!] { // livros do Humble tem arquivo
+        _ = try await lib.upsertDownload(Download(itemId: id, format: "epub"))
+    }
     var dg = EditionDraft(); dg.title = "Think Java"
     var db = EditionDraft()
     db.title = "A functional approach to African communication systems"
@@ -1703,4 +1711,21 @@ import Testing
     let rows = try await lib.workRows()
     #expect(rows.first { $0.title.hasPrefix("DuckDB") }?.authors == "Wei-Meng Lee")
     #expect(rows.first { $0.title.hasPrefix("Linux") }?.authors ?? "" == "")
+}
+
+/// Jogo (so instalador) e oferta (sem arquivo) do Humble nao sao livros:
+/// fora da fila de pendentes. Livro manual sem arquivo continua livro.
+@Test func nonBooksAreNotPending() async throws {
+    let lib = try LibraryDatabase()
+    let humble = try await lib.upsertStore(name: "humble")
+    let other = try await lib.upsertStore(name: "fisico")
+    let p = try await lib.upsertPurchase(Purchase(storeId: humble, remoteKey: "k", title: "B"))
+    let q = try await lib.upsertPurchase(Purchase(storeId: other, remoteKey: "m", title: "M"))
+    let game = try await lib.upsertItem(Item(purchaseId: p, remoteName: "BeamNG.drive", machineName: "g"))
+    _ = try await lib.upsertDownload(Download(itemId: game, format: "installer"))
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Suscription Offer", machineName: "o"))
+    let book = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Real Book", machineName: "b"))
+    _ = try await lib.upsertDownload(Download(itemId: book, format: "pdf"))
+    let manual = try await lib.upsertItem(Item(purchaseId: q, remoteName: "Paper Book", machineName: "x"))
+    #expect(Set(try await lib.pendingItemIds()) == [book, manual])
 }

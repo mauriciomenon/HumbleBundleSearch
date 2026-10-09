@@ -10,7 +10,14 @@ import Foundation
 /// "Metadados pendentes") vão pra cá.
 public enum Log {
     public static let url: URL = {
-        FileManager.default.homeDirectoryForCurrentUser
+        // testes (swift test) gravavam no log REAL do usuario — linhas de
+        // "enrich" falsas confundiam o diagnostico. Runner de teste → tmp
+        let runner = ProcessInfo.processInfo.processName
+        if runner == "xctest" || runner.hasPrefix("swiftpm-testing") {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("HumbleBundleSearch-tests.log")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/HumbleBundleSearch.log")
     }()
     private static let maxBytes = 1 << 20 // 1 MB

@@ -1264,6 +1264,9 @@ extension LibraryDatabase {
                     WHERE e.id > ?
                       AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 1
                       AND COALESCE(json_extract(e.extras,'$.upgrade_tried'),'') < ?
+                      -- jogo/oferta nao e livro: buscar "livro" pra ele
+                      -- so podia trazer metadado de outra coisa
+                      AND \(Self.isBookSQL(item: "i"))
                     ORDER BY e.id LIMIT ?
                     """, arguments: [after, retryAfter, limit])
                 .map { r in
