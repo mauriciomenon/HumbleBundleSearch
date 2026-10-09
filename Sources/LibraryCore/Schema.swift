@@ -179,6 +179,15 @@ enum Schema {
                                   WHERE c.edition_id = e.id)
                 """)
         }
+        // fonte nova na cadeia (Apple Books): esqueletos tentados so com
+        // Google sem cota + OpenLibrary ganham nova tentativa ja, em vez de
+        // esperar os 30 dias da marca upgrade_tried
+        m.registerMigration("v5-retry-skeletons-new-source") { db in
+            try db.execute(sql: """
+                UPDATE editions SET extras = json_remove(extras,'$.upgrade_tried')
+                WHERE json_extract(extras,'$.upgrade_tried') IS NOT NULL
+                """)
+        }
         return m
     }()
 }

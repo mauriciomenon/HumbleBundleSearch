@@ -951,8 +951,8 @@ extension LibraryDatabase {
         _ = try await upgradeSkeletalEditions()
         progress?("Sinopses e sumários por ISBN…")
         let meta = try await metaPass(.combined, isbnFetch: MetadataSources.byISBN, olFetch: OpenLibrary.fetch)
-        progress?("Autores faltantes por ISBN…")
-        _ = try await fillMissingAuthors()
+        progress?("Autores e sinopses faltantes…")
+        _ = try await fillMissingWorkData()
         progress?("Páginas das editoras…")
         _ = try await publisherPass()
         // capa do proprio livro: offline, antes do download remoto
@@ -1344,6 +1344,14 @@ extension LibraryDatabase {
                                 DO UPDATE SET position=excluded.position
                                 """, arguments: [workId, aid, i])
                         }
+                        // a sinopse vinha no mesmo resultado e era jogada
+                        // fora — so preenche se a obra nao tem nenhuma
+                        if let desc = d.description, !desc.isEmpty {
+                            try db.execute(sql: """
+                                UPDATE works SET description = ?
+                                WHERE id = ? AND COALESCE(description,'') = ''
+                                """, arguments: [desc, workId])
+                        }
                         return true
                     }
                     if did {
@@ -1452,65 +1460,75 @@ extension LibraryDatabase {
         }
     }
 
-    /// Obras SEM autor (com ou sem ISBN): ISBN pela cadeia de ISBN, senao
-    /// titulo pela cadeia de titulo (Google → OpenLibrary → Apple Books).
-    /// Autor so entra se o titulo do resultado bate com a obra — fonte
-    /// errada nao doa autor de outro livro. Aproveita o mesmo resultado
-    /// pra sinopse vazia. So acrescenta; nada existente e alterado.
-    /// Obra sem resultado so e re-tentada apos 30 dias (marca no extras).
+    /// Obras com autor OU sinopse faltando (com ou sem ISBN): ISBN pela
+    /// cadeia de ISBN, senao titulo pela cadeia de titulo (Google →
+    /// OpenLibrary → Apple Books). Resultado so vale se o titulo bate com
+    /// a obra — fonte errada nao doa dado de outro livro. Preenche SO o
+    /// que falta (autor de obra sem autor, sinopse vazia); nada existente
+    /// e alterado. Obra sem ganho so e re-tentada apos 30 dias.
     @discardableResult
-    public func fillMissingAuthors(
-        limit: Int = 300,
+    public func fillMissingWorkData(
+        limit: Int = 800,
         isbnFetch: @Sendable (String) async throws -> EditionDraft?
             = MetadataSources.byISBN,
         titleFetch: @Sendable (String) async throws -> EditionDraft?
             = MetadataSources.byTitle
     ) async throws -> Int {
+        struct W { var wid: Int64; var title: String; var isbn: String?
+                   var needAuthor: Bool; var needDesc: Bool }
         let retryAfter = Date().addingTimeInterval(-30 * 86400)
             .formatted(.iso8601.year().month().day())
-        let rows: [(wid: Int64, title: String, isbn: String?)] =
-            try await db.read { d in
-                try Row.fetchAll(d, sql: """
-                    SELECT w.id AS wid, w.title AS title,
-                           MIN(COALESCE(NULLIF(e.isbn13,''), e.isbn10)) AS isbn
-                    FROM works w
-                    JOIN editions e ON e.work_id = w.id
-                    JOIN items i ON i.edition_id = e.id
-                    WHERE NOT EXISTS (SELECT 1 FROM work_authors wa
-                                      WHERE wa.work_id = w.id)
-                      AND \(Self.isBookSQL(item: "i"))
-                      AND COALESCE(json_extract(w.extras,'$.authors_tried'),'') < ?
-                    GROUP BY w.id LIMIT ?
-                    """, arguments: [retryAfter, limit])
-                .map { ($0["wid"], $0["title"], $0["isbn"]) }
-            }
+        let rows: [W] = try await db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT w.id AS wid, w.title AS title,
+                       MIN(COALESCE(NULLIF(e.isbn13,''), e.isbn10)) AS isbn,
+                       NOT EXISTS (SELECT 1 FROM work_authors wa
+                                   WHERE wa.work_id = w.id) AS needAuthor,
+                       COALESCE(w.description,'') = '' AS needDesc
+                FROM works w
+                JOIN editions e ON e.work_id = w.id
+                JOIN items i ON i.edition_id = e.id
+                WHERE (NOT EXISTS (SELECT 1 FROM work_authors wa
+                                   WHERE wa.work_id = w.id)
+                       OR COALESCE(w.description,'') = '')
+                  AND \(Self.isBookSQL(item: "i"))
+                  AND COALESCE(json_extract(w.extras,'$.fill_tried'),'') < ?
+                GROUP BY w.id ORDER BY w.id LIMIT ?
+                """, arguments: [retryAfter, limit])
+            .map { W(wid: $0["wid"], title: $0["title"], isbn: $0["isbn"],
+                     needAuthor: $0["needAuthor"], needDesc: $0["needDesc"]) }
+        }
         let today = Date().formatted(.iso8601.year().month().day())
         var filled = 0
         for r in rows {
             if Task.isCancelled { break }
-            var draft: EditionDraft?
-            if let isbn = r.isbn, let d = try? await isbnFetch(isbn),
-               !d.authors.isEmpty, let t = d.title, Self.titleMatches(r.title, t) {
-                draft = d
-            } else if let d = try? await titleFetch(r.title),
-                      !d.authors.isEmpty, let t = d.title,
-                      Self.titleMatches(r.title, t) {
-                draft = d
+            // resultado util = titulo bate E traz algo que falta
+            func useful(_ d: EditionDraft?) -> EditionDraft? {
+                guard let d, let t = d.title, Self.titleMatches(r.title, t)
+                else { return nil }
+                let hasAuthor = r.needAuthor && !d.authors.isEmpty
+                let hasDesc = r.needDesc && !(d.description ?? "").isEmpty
+                return hasAuthor || hasDesc ? d : nil
             }
+            var draft: EditionDraft?
+            if let isbn = r.isbn { draft = useful(try? await isbnFetch(isbn)) }
+            if draft == nil { draft = useful(try? await titleFetch(r.title)) }
             guard let draft else {
                 try await db.write { d in
                     try d.execute(sql: """
                         UPDATE works SET extras = json_set(COALESCE(extras,'{}'),
-                            '$.authors_tried', ?) WHERE id = ?
+                            '$.fill_tried', ?) WHERE id = ?
                         """, arguments: [today, r.wid])
                 }
                 continue
             }
-            for (i, name) in draft.authors.enumerated() {
-                let a = try upsertAuthor(name: name)
-                try linkWorkAuthor(workId: r.wid, authorId: a, position: i)
+            if r.needAuthor {
+                for (i, name) in draft.authors.enumerated() {
+                    let a = try upsertAuthor(name: name)
+                    try linkWorkAuthor(workId: r.wid, authorId: a, position: i)
+                }
             }
-            if let desc = draft.description, !desc.isEmpty {
+            if r.needDesc, let desc = draft.description, !desc.isEmpty {
                 try await db.write { d in
                     try d.execute(sql: """
                         UPDATE works SET description = ?
@@ -1521,7 +1539,7 @@ extension LibraryDatabase {
             filled += 1
         }
         if filled > 0 { try rebuildFTS() }
-        Log.write("enrich", "autores: \(filled)/\(rows.count) obras preenchidas")
+        Log.write("enrich", "autor/sinopse: \(filled)/\(rows.count) obras preenchidas")
         return filled
     }
 

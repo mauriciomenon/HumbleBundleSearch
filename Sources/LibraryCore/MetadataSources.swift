@@ -71,10 +71,23 @@ public enum AppleBooks {
         return parse(data, title: title)
     }
 
-    /// Primeiro resultado cujo titulo bate; separado pra teste sem rede.
+    /// Resultado cujo titulo bate; separado pra teste sem rede. Dois
+    /// resultados que batem com AUTORES diferentes = livros homonimos
+    /// ("SQL Pocket Guide" da O'Reilly x autopublicado) e o Apple nao
+    /// devolve editora pra desempatar: nao chuta, devolve nil.
     static func parse(_ data: Data, title: String) -> EditionDraft? {
+        let matches = drafts(data, title: title)
+        let authorSets = Set(matches.map {
+            $0.authors.map { $0.lowercased() }.sorted().joined(separator: ";")
+        })
+        guard authorSets.count == 1 else { return nil }
+        return matches.first
+    }
+
+    static func drafts(_ data: Data, title: String) -> [EditionDraft] {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let results = obj["results"] as? [[String: Any]] else { return nil }
+              let results = obj["results"] as? [[String: Any]] else { return [] }
+        var out: [EditionDraft] = []
         for r in results {
             guard let name = r["trackName"] as? String else { continue }
             // Apple junta "Titulo: Subtitulo" no trackName; as outras
@@ -101,9 +114,9 @@ public enum AppleBooks {
             // artwork vem em 100px; o CDN entrega qualquer tamanho no path
             d.cover = (r["artworkUrl100"] as? String)?
                 .replacingOccurrences(of: "100x100bb", with: "600x600bb")
-            return d
+            out.append(d)
         }
-        return nil
+        return out
     }
 
     /// "Laura Bell, Michael Brunton-Spall & Jim Bird" → 3 autores.

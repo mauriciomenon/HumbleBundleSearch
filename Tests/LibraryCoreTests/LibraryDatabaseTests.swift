@@ -1687,7 +1687,7 @@ import Testing
 
 /// Autor: ISBN primeiro, depois titulo; so grava quando o titulo do
 /// resultado bate. Fonte errada nao doa autor; sinopse vazia aproveitada.
-@Test func fillMissingAuthorsRequiresTitleMatch() async throws {
+@Test func fillMissingWorkDataRequiresTitleMatch() async throws {
     let lib = try LibraryDatabase()
     let s = try await lib.upsertStore(name: "humble")
     let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
@@ -1699,7 +1699,7 @@ import Testing
         var d = EditionDraft(); d.title = name; d.isbn13 = isbn
         try await lib.apply(d, to: item)
     }
-    let n = try await lib.fillMissingAuthors(isbnFetch: { isbn in
+    let n = try await lib.fillMissingWorkData(isbnFetch: { isbn in
         var d = EditionDraft()
         if isbn == "9781098159689" {
             d.title = "DuckDB: Up and Running"; d.authors = ["Wei-Meng Lee"]
@@ -1754,4 +1754,35 @@ import Testing
     #expect(d.cover == "https://is1.mzstatic.com/a/600x600bb.jpg")
     #expect(d.categories == ["Security"])
     #expect(AppleBooks.parse(Data(json.utf8), title: "Linux Basics for Hackers") == nil)
+}
+
+/// Obra com autor mas sem sinopse: so a sinopse entra, autor nao muda.
+@Test func fillMissingWorkDataFillsOnlyMissingDescription() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var item = Item(purchaseId: p, remoteName: "Dive into Data Science", machineName: "d")
+    item.id = try await lib.upsertItem(item)
+    _ = try await lib.upsertDownload(Download(itemId: item.id!, format: "epub"))
+    var d = EditionDraft(); d.title = "Dive into Data Science"; d.authors = ["Bradford Tuckfield"]
+    try await lib.apply(d, to: item)
+    let n = try await lib.fillMissingWorkData(isbnFetch: { _ in nil }, titleFetch: { _ in
+        var r = EditionDraft(); r.title = "Dive into Data Science"
+        r.authors = ["Someone Else"]; r.description = "Data science with Python."
+        return r
+    })
+    #expect(n == 1)
+    let w = try #require(try await lib.workRows().first)
+    #expect(w.authors == "Bradford Tuckfield")
+    let info = try #require(try await lib.editionInfo(itemId: item.id!))
+    #expect(info.description == "Data science with Python.")
+}
+
+/// Apple com dois livros homonimos de autores diferentes: nao chuta.
+@Test func appleBooksRejectsAmbiguousHomonyms() {
+    let json = #"""
+    {"results":[{"trackName":"SQL Pocket Guide","artistName":"Katie Ball"},
+                {"trackName":"SQL Pocket Guide","artistName":"Alice Zhao"}]}
+    """#
+    #expect(AppleBooks.parse(Data(json.utf8), title: "SQL Pocket Guide") == nil)
 }
