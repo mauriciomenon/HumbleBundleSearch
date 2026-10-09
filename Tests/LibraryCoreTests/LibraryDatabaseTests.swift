@@ -1890,3 +1890,43 @@ import Testing
     let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
     #expect(files.count == 7)
 }
+
+/// Disco externo desplugado nao e "arquivo sumido".
+@Test func localFileStatusSeparatesOfflineVolumeFromMissing() {
+    let mounted: Set<String> = ["/Volumes/SSD", "/Users/m/a.pdf"]
+    let ex: (String) -> Bool = { mounted.contains($0) }
+    #expect(LocalFileStatus.of("/Users/m/a.pdf", exists: ex) == .present)
+    #expect(LocalFileStatus.of("/Volumes/Menon1TBSSD/Livros/x.pdf", exists: ex)
+            == .volumeOffline("Menon1TBSSD"))
+    #expect(LocalFileStatus.of("/Volumes/SSD/gone.pdf", exists: ex) == .missing)
+    #expect(LocalFileStatus.of("/Users/m/gone.pdf", exists: ex) == .missing)
+}
+
+/// Offline/todas barradas = Unreachable (nao "nao achei"); uma fonte que
+/// responde vazio ou 404 = nao achei. Unreachable nao marca "tentado".
+@Test func unreachableIsNotNotFound() async throws {
+    struct Down: Error {}
+    let down: MetadataSources.Source = { _ in throw Down() }
+    let empty: MetadataSources.Source = { _ in nil }
+    let gone: MetadataSources.Source = { _ in throw RateGate.HTTPStatus(code: 404) }
+    await #expect(throws: MetadataSources.Unreachable.self) {
+        _ = try await MetadataSources.first([("a", down), ("b", down)], "x") { _ in true }
+    }
+    #expect(try await MetadataSources.first([("a", down), ("b", empty)], "x") { _ in true } == nil)
+    #expect(try await MetadataSources.first([("a", gone)], "x") { _ in true } == nil)
+
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var item = Item(purchaseId: p, remoteName: "Offline Book", machineName: "o")
+    item.id = try await lib.upsertItem(item)
+    _ = try await lib.upsertDownload(Download(itemId: item.id!, format: "pdf"))
+    var d = EditionDraft(); d.title = "Offline Book"
+    try await lib.apply(d, to: item)
+    _ = try await lib.fillMissingWorkData(isbnFetch: { _ in nil },
+                                          titleFetch: { _ in throw MetadataSources.Unreachable() })
+    let tried = try await lib.db.read { db in
+        try String.fetchOne(db, sql: "SELECT json_extract(extras,'$.fill_tried') FROM works")
+    }
+    #expect(tried == nil) // offline nao trava o livro por 30 dias
+}

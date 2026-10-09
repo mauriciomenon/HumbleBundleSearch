@@ -29,25 +29,40 @@ public enum MetadataSources {
         ("openlibrary", { try await OpenLibrary.searchISBN($0) }),
     ]
 
-    public static func byTitle(_ title: String) async -> EditionDraft? {
-        await first(titleChain, title) { d in
+    /// NENHUMA fonte respondeu (sem internet, todas barradas): nao e "livro
+    /// nao encontrado". Quem marca "ja tentei" NAO pode marcar nesse caso —
+    /// senao uma rodada offline trava centenas de livros por 30 dias.
+    public struct Unreachable: Error {}
+
+    public static func byTitle(_ title: String) async throws -> EditionDraft? {
+        try await first(titleChain, title) { d in
             d.title.map { LibraryDatabase.titleMatches(title, $0) } ?? false
         }
     }
 
     /// O ISBN ja e a garantia de identidade (cada fonte confere o ISBN).
-    public static func byISBN(_ isbn: String) async -> EditionDraft? {
-        await first(isbnChain, isbn) { _ in true }
+    public static func byISBN(_ isbn: String) async throws -> EditionDraft? {
+        try await first(isbnChain, isbn) { _ in true }
     }
 
-    /// Primeira fonte que responde algo aceitavel. Cancelamento para tudo;
-    /// qualquer outro erro so passa a vez.
+    /// Primeira fonte que responde algo aceitavel. Erro de uma fonte so
+    /// passa a vez; se TODAS falharam sem responder, lanca `Unreachable`.
     static func first(_ chain: [(name: String, fetch: Source)], _ query: String,
-                      accept: (EditionDraft) -> Bool) async -> EditionDraft? {
+                      accept: (EditionDraft) -> Bool) async throws -> EditionDraft? {
+        var answered = false
         for source in chain {
             if Task.isCancelled { return nil }
-            if let d = try? await source.fetch(query), accept(d) { return d }
+            do {
+                let d = try await source.fetch(query)
+                answered = true
+                if let d, accept(d) { return d }
+            } catch let e as RateGate.HTTPStatus where e.code == 404 || e.code == 410 {
+                answered = true // "nao existe" e resposta
+            } catch {
+                continue // bloqueio, rede, quota: proxima fonte
+            }
         }
+        if !answered { throw Unreachable() }
         return nil
     }
 }

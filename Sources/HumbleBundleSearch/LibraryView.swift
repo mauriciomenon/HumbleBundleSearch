@@ -1338,7 +1338,24 @@ struct ItemDetailContent: View {
                         ForEach(downloads) { dl in
                             HStack {
                                 FormatChip(format: dl.format)
-                                if let path = dl.localPath {
+                                if let path = dl.localPath,
+                                   case .volumeOffline(let vol) = LocalFileStatus.of(path) {
+                                    // disco externo desplugado: o arquivo existe,
+                                    // so nao da pra abrir agora — nao e "sumiu"
+                                    Label("disco “\(vol)” desconectado",
+                                          systemImage: "externaldrive.badge.xmark")
+                                        .font(uiStyle(.caption))
+                                        .foregroundStyle(.secondary)
+                                        .help("Conecte o disco para abrir: \(path)")
+                                } else if let path = dl.localPath,
+                                          LocalFileStatus.of(path) == .missing {
+                                    Label("arquivo não encontrado",
+                                          systemImage: "questionmark.folder")
+                                        .font(uiStyle(.caption))
+                                        .foregroundStyle(.orange)
+                                        .help("Movido ou apagado: \(path). Use "
+                                              + "\"Vincular arquivos\" para achar de novo.")
+                                } else if let path = dl.localPath {
                                     Image(systemName: "internaldrive")
                                         .foregroundStyle(Palette.accent)
                                         .help("No disco: \(path)")

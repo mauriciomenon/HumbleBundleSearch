@@ -1260,26 +1260,32 @@ extension LibraryDatabase {
             if eds.isEmpty { break }
             for e in eds {
                 if Task.isCancelled { break }
-                // fonte barrada: para — cada esqueleto seria marcado como
-                // "tentado" sem ter sido, e ficaria 30 dias sem chance
-                if await RateGate.shared.isBlocked("openlibrary.org") { return upgraded }
                 cursor = max(cursor, e.id)
                 var draft: EditionDraft?
+                // nenhuma fonte respondeu (offline/todas barradas): nao
+                // marca "tentado" — senao ficaria 30 dias sem chance
+                var unreachable = false
                 if let isbn = e.isbn, !isbn.isEmpty {
                     // ISBN do esqueleto vem da URL da Humble — que erra
                     // (Docker Workshop no lugar de Azure): confere o livro
-                    draft = (try? await isbnFetch(isbn)).flatMap {
-                        Self.isSameBook($0, as: e.item) ? $0 : nil
-                    }
+                    do {
+                        draft = try await isbnFetch(isbn).flatMap {
+                            Self.isSameBook($0, as: e.item) ? $0 : nil
+                        }
+                    } catch is MetadataSources.Unreachable { unreachable = true
+                    } catch {}
                 }
                 if draft == nil {
                     for q in Self.searchVariants(e.item.remoteName) {
-                        if let d = (try? await fetch(q)).flatMap({
-                            Self.fitEdition($0, to: e.item)
-                        }) { draft = d; break }
+                        do {
+                            if let d = try await fetch(q).flatMap({
+                                Self.fitEdition($0, to: e.item)
+                            }) { draft = d; break }
+                        } catch is MetadataSources.Unreachable { unreachable = true
+                        } catch {}
                     }
                 }
-                if await RateGate.shared.isBlocked("openlibrary.org") { return upgraded }
+                if draft == nil && unreachable { continue }
                 try await db.write { d in
                     try d.execute(sql: """
                         UPDATE editions SET extras = json_set(
@@ -1511,8 +1517,19 @@ extension LibraryDatabase {
                 return hasAuthor || hasDesc ? d : nil
             }
             var draft: EditionDraft?
-            if let isbn = r.isbn { draft = useful(try? await isbnFetch(isbn)) }
-            if draft == nil { draft = useful(try? await titleFetch(r.title)) }
+            var unreachable = false
+            if let isbn = r.isbn {
+                do { draft = useful(try await isbnFetch(isbn)) }
+                catch is MetadataSources.Unreachable { unreachable = true }
+                catch {}
+            }
+            if draft == nil {
+                do { draft = useful(try await titleFetch(r.title)) }
+                catch is MetadataSources.Unreachable { unreachable = true }
+                catch {}
+            }
+            // ninguem respondeu: nao e "nao achei" — tenta na proxima rodada
+            if draft == nil && unreachable { continue }
             guard let draft else {
                 try await db.write { d in
                     try d.execute(sql: """

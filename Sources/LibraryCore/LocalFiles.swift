@@ -242,3 +242,26 @@ public enum SearchFolders {
         UserDefaults.standard.set(all.filter { $0 != path }, forKey: key)
     }
 }
+
+/// Estado de um arquivo vinculado. Separa "disco externo desconectado"
+/// (o arquivo existe, so nao esta acessivel agora — nada a fazer alem de
+/// plugar) de "arquivo sumiu" (movido/apagado — precisa re-vincular).
+/// Antes os dois viravam o mesmo botao "Abrir" que falhava calado.
+public enum LocalFileStatus: Equatable, Sendable {
+    case present
+    case volumeOffline(String)   // nome do volume em /Volumes
+    case missing
+
+    public static func of(_ path: String,
+                          exists: (String) -> Bool = {
+                              FileManager.default.fileExists(atPath: $0)
+                          }) -> LocalFileStatus {
+        if exists(path) { return .present }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        if parts.count >= 2, parts[0] == "Volumes" {
+            let root = "/Volumes/\(parts[1])"
+            if !exists(root) { return .volumeOffline(String(parts[1])) }
+        }
+        return .missing
+    }
+}
