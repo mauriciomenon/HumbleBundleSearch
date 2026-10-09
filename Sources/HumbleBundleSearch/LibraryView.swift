@@ -92,6 +92,7 @@ struct LibraryView: View {
     @State private var deleteConfirm: PurchaseRow?
     // 0 = padrão atual; ±1/±2 = um passo de Dynamic Type por vez
     @AppStorage("uiFontSize") private var fontStep = 0
+    @AppStorage("appTheme") private var appTheme = AppTheme.padrao.rawValue
     // fração persistida da janela/área (0 = ideal de fábrica). Fração
     // e não pixel: largura absoluta salva num monitor não cabe em
     // outro — a proporção escala com a janela
@@ -291,6 +292,12 @@ struct LibraryView: View {
                     }
                     Divider()
                     Menu("Tamanho da fonte") { FontSizeMenuItems() }
+                    // tema so existia em Ajustes (⌘,) — ninguem achava
+                    Picker("Tema", selection: $appTheme) {
+                        ForEach(AppTheme.allCases) { t in
+                            Text(t.name).tag(t.rawValue)
+                        }
+                    }
                     Button("Restaurar proporção de colunas") {
                         colGen += 1 // invalida writes agendados
                         colArmed = false
@@ -493,6 +500,16 @@ struct LibraryView: View {
     private func midMin(_ w: CGFloat) -> CGFloat { min(420, max(200, w * 0.30)) }
     private func detMin(_ w: CGFloat) -> CGFloat { min(380, max(180, w * 0.24)) }
 
+    /// Icone no accent, texto na cor do sistema: texto no accent ficava
+    /// ilegivel sobre o realce azul da linha selecionada.
+    private func sideLabel(_ title: String, _ icon: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: icon).foregroundStyle(Palette.accent)
+        }
+    }
+
     private func sidebar(winW: CGFloat) -> some View {
         // Troca de seção/bundle limpa seleções do meio — senão um item
         // selecionado antes continua ganhando do detalhe do bundle.
@@ -513,19 +530,15 @@ struct LibraryView: View {
             Section {
                 // monocromático no accent do tema — rótulo azul/índigo/
                 // rosa competia com a identidade laranja da biblioteca
-                Label("Todos os livros", systemImage: "books.vertical.fill")
-                    .foregroundStyle(Palette.accent)
+                sideLabel("Todos os livros", "books.vertical.fill")
                     .badge(model.stats?.totalItems ?? model.items.count)
                     .tag(SidebarSel.all)
-                Label("Obras (dedup)", systemImage: "square.on.square")
-                    .foregroundStyle(Palette.accent)
+                sideLabel("Obras (dedup)", "square.on.square")
                     .badge(model.stats?.totalWorks ?? model.works.count)
                     .tag(SidebarSel.works)
-                Label("Estatísticas", systemImage: "chart.bar.fill")
-                    .foregroundStyle(Palette.accent)
+                sideLabel("Estatísticas", "chart.bar.fill")
                     .tag(SidebarSel.stats)
-                Label("Comparar bundle", systemImage: "checkmark.rectangle.stack.fill")
-                    .foregroundStyle(Palette.accent)
+                sideLabel("Comparar bundle", "checkmark.rectangle.stack.fill")
                     .tag(SidebarSel.compare)
             } header: {
                 Text("Biblioteca")

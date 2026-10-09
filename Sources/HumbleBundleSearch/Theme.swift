@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 import LibraryCore
 
 /// Tema = cor de destaque. Fundo/superfície/texto seguem claro/escuro
@@ -24,20 +25,27 @@ enum AppTheme: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Accent canônico de cada paleta.
+    /// Accent canônico de cada paleta, com tom próprio pra claro e escuro:
+    /// o tom de fundo escuro (laranja do sistema, amarelo gruvbox…) ficava
+    /// lavado e ilegível sobre fundo branco. Claro usa a variante "light"
+    /// oficial da paleta quando existe (gruvbox light, Alucard, Tokyo Day).
     var accent: Color {
-        switch self {
-        case .padrao: .orange
-        case .dracula: Color(hex: 0xBD93F9)      // purple
-        case .gruvbox: Color(hex: 0xFABD2F)      // yellow
-        case .everforest: Color(hex: 0xA7C080)   // green
-        case .xp: Color(hex: 0x0054E3)           // Luna blue
-        case .paper: Color(hex: 0x005F87)        // PaperColor blue
-        case .mint: Color(hex: 0x3EB489)         // mint green
-        case .tokyoNight: Color(hex: 0x7AA2F7)   // blue
-        case .monokai: Color(hex: 0xF92672)      // pink
-        case .dark: Color(hex: 0x0A84FF)         // system dark blue
+        let (light, dark): (UInt32, UInt32) = switch self {
+        case .padrao: (0xC2410C, 0xFF9F0A)      // laranja queimado / system
+        case .dracula: (0x644AC9, 0xBD93F9)     // purple
+        case .gruvbox: (0xB57614, 0xFABD2F)     // yellow
+        case .everforest: (0x8DA101, 0xA7C080)  // green
+        case .xp: (0x0054E3, 0x3D8BFF)          // Luna blue
+        case .paper: (0x005F87, 0x5FAFD7)       // PaperColor blue
+        case .mint: (0x2A8C68, 0x3EB489)        // mint green
+        case .tokyoNight: (0x2E7DE9, 0x7AA2F7)  // blue
+        case .monokai: (0xD0105C, 0xF92672)     // pink
+        case .dark: (0x007AFF, 0x0A84FF)        // system blue
         }
+        return Color(nsColor: NSColor(name: nil) { ap in
+            let isDark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return NSColor(Color(hex: isDark ? dark : light))
+        })
     }
 
     /// Tema ativo — persistido em `appTheme` (Ajustes).
@@ -64,19 +72,6 @@ enum Palette {
     /// Lido a cada eval de view — a raiz observa @AppStorage("appTheme"),
     /// então trocar o tema re-renderiza a árvore inteira com a cor nova.
     static var accent: Color { AppTheme.current.accent }
-
-    static func format(_ fmt: String) -> Color {
-        switch fmt.lowercased() {
-        case "pdf": .red
-        case "epub", "epub3": .green
-        case "mobi", "azw3", "kf8": .orange
-        case "cbz", "cbr": .purple
-        case "mp3", "m4b", "flac", "audiobook": .blue
-        case "mp4", "video", "zip", "mobi_zip": .teal
-        case "book", "work": .indigo
-        default: .secondary
-        }
-    }
 }
 
 /// Fator de escala da UI (menus "…"): ±15% por passo, persistido em
@@ -170,6 +165,44 @@ struct FontSizeMenuItems: View {
 /// Capa real via URL com BookBadge de fallback. O cache em disco
 /// (CoverStore, LibraryCore) é preenchido em massa pelo enrich; aqui só
 /// lemos — se faltar, baixa uma vez como fallback.
+/// Miniaturas de capa já reduzidas ao tamanho exibido. Antes cada badge
+/// de 34pt decodificava a capa inteira (PDF extraído = 900×1600, ~6 MB
+/// de bitmap) e relia o disco a cada re-init da view — picos de RAM ao
+/// rolar listas e abrir bundles. Cache limitado; o sistema esvazia sob
+/// pressão de memória.
+enum CoverThumbs {
+    nonisolated(unsafe) private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.totalCostLimit = 48 << 20 // bytes de bitmap
+        return c
+    }()
+
+    /// Lado maior em pixels: altura do badge × 2 (Retina).
+    static func maxPixels(_ size: CGFloat) -> Int { Int(size * 1.35 * 2) }
+
+    static func image(for url: URL, size: CGFloat) -> NSImage? {
+        let key = "\(maxPixels(size))|\(url.absoluteString)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let data = CoverStore.cached(url),
+              let img = downsample(data, size: size) else { return nil }
+        cache.setObject(img, forKey: key, cost: maxPixels(size) * maxPixels(size) * 3)
+        return img
+    }
+
+    /// Decodifica direto no tamanho final — o bitmap cheio nunca existe.
+    static func downsample(_ data: Data, size: CGFloat) -> NSImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceShouldCacheImmediately: true,
+                  kCGImageSourceThumbnailMaxPixelSize: maxPixels(size),
+              ] as CFDictionary)
+        else { return nil }
+        return NSImage(cgImage: cg, size: .zero)
+    }
+}
+
 struct CoverBadge: View {
     let cover: URL?
     let format: String
@@ -179,8 +212,9 @@ struct CoverBadge: View {
     init(cover: URL?, format: String, size: CGFloat = 34) {
         self.cover = cover; self.format = format; self.size = size
         // cache hit é síncrono — sem flash de fallback nem no ImageRenderer
-        _image = State(wrappedValue: cover
-            .flatMap(CoverStore.cached).flatMap { NSImage(data: $0) })
+        _image = State(wrappedValue: cover.flatMap {
+            CoverThumbs.image(for: $0, size: size)
+        })
     }
 
     var body: some View {
@@ -197,8 +231,8 @@ struct CoverBadge: View {
         .task(id: cover) {
             image = nil
             guard let cover else { return }
-            if let hit = CoverStore.cached(cover) {
-                image = NSImage(data: hit)
+            if let hit = CoverThumbs.image(for: cover, size: size) {
+                image = hit
                 return
             }
             // so https sai pela rede — file:// leria arquivo local e
@@ -207,7 +241,8 @@ struct CoverBadge: View {
                   // RateGate: rolar a lista disparava rajada de capas
                   let (data, _) = try? await RateGate.shared.data(from: cover),
                   data.count > 500,
-                  let ni = NSImage(data: data) else { return }
+                  let ni = CoverThumbs.downsample(data, size: size)
+            else { return }
             try? CoverStore.store(data, for: cover)
             image = ni
         }

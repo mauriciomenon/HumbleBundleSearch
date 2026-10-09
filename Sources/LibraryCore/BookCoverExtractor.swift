@@ -171,7 +171,10 @@ public enum BookCoverExtractor {
     /// ao firstImageIndex do MOBI header, offset 108). Sem EXTH, cai na
     /// heurística usual: a última imagem do arquivo é a capa.
     static func mobiCover(_ path: String) -> Data? {
-        guard let raw = FileManager.default.contents(atPath: path),
+        // mapeado: o MOBI inteiro (dezenas de MB) nao entra na RAM —
+        // so as paginas dos registros lidos sao carregadas do disco
+        guard let raw = try? Data(contentsOf: URL(filePath: path),
+                                  options: .alwaysMapped),
               raw.count > 78 else { return nil }
         func u16(_ d: Data, _ o: Int) -> Int {
             Int(d[o]) << 8 | Int(d[o + 1])

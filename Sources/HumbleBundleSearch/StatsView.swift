@@ -141,8 +141,8 @@ private struct CatBars: View {
     }
 }
 
-/// Barras de formatos de arquivo — cor por formato (semântica, não a
-/// lista monocromática), contagem no tooltip do hover.
+/// Barras de formatos de arquivo — monocromáticas no accent como os
+/// outros gráficos (vermelho/verde destoava do tema); contagem no hover.
 private struct FormatBars: View {
     let points: [StatPoint]
     var onSelect: (StatPoint) -> Void = { _ in }
@@ -154,7 +154,7 @@ private struct FormatBars: View {
                 let p = points[i]
                 BarMark(x: .value("Formato", p.label),
                         y: .value("Arquivos", p.value))
-                .foregroundStyle(barGrad(Palette.format(p.label)))
+                .foregroundStyle(barGrad(Palette.accent))
                 .cornerRadius(4)
                 .opacity(hover == nil || hover?.label == p.label ? 1 : 0.45)
                 .annotation(position: .top) {
