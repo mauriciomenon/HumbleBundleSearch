@@ -206,8 +206,10 @@ extension LibraryDatabase {
         for url in urls where url.scheme == "https"
             && !CoverStore.isCached(url) {
             if Task.isCancelled { break }
-            guard let (data, resp) = try? await URLSession.shared.data(from: url),
-                  (resp as? HTTPURLResponse)?.statusCode == 200,
+            // pelo RateGate: antes saía em rajada sem pausa — 287 capas do
+            // covers.openlibrary.org (limite ~100/5 min por IP) de uma vez.
+            // Host barrado recusa sem rede, o laço segue pros outros hosts
+            guard let (data, _) = try? await RateGate.shared.data(from: url),
                   // OL /b/isbn/ devolve JPEG em branco de 43B quando o ISBN
                   // não tem capa — abaixo de ~500B não é capa de verdade
                   data.count > 500 else { continue }

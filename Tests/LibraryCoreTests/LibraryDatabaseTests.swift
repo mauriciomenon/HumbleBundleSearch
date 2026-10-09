@@ -429,12 +429,12 @@ import Testing
     var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567897"
     try await lib.apply(d, to: item)
 
-    // falha transitória (sem registro/rede) → nada gravado, retenta depois
-    #expect(try await lib.enrichOpenLibrary { _ in nil } == 0)
+    // falha de REDE/bloqueio (erro) → nada marcado, retenta na próxima
+    #expect(try await lib.enrichOpenLibrary { _ in throw URLError(.timedOut) } == 0)
     final class Counter: @unchecked Sendable { var n = 0 }
     let calls = Counter()
     _ = try await lib.enrichOpenLibrary { _ in
-        calls.n += 1 // não estava marcada → chama de novo
+        calls.n += 1 // falha não marcou → chama de novo
         var o = OpenLibraryData(); o.place = "Lisboa"
         return o
     }
@@ -444,6 +444,23 @@ import Testing
     // marcada com dado → não re-busca
     _ = try await lib.enrichOpenLibrary { _ in
         Issue.record("edição já coberta não deve re-buscar")
+        return nil
+    }
+}
+
+/// Fonte RESPONDEU "não tenho registro" (nil) → não re-consulta por 30
+/// dias. Antes re-consultava em toda rodada: 841 chamadas/dia ao OL.
+@Test func noRecordAnswerIsNotRetriedEveryRun() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "A"))
+    var item = Item(purchaseId: p, remoteName: "Book", machineName: "x")
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft(); d.title = "Book"; d.isbn13 = "9781234567897"
+    try await lib.apply(d, to: item)
+    _ = try await lib.enrichOpenLibrary { _ in nil }
+    _ = try await lib.enrichOpenLibrary { _ in
+        Issue.record("respondeu 'sem registro' há pouco — não deve consultar de novo")
         return nil
     }
 }

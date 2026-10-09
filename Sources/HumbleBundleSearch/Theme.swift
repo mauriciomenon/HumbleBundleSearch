@@ -204,7 +204,8 @@ struct CoverBadge: View {
             // so https sai pela rede — file:// leria arquivo local e
             // http:// vaza em claro; book:// e custom:// nao sao remotos
             guard cover.scheme == "https",
-                  let (data, _) = try? await URLSession.shared.data(from: cover),
+                  // RateGate: rolar a lista disparava rajada de capas
+                  let (data, _) = try? await RateGate.shared.data(from: cover),
                   data.count > 500,
                   let ni = NSImage(data: data) else { return }
             try? CoverStore.store(data, for: cover)

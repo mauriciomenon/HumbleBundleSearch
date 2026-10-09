@@ -90,9 +90,8 @@ public enum BundleScraper {
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605.1.15 "
                      + "(KHTML, like Gecko) Version/18.0 Safari/605.1.15",
                      forHTTPHeaderField: "User-Agent")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200,
-              let html = String(data: data, encoding: .utf8)
+        let (data, _) = try await RateGate.shared.data(for: req)
+        guard let html = String(data: data, encoding: .utf8)
         else { throw ImportError.invalidExport }
         return BundlePage(entries: parse(html: html),
                           ended: isEndedPage(html: html),

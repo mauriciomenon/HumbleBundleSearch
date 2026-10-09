@@ -191,7 +191,9 @@ public enum GoogleBooks {
         if let key = apiKey {
             c.queryItems?.append(URLQueryItem(name: "key", value: key))
         }
-        let (data, _) = try await URLSession.shared.data(from: c.url!)
+        // pelo RateGate: antes o status era ignorado — 429 (cota zerada)
+        // virava "zero resultados" e o app seguia batendo em todo item
+        let (data, _) = try await RateGate.shared.data(from: c.url!)
         let resp = try JSONDecoder().decode(Response.self, from: data)
         for entry in resp.items ?? [] {
             guard let v = entry.volumeInfo, match(v) else { continue }
@@ -316,6 +318,14 @@ extension LibraryDatabase {
                         try apply(draft, to: item)
                         r.matched += 1
                     }
+                } catch is RateGate.Blocked {
+                    // última fonte (OL) barrada: o resto do lote só
+                    // receberia recusa — para e tenta na próxima rodada
+                    r.netErrors += 1
+                    let s = await RateGate.shared.summary()
+                    Log.write("enrich", "enrichMissing parou: \(s)")
+                    try rebuildFTS()
+                    return r
                 } catch {
                     if error is URLError || error is CancellationError {
                         r.netErrors += 1
@@ -323,7 +333,7 @@ extension LibraryDatabase {
                         r.failed += 1
                     }
                 }
-                try? await Task.sleep(for: .milliseconds(250)) // educado com a API
+                // espaçamento por host agora é do RateGate
             }
         }
         try rebuildFTS()
@@ -761,6 +771,26 @@ extension LibraryDatabase {
         // o item — aborta em vez de desfazer a correção manual
         let cur = try await db.read { try Item.fetchOne($0, key: itemId) }
         guard let cur, cur.editionId == item.editionId else { return false }
+        // NUNCA rebaixar: edição atual com ISBN e do MESMO livro não é
+        // trocada por resultado sem ISBN. apply() religa o item e o
+        // pruneOrphans APAGA a edição antiga (ISBN, sinopse, capa) — foi
+        // assim que um re-enrich com o Google sem cota destruiu 96 ISBNs.
+        // Ligação a OUTRO livro (C++ → C#) continua podendo ser trocada.
+        if let storedISBN, !storedISBN.isEmpty,
+           resolved.isbn13 == nil, resolved.isbn10 == nil,
+           let curTitle = try await db.read({ d in
+               try String.fetchOne(d, sql: """
+                   SELECT w.title FROM items i JOIN editions e ON e.id=i.edition_id
+                   JOIN works w ON w.id=e.work_id WHERE i.id=?
+                   """, arguments: [itemId])
+           }) {
+            var current = EditionDraft()
+            current.title = curTitle; current.isbn13 = storedISBN
+            if Self.isSameBook(current, as: item) {
+                Log.write("enrich", "item \(itemId): mantém edição com ISBN \(storedISBN) — resultado novo sem ISBN")
+                return await tryPublisherPage(itemId, pubFetch: pubFetch)
+            }
+        }
         try apply(resolved, to: item)
         try await db.write { d in
             // casou com a própria esquelética (mesmo ISBN)? preenche os
@@ -836,8 +866,9 @@ extension LibraryDatabase {
     }
 
     /// Pipeline completo: GB→OL por item, edições esqueléticas pro resto,
-    /// ISBNs retroativos, upgrade de esqueléticas, metadados por ISBN
-    /// (descrição + lugar + sumário num fetch só por edição), capas.
+    /// upgrade de esqueléticas, metadados por ISBN (descrição + lugar +
+    /// sumário num fetch só por edição), capas. Toda rede pelo RateGate;
+    /// esqueleto e metadado tentados no máximo 1× a cada 30 dias.
     /// `progress` (opcional) anuncia cada fase — a status bar mostra em
     /// que pé o pipeline está em vez de um spinner mudo por minutos.
     public func enrichAll(
@@ -850,8 +881,6 @@ extension LibraryDatabase {
         progress?("Criando edições esqueléticas…")
         _ = try createSkeletalEditions()
         _ = try await backfillItemIcons()
-        progress?("ISBNs retroativos…")
-        _ = try await backfillEditionISBNs()
         progress?("Atualizando edições esqueléticas…")
         _ = try await upgradeSkeletalEditions()
         progress?("Sinopses e sumários por ISBN…")
@@ -1119,34 +1148,66 @@ extension LibraryDatabase {
             return try await OpenLibrary.searchISBN(isbn)
         }
     ) async throws -> Int {
-        struct E: Sendable { var id: Int64; var title: String; var isbn: String? }
+        struct E: Sendable { var id: Int64; var title: String; var isbn: String?; var item: Item }
         var upgraded = 0
         var cursor: Int64 = 0
+        // Antes: TODOS os esqueletos re-tentados em TODA rodada diária
+        // (130 × GB+OL × variantes), e qualquer resultado aceito — inclusive
+        // relinkItems, que APAGA o esqueleto. Agora: 1 tentativa por
+        // esqueleto a cada 30 dias, resultado validado contra o item.
+        let retryAfter = Date().addingTimeInterval(-30 * 86400)
+            .formatted(.iso8601.year().month().day())
         while true {
             let after = cursor
             let eds = try await db.read { d in
                 try Row.fetchAll(d, sql: """
-                    SELECT e.id, w.title, COALESCE(e.isbn13, e.isbn10) AS isbn
+                    SELECT e.id, w.title, COALESCE(e.isbn13, e.isbn10) AS isbn,
+                           i.id AS iid, i.purchase_id, i.remote_name,
+                           i.machine_name, i.extras AS iextras
                     FROM editions e
                     JOIN works w ON w.id=e.work_id
+                    JOIN items i ON i.id = (SELECT MIN(id) FROM items
+                                            WHERE edition_id = e.id)
                     WHERE e.id > ?
                       AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 1
+                      AND COALESCE(json_extract(e.extras,'$.upgrade_tried'),'') < ?
                     ORDER BY e.id LIMIT ?
-                    """, arguments: [after, limit])
-                .map { E(id: $0["id"], title: $0["title"], isbn: $0["isbn"]) }
+                    """, arguments: [after, retryAfter, limit])
+                .map { r in
+                    var it = Item(purchaseId: r["purchase_id"], remoteName: r["remote_name"],
+                                  machineName: r["machine_name"], extras: r["iextras"])
+                    it.id = r["iid"]
+                    return E(id: r["id"], title: r["title"], isbn: r["isbn"], item: it)
+                }
             }
             if eds.isEmpty { break }
             for e in eds {
                 if Task.isCancelled { break }
+                // fonte barrada: para — cada esqueleto seria marcado como
+                // "tentado" sem ter sido, e ficaria 30 dias sem chance
+                if await RateGate.shared.isBlocked("openlibrary.org") { return upgraded }
                 cursor = max(cursor, e.id)
                 var draft: EditionDraft?
                 if let isbn = e.isbn, !isbn.isEmpty {
-                    draft = try? await isbnFetch(isbn)
+                    // ISBN do esqueleto vem da URL da Humble — que erra
+                    // (Docker Workshop no lugar de Azure): confere o livro
+                    draft = (try? await isbnFetch(isbn)).flatMap {
+                        Self.isSameBook($0, as: e.item) ? $0 : nil
+                    }
                 }
                 if draft == nil {
-                    for q in Self.searchVariants(e.title) {
-                        if let d = try? await fetch(q) { draft = d; break }
+                    for q in Self.searchVariants(e.item.remoteName) {
+                        if let d = (try? await fetch(q)).flatMap({
+                            Self.fitEdition($0, to: e.item)
+                        }) { draft = d; break }
                     }
+                }
+                if await RateGate.shared.isBlocked("openlibrary.org") { return upgraded }
+                try await db.write { d in
+                    try d.execute(sql: """
+                        UPDATE editions SET extras = json_set(
+                            COALESCE(extras,'{}'),'$.upgrade_tried',?) WHERE id=?
+                        """, arguments: [Date().formatted(.iso8601.year().month().day()), e.id])
                 }
                 if var d = draft {
                     // este caminho nao passa pelo apply() — normaliza aqui
@@ -1215,82 +1276,6 @@ extension LibraryDatabase {
             }
         }
         return upgraded
-    }
-
-    /// Edições casadas antes do fields= no OL ficaram sem ISBN — re-busca por
-    /// título e preenche o que falta (isbn, editora, data, páginas, lugar).
-    /// Marca extras.isbn_tried pra não re-tentar quem não tem no OL. Re-rodável.
-    @discardableResult
-    public func backfillEditionISBNs(
-        limit: Int = 50,
-        fetch: @Sendable (String) async throws -> EditionDraft? = OpenLibrary.search
-    ) async throws -> Int {
-        struct E: Sendable { var id: Int64; var title: String }
-        var updated = 0
-        var cursor: Int64 = 0
-        while true {
-            let after = cursor
-            let eds = try await db.read { d in
-                try Row.fetchAll(d, sql: """
-                    SELECT e.id, w.title FROM editions e JOIN works w ON w.id=e.work_id
-                    WHERE e.id > ?
-                      AND COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) IS NULL
-                      AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.isbn_tried'),0) = 0
-                    ORDER BY e.id LIMIT ?
-                    """, arguments: [after, limit])
-                .map { E(id: $0["id"], title: $0["title"]) }
-            }
-            if eds.isEmpty { break }
-            for e in eds {
-                if Task.isCancelled { break }
-                cursor = max(cursor, e.id)
-                if var normDraft = try? await fetch(e.title) {
-                    // idem upgradeSkeletalEditions: grava direto via SQL,
-                    // sem o normalize do apply()
-                    normDraft.normalizeISBNs()
-                    let d = normDraft // let: db.write abaixo captura o draft
-                    // ISBN novo pode colidir com edição existente → funde
-                    if let dup = try editionIdByISBN(isbn13: d.isbn13,
-                                                           isbn10: d.isbn10),
-                       dup != e.id {
-                        try relinkItems(fromEdition: e.id, to: dup)
-                        try mergeEditionData(dup, cover: d.cover, toc: d.toc,
-                                             place: d.place,
-                                             categories: d.categories,
-                                             sourceId: d.sourceId,
-                                             source: d.source)
-                    } else {
-                        try await db.write { db in
-                            try db.execute(sql: """
-                                UPDATE editions SET
-                                  isbn13=COALESCE(NULLIF(isbn13,''),?),
-                                  isbn10=COALESCE(NULLIF(isbn10,''),?),
-                                  publisher=COALESCE(NULLIF(publisher,''),?),
-                                  pub_date=COALESCE(NULLIF(pub_date,''),?),
-                                  pages=COALESCE(pages,?),
-                                  place=COALESCE(NULLIF(place,''),?)
-                                WHERE id=?
-                                """, arguments: [d.isbn13, d.isbn10, d.publisher,
-                                               d.pubDate, d.pages, d.place, e.id])
-                        }
-                        try mergeEditionData(e.id, cover: d.cover, toc: d.toc,
-                                             place: d.place,
-                                             categories: d.categories,
-                                             sourceId: d.sourceId,
-                                             source: d.source)
-                    }
-                    updated += 1
-                }
-                try await db.write { d in
-                    try d.execute(sql: """
-                        UPDATE editions SET extras =
-                          json_set(COALESCE(extras,'{}'),'$.isbn_tried',1) WHERE id=?
-                        """, arguments: [e.id])
-                }
-                try? await Task.sleep(for: .milliseconds(300))
-            }
-        }
-        return updated
     }
 
     func apply(_ d: EditionDraft, to item: Item, kind: String = "digital") throws {
@@ -1623,7 +1608,12 @@ extension LibraryDatabase {
         var mSid: String?
         var mSource: String?
         var d = prefetched
-        if d == nil, needDesc { d = try? await isbnFetch(isbn) }
+        // "a fonte RESPONDEU" (achou ou não) ≠ "falhou/bloqueada": só a
+        // primeira conta como tentativa — ver meta_tried no fim
+        var responded = prefetched != nil
+        if d == nil, needDesc {
+            do { d = try await isbnFetch(isbn); responded = true } catch {}
+        }
         if let d {
             mDesc = d.description
             mCats = d.categories
@@ -1633,8 +1623,11 @@ extension LibraryDatabase {
         var ol: OpenLibraryData?
         // OL search não traz sinopse/assuntos — o registro de edição
         // (/isbn/{isbn}.json) cobre; e é a MESMA chamada que traz lugar/toc
-        if (needDesc && ((mDesc?.isEmpty ?? true) || mCats.isEmpty)) || needOL,
-           let o = try? await olFetch(isbn) {
+        var olAnswer: OpenLibraryData??  // nil = não perguntou/falhou
+        if (needDesc && ((mDesc?.isEmpty ?? true) || mCats.isEmpty)) || needOL {
+            do { olAnswer = .some(try await olFetch(isbn)); responded = true } catch {}
+        }
+        if let o = olAnswer ?? nil {
             ol = o
             if mDesc?.isEmpty ?? true { mDesc = o.description }
             if mCats.isEmpty { mCats = o.subjects }
@@ -1709,6 +1702,19 @@ extension LibraryDatabase {
                     """, arguments: [pd, id])
             }
         }
+        // fonte respondeu (com ou sem dado): marca a data. Antes só "achou"
+        // marcava — edição que o OL não conhece era consultada de novo em
+        // TODA rodada diária, para sempre: 841 chamadas ao OL por rodada.
+        // metaPass pula quem foi tentado nos últimos 30 dias.
+        if responded {
+            let today = Date().formatted(.iso8601.year().month().day())
+            try await db.write { db in
+                try db.execute(sql: """
+                    UPDATE editions SET extras = json_set(
+                        COALESCE(extras,'{}'),'$.meta_tried',?) WHERE id=?
+                    """, arguments: [today, id])
+            }
+        }
         return (wroteDesc, olData != nil)
     }
 
@@ -1742,6 +1748,9 @@ extension LibraryDatabase {
         }
         var descN = 0, olN = 0
         var cursor: Int64 = 0
+        // tentada (fonte respondeu) nos últimos 30 dias → pula
+        let retryAfter = Date().addingTimeInterval(-30 * 86400)
+            .formatted(.iso8601.year().month().day())
         while true {
             let after = cursor
             let eds = try await db.read { d in
@@ -1755,9 +1764,10 @@ extension LibraryDatabase {
                     WHERE e.id > ?
                       AND COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) IS NOT NULL
                       AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 0
+                      AND COALESCE(json_extract(e.extras,'$.meta_tried'),'') < ?
                       AND (\(whereExtra))
                     ORDER BY e.id LIMIT ?
-                    """, arguments: [after, limit])
+                    """, arguments: [after, retryAfter, limit])
                 .map { E(id: $0["id"], workId: $0["work_id"],
                          isbn: $0["isbn"]!,
                          needDesc: $0["need_desc"], needOL: $0["need_ol"]) }
@@ -1765,6 +1775,8 @@ extension LibraryDatabase {
             if eds.isEmpty { break }
             for e in eds {
                 if Task.isCancelled { break }
+                // OL barrado: cada edição seria só uma recusa
+                if await RateGate.shared.isBlocked("openlibrary.org") { return (descN, olN) }
                 cursor = max(cursor, e.id)
                 let r = try await enrichOneEdition(
                     id: e.id, workId: e.workId, isbn: e.isbn,
@@ -1831,12 +1843,18 @@ public enum PublisherMeta {
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
         req.setValue("HumbleBundleSearch/1.0", forHTTPHeaderField: "User-Agent")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req)
-        else {
-            Log.write("publisher", "\(host): fetch falhou")
+        // pelo RateGate: 403/429 (Cloudflare) barra o HOST — antes cada
+        // item do lote voltava a bater na mesma editora que já recusou
+        let data: Data, resp: URLResponse, code: Int
+        do {
+            (data, resp) = try await RateGate.shared.data(for: req)
+            code = 200
+        } catch let e as RateGate.HTTPStatus {
+            (data, resp, code) = (Data(), URLResponse(), e.code)
+        } catch {
+            Log.write("publisher", "\(host): fetch falhou (\(error))")
             return Result()
         }
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         var r = Result()
         // só 404/410 são morte definitiva → pub_try imediato. 403
         // (Cloudflare/anti-bot) e 429 (rate limit) são transitórios —
@@ -2007,6 +2025,15 @@ public enum OpenLibrary {
         return nil
     }
 
+    /// GET pelo RateGate onde 404/410 = "não tem registro" (nil), como
+    /// antes. Bloqueio e erro de rede propagam — não são "não existe".
+    static func gatedOrNil(_ url: URL) async throws -> Data? {
+        do { return try await RateGate.shared.data(from: url).0 }
+        catch let e as RateGate.HTTPStatus where e.code == 404 || e.code == 410 {
+            return nil
+        }
+    }
+
     private static func searchDocs(param: String, value: String)
         async throws -> [[String: Any]]? {
         var c = URLComponents(string: "https://openlibrary.org/search.json")!
@@ -2018,7 +2045,7 @@ public enum OpenLibrary {
                 "key,title,subtitle,author_name,publisher,first_publish_year,publish_year,"
                 + "number_of_pages_median,publish_place,language,isbn,cover_i"),
         ]
-        let (data, _) = try await URLSession.shared.data(from: c.url!)
+        let (data, _) = try await RateGate.shared.data(from: c.url!)
         return (try JSONSerialization.jsonObject(with: data)
             as? [String: Any])?["docs"] as? [[String: Any]]
     }
@@ -2059,9 +2086,8 @@ public enum OpenLibrary {
     }
 
     public static func fetch(isbn: String) async throws -> OpenLibraryData? {
-        let (data, resp) = try await URLSession.shared.data(
-            from: URL(string: "https://openlibrary.org/isbn/\(isbn).json")!)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+        guard let data = try await gatedOrNil(
+            URL(string: "https://openlibrary.org/isbn/\(isbn).json")!),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
         var out = OpenLibraryData()
@@ -2100,9 +2126,8 @@ public enum OpenLibrary {
     /// /works/{key}.json — sinopse e assuntos vivem aqui quando o registro
     /// de edição vem pelado.
     private static func workData(_ key: String) async throws -> OpenLibraryData? {
-        let (data, resp) = try await URLSession.shared.data(
-            from: URL(string: "https://openlibrary.org\(key).json")!)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+        guard let data = try await gatedOrNil(
+            URL(string: "https://openlibrary.org\(key).json")!),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
         var out = OpenLibraryData()
