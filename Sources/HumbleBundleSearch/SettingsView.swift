@@ -14,6 +14,11 @@ struct SettingsView: View {
     @State private var cookie = ""
     @State private var saved = false
     @State private var agentOn = SyncAgent.installed
+    // mesmas chaves de AutomationPrefs (LibraryCore) — padrao true =
+    // comportamento historico enquanto o usuario nao mexe
+    @AppStorage("auto.readSafariSession") private var readSafari = true
+    @AppStorage("auto.fetchCoversOnDisplay") private var coversOnDisplay = true
+    @AppStorage("auto.enrichSurvivesQuit") private var enrichSurvives = true
     @State private var agentError: String?
     @State private var gbKey = ""
     @State private var gbKeySaved = false
@@ -72,7 +77,8 @@ struct SettingsView: View {
                 }
                 Text("Depois de capturada, a sessão fica num arquivo do app "
                      + "(0600) — sync diário não depende do Safari. "
-                     + "Se expirar, re-captura automática no próximo login Safari.")
+                     + "Se expirar, é recapturada do Safari só se “Ler a sessão "
+                     + "do Humble no Safari” estiver ligado (Automação, abaixo).")
                     .font(uiStyle(.caption)).foregroundStyle(.secondary)
             }
             Section("Google Books") {
@@ -103,8 +109,11 @@ struct SettingsView: View {
                      + "GOOGLE_BOOKS_API_KEY.")
                     .font(uiStyle(.caption)).foregroundStyle(.secondary)
             }
-            Section("Sincronização automática") {
-                Toggle("Sync + enriquecimento diários (09:00)", isOn: $agentOn)
+            // TUDO que roda sem clique explicito fica listado aqui, com
+            // chave de liga/desliga — nada automatico escondido
+            Section("Automação e privacidade") {
+                Toggle("Sync + enriquecimento diários (09:00, app fechado)",
+                       isOn: $agentOn)
                     .onChange(of: agentOn) { _, on in
                         do {
                             if on { try SyncAgent.install() }
@@ -118,9 +127,38 @@ struct SettingsView: View {
                 if let agentError {
                     Text(agentError).font(uiStyle(.caption)).foregroundStyle(.red)
                 }
-                Text("launchd roda o app em segundo plano: baixa compras novas "
-                     + "e cobre metadados pendentes. Log: \(SyncAgent.logURL.path)")
+                Text("Agente do macOS (launchd) abre o app em segundo plano "
+                     + "todo dia: baixa compras novas do Humble e busca "
+                     + "metadados só dos livros pendentes. Instalado em "
+                     + "\(SyncAgent.plistURL.path).")
                     .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                Toggle("Ler a sessão do Humble no Safari", isOn: $readSafari)
+                Text("Lê o cookie de login do Humble no arquivo de cookies do "
+                     + "Safari (só esse cookie) para sincronizar sem você colar "
+                     + "nada. Desligado: só a sessão colada acima.")
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                Toggle("Baixar capas que faltam ao exibir a lista",
+                       isOn: $coversOnDisplay)
+                Text("Se uma capa ainda não foi guardada, a lista a busca na "
+                     + "internet quando ela aparece na tela. Desligado: só "
+                     + "o Enriquecer baixa capas.")
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                Toggle("Continuar o enriquecimento com o app fechado",
+                       isOn: $enrichSurvives)
+                Text("O Enriquecer roda num processo separado. Ligado: fechar "
+                     + "o app não interrompe. Desligado: fechar o app encerra.")
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                HStack {
+                    Button("Mostrar logs no Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(
+                            [SyncAgent.logURL, Log.url])
+                    }
+                    Button("Mostrar dados no Finder") {
+                        if let u = try? LibraryDatabase.defaultURL() {
+                            NSWorkspace.shared.activateFileViewerSelecting([u])
+                        }
+                    }
+                }
             }
             Section("Pastas de busca de arquivos") {
                 if folders.isEmpty {
@@ -156,7 +194,10 @@ struct SettingsView: View {
             }
         }
         .padding()
-        .frame(width: 460)
+        // .grouped: linha inteira por controle e texto quebra — o estilo
+        // em colunas cortava rotulos e explicacoes com "…"
+        .formStyle(.grouped)
+        .frame(width: 600, height: 720)
         .onAppear {
             cookie = Keychain.get(account: "humble_session") ?? ""
             gbKey = Keychain.get(account: "google_books_key") ?? ""

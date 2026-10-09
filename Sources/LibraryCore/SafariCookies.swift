@@ -16,8 +16,11 @@ public enum SafariCookies {
     }
 
     /// Cookie de sessão do Humble lido do Safari — fonte primária do --sync.
+    /// Ponto unico de acesso: desligado em Ajustes, NENHUM caminho (sync,
+    /// renovacao apos 401, vinculo de arquivos, agente) le o Safari.
     public static func humbleSession() -> String? {
-        cookie(named: "_simpleauth_sess", domain: "humblebundle")
+        guard AutomationPrefs.readSafariSession else { return nil }
+        return cookie(named: "_simpleauth_sess", domain: "humblebundle")
     }
 
     public static func cookie(named name: String, domain: String,

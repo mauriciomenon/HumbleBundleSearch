@@ -177,6 +177,12 @@ enum CoverThumbs {
         return c
     }()
 
+    /// URLs que ja falharam nesta sessao (placeholder do OL, 404) — sem
+    /// isto cada aparicao da linha na tela refazia o download.
+    nonisolated(unsafe) private static var failedURLs = Set<URL>()
+    @MainActor static func failed(_ url: URL) -> Bool { failedURLs.contains(url) }
+    @MainActor static func markFailed(_ url: URL) { failedURLs.insert(url) }
+
     /// Lado maior em pixels: altura do badge × 2 (Retina).
     static func maxPixels(_ size: CGFloat) -> Int { Int(size * 1.35 * 2) }
 
@@ -236,13 +242,20 @@ struct CoverBadge: View {
                 return
             }
             // so https sai pela rede — file:// leria arquivo local e
-            // http:// vaza em claro; book:// e custom:// nao sao remotos
+            // http:// vaza em claro; book:// e custom:// nao sao remotos.
+            // Rede ao exibir e opcional (Ajustes) e uma URL que ja falhou
+            // nao e rebaixada a cada vez que a linha aparece na tela
             guard cover.scheme == "https",
-                  // RateGate: rolar a lista disparava rajada de capas
-                  let (data, _) = try? await RateGate.shared.data(from: cover),
-                  data.count > 500,
+                  AutomationPrefs.fetchCoversOnDisplay,
+                  !CoverThumbs.failed(cover) else { return }
+            // RateGate: rolar a lista disparava rajada de capas
+            guard let (data, _) = try? await RateGate.shared.data(from: cover),
+                  data.count > 500, // placeholder em branco do OpenLibrary
                   let ni = CoverThumbs.downsample(data, size: size)
-            else { return }
+            else {
+                if !Task.isCancelled { CoverThumbs.markFailed(cover) }
+                return
+            }
             try? CoverStore.store(data, for: cover)
             image = ni
         }

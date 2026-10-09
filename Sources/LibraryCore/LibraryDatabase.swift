@@ -184,8 +184,16 @@ public actor LibraryDatabase {
         // app e agente launchd abrem o mesmo arquivo — WAL + busy
         // timeout senao um escreve enquanto o outro le e vira BUSY
         var cfg = Configuration()
-        cfg.journalMode = .wal
         cfg.busyMode = .timeout(5)
+        // WAL ligado aqui, NAO via cfg.journalMode = .wal: o setup de WAL
+        // do GRDB forca synchronous=NORMAL depois deste hook, e NORMAL
+        // pode perder os ultimos commits numa queda de energia. FULL faz
+        // fsync a cada commit — custo irrelevante em escritas pequenas.
+        // Banco em memoria (testes) nao tem WAL: o pragma devolve "memory".
+        cfg.prepareDatabase { d in
+            try d.execute(sql: "PRAGMA journal_mode = WAL")
+            try d.execute(sql: "PRAGMA synchronous = FULL")
+        }
         db = try path.map { try DatabaseQueue(path: $0, configuration: cfg) }
             ?? DatabaseQueue(configuration: cfg)
         // backup antes de migrar: o db e o trabalho do usuario — uma
@@ -221,6 +229,11 @@ public actor LibraryDatabase {
             Log.write("db", "backup pre-migracao: \(bak.lastPathComponent)")
         }
         try Schema.migrator.migrate(db)
+    }
+
+    /// Valor de um PRAGMA na conexao real — testes de durabilidade.
+    func pragma(_ name: String) throws -> Int? {
+        try db.read { d in try Int.fetchOne(d, sql: "PRAGMA \(name)") }
     }
 
     public static func defaultURL() throws -> URL {

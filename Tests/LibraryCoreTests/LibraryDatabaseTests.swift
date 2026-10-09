@@ -1614,3 +1614,30 @@ import Testing
     // arquivo truncado / nao-mobi → nil, sem crash
     #expect(BookCoverExtractor.mobiCover("/etc/hosts") == nil)
 }
+
+/// Durabilidade: commit com fsync (synchronous=FULL = 2) — WAL+NORMAL
+/// podia perder os ultimos commits numa queda de energia.
+@Test func databaseCommitsAreFullySynced() async throws {
+    let path = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-sync-\(UUID().uuidString).sqlite").path
+    defer {
+        for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + s) }
+    }
+    let lib = try LibraryDatabase(path: path)
+    let mode = try await lib.pragma("synchronous")
+    #expect(mode == 2)
+    let fk = try await lib.pragma("foreign_keys")
+    #expect(fk == 1)
+}
+
+/// Automacao visivel: chave nunca gravada = comportamento historico
+/// (ligado); desligada, o Safari nao e lido por NENHUM caminho.
+@Test func automationPrefsDefaultOnAndSafariGate() {
+    let key = "auto.readSafariSession"
+    let saved = UserDefaults.standard.object(forKey: key)
+    defer { UserDefaults.standard.set(saved, forKey: key) }
+    UserDefaults.standard.removeObject(forKey: key)
+    #expect(AutomationPrefs.readSafariSession)
+    AutomationPrefs.readSafariSession = false
+    #expect(SafariCookies.humbleSession() == nil)
+}

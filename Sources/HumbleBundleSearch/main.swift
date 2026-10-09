@@ -83,6 +83,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return true
     }
+
+    /// Com "continuar enriquecendo com o app fechado" desligado, fechar o
+    /// app encerra o filho — nada roda em segundo plano sem o usuario
+    /// saber. Cada item ja commitado fica; o resto volta como pendente.
+    func applicationWillTerminate(_ notification: Notification) {
+        guard !AutomationPrefs.enrichSurvivesQuit,
+              let st = EnrichJob.read(), EnrichJob.alive(st.pid) else { return }
+        kill(st.pid, SIGTERM)
+        Log.write("enrich", "app fechado: enriquecimento pid \(st.pid) encerrado (Ajustes)")
+    }
 }
 
 @main

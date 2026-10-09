@@ -598,6 +598,8 @@ struct LibraryView: View {
                     .menuIndicator(.hidden)
                     .help("Histórico de sincronizações")
                 }
+                Divider()
+                AutomationFooter()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12).padding(.vertical, 6)
