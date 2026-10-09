@@ -181,8 +181,11 @@ public actor LibraryDatabase {
     // nonisolated: DatabaseQueue e Sendable e serializa sozinho — a UI
     // le capas por esta mesma conexao (CoverStore.attach)
     nonisolated let db: DatabaseQueue
+    /// Arquivo do banco (nil = memoria) — copias e snapshots ficam ao lado.
+    public nonisolated let path: String?
 
     public init(path: String? = nil) throws {
+        self.path = path
         // app e agente launchd abrem o mesmo arquivo — WAL + busy
         // timeout senao um escreve enquanto o outro le e vira BUSY
         var cfg = Configuration()

@@ -10,6 +10,11 @@ struct SettingsView: View {
     /// Avisa o model que uma sessão nova foi salva — o banner
     /// "Sem sessão" some na hora em vez de esperar o próximo sync.
     var onSessionSaved: (() -> Void)?
+    /// Copias diarias da biblioteca e a acao de restaurar uma delas.
+    var backups: (() -> [URL])?
+    var onRestore: ((URL) async -> Void)?
+    @State private var backupList: [URL] = []
+    @State private var restoreConfirm: URL?
     @State private var folders: [String] = []
     @State private var cookie = ""
     @State private var saved = false
@@ -160,6 +165,43 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section("Cópias de segurança") {
+                if backupList.isEmpty {
+                    Text("Nenhuma cópia ainda — a primeira é feita ao abrir o app.")
+                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                }
+                ForEach(backupList, id: \.self) { url in
+                    HStack {
+                        Image(systemName: "clock.arrow.circlepath")
+                        Text(url.deletingPathExtension().lastPathComponent
+                            .replacingOccurrences(of: "library-", with: ""))
+                        Spacer()
+                        Button("Restaurar…") { restoreConfirm = url }
+                    }
+                }
+                Text("Uma cópia por dia (as 7 mais recentes), feita ao abrir o "
+                     + "app e antes de cada enriquecimento. Todo enriquecimento "
+                     + "também é conferido ao final: se perder ou trocar dado "
+                     + "bom, é desfeito sozinho.")
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+            }
+            .confirmationDialog("Restaurar a biblioteca desta cópia?",
+                                isPresented: Binding(
+                                    get: { restoreConfirm != nil },
+                                    set: { if !$0 { restoreConfirm = nil } }),
+                                titleVisibility: .visible) {
+                Button("Restaurar", role: .destructive) {
+                    if let url = restoreConfirm {
+                        Task {
+                            await onRestore?(url)
+                            backupList = backups?() ?? []
+                        }
+                    }
+                }
+            } message: {
+                Text("Tudo volta como estava nesse dia. O estado atual é "
+                     + "guardado antes em antes-de-restaurar.sqlite.")
+            }
             Section("Pastas de busca de arquivos") {
                 if folders.isEmpty {
                     Text("Nenhuma pasta — arquivos remotos ficam sem "
@@ -202,6 +244,7 @@ struct SettingsView: View {
             cookie = Keychain.get(account: "humble_session") ?? ""
             gbKey = Keychain.get(account: "google_books_key") ?? ""
             SearchFolders.seedLegacy(localFolder)
+            backupList = backups?() ?? []
             folders = SearchFolders.all
         }
     }

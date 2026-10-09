@@ -1838,3 +1838,55 @@ import Testing
     }
     #expect(try await lib.recentlySyncedKeys() == ["fresh"])
 }
+
+/// Guarda: enriquecimento que perde ISBN e DESFEITO (banco volta ao
+/// snapshot); o que so acrescenta e mantido.
+@Test func guardedRunRevertsDamageAndKeepsAdditions() async throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-guard-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lib = try LibraryDatabase(path: dir.appendingPathComponent("lib.sqlite").path)
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var item = Item(purchaseId: p, remoteName: "Some Book", machineName: "m")
+    item.id = try await lib.upsertItem(item)
+    _ = try await lib.upsertDownload(Download(itemId: item.id!, format: "pdf"))
+    var d = EditionDraft(); d.title = "Some Book"; d.isbn13 = "9781593278557"
+    try await lib.apply(d, to: item)
+
+    // estraga: apaga o ISBN → guarda desfaz
+    let bad = try await lib.guarded(snapshotDir: dir) {
+        try await lib.db.write { try $0.execute(sql: "UPDATE editions SET isbn13=NULL, isbn10=NULL") }
+        return 1
+    }
+    #expect(bad.result == nil)
+    #expect(bad.damage.isbnLost == 1)
+    #expect(try await lib.editionInfo(itemId: item.id!)?.isbn13 == "9781593278557")
+
+    // so acrescenta: autor novo → mantido
+    let good = try await lib.guarded(snapshotDir: dir) {
+        try await lib.fillMissingWorkData(isbnFetch: { _ in
+            var r = EditionDraft(); r.title = "Some Book"; r.authors = ["A. Writer"]; return r
+        }, titleFetch: { _ in nil })
+    }
+    #expect(good.damage.isClean)
+    #expect(try await lib.workRows().first?.authors == "A. Writer")
+    // snapshot temporario some
+    #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("pre-enrich.sqlite").path))
+}
+
+/// Copia diaria: uma por dia, mantem as 7 mais recentes.
+@Test func dailyBackupOncePerDayKeepsSeven() async throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-bk-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lib = try LibraryDatabase()
+    for day in 0..<10 {
+        let when = Date(timeIntervalSince1970: 1_790_000_000 + Double(day) * 86400)
+        #expect(try await lib.dailyBackup(dir: dir, now: when) != nil)
+        #expect(try await lib.dailyBackup(dir: dir, now: when) == nil) // mesmo dia
+    }
+    let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+    #expect(files.count == 7)
+}

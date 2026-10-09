@@ -20,17 +20,30 @@ private final class ExitBox: @unchecked Sendable {
 private func runEnrichJob(_ db: LibraryDatabase) async throws -> Bool {
     guard let lockFd = EnrichJob.acquireLock() else { return false }
     defer { close(lockFd); EnrichJob.clear() }
-    EnrichJob.update("Iniciando…")
-    let (r, covers, ol, descs) = try await db.enrichAll { phase in
-        // cada fase vai pro status file — o app lê e mostra
-        EnrichJob.update(phase)
+    EnrichJob.update("Copiando a biblioteca (segurança)…")
+    let dir = db.path.map(LibraryDatabase.backupDir(for:))
+        ?? FileManager.default.temporaryDirectory
+    // copia do dia antes de mexer + guarda: se o enrich perder/trocar
+    // dado bom, o banco volta sozinho ao estado de antes
+    try? await db.dailyBackup(dir: dir)
+    let (out, damage) = try await db.guarded(snapshotDir: dir) {
+        try await db.enrichAll { phase in
+            // cada fase vai pro status file — o app lê e mostra
+            EnrichJob.update(phase)
+        }
     }
     let pend = (try? await db.pendingCount()) ?? -1
-    let summary = "\(r.matched)/\(r.checked) com metadados"
-        + (r.failed > 0 ? ", \(r.failed) falhas" : "")
-        + (r.netErrors > 0 ? ", \(r.netErrors) erros de rede" : "")
-        + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
-        + " · restam \(pend) pendentes"
+    let summary: String
+    if let (r, covers, ol, descs) = out {
+        summary = "\(r.matched)/\(r.checked) com metadados"
+            + (r.failed > 0 ? ", \(r.failed) falhas" : "")
+            + (r.netErrors > 0 ? ", \(r.netErrors) erros de rede" : "")
+            + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
+            + " · restam \(pend) pendentes"
+    } else {
+        summary = "DESFEITO pela proteção: o enriquecimento teria piorado "
+            + "dados (\(damage.summary)). A biblioteca voltou ao estado de antes."
+    }
     print("enrich: " + summary)
     // resumo efemero: result file pro box do app + log acima
     EnrichJob.finish(summary)
@@ -326,7 +339,8 @@ struct HumbleBundleSearchApp: App {
                 await model.linkConfiguredFolders()
             }, onSessionSaved: {
                 model.sessionExpired = false
-            })
+            }, backups: { model.backups() },
+               onRestore: { url in await model.restoreBackup(url) })
         }
     }
 

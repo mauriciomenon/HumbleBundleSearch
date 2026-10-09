@@ -204,6 +204,36 @@ final class LibraryModel {
         }
     }
 
+    /// Copias diarias disponiveis (mais recente primeiro).
+    func backups() -> [URL] {
+        guard let path = db?.path else { return [] }
+        let dir = LibraryDatabase.backupDir(for: path)
+        return ((try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("library-") }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    /// Volta a biblioteca a uma copia diaria. Antes de restaurar, guarda
+    /// o estado atual como copia "antes-de-restaurar" — desfazer o desfazer.
+    func restoreBackup(_ url: URL) async {
+        guard let db, let path = db.path else { return }
+        do {
+            let undo = LibraryDatabase.backupDir(for: path)
+                .appendingPathComponent("antes-de-restaurar.sqlite")
+            try await db.snapshot(to: undo)
+            try await db.restore(from: url)
+            Log.write("backup", "restaurado de \(url.lastPathComponent)")
+            await load()
+            alertTitle = "Cópia restaurada"
+            alertMessage = "Biblioteca voltou a \(url.lastPathComponent). "
+                + "O estado anterior ficou em antes-de-restaurar.sqlite."
+        } catch {
+            alertTitle = "Falha ao restaurar"
+            alertMessage = error.localizedDescription
+        }
+    }
+
     /// Navegacao programatica (Ver obra, Abrir minha copia, outras copias)
     /// limpa filtros — senao o alvo pode nao estar na lista filtrada e o
     /// detalhe abre em placeholder vazio.
@@ -230,6 +260,9 @@ final class LibraryModel {
             self.db = db
             CoverStore.attach(db) // capas moram neste banco
             SourceArchive.attach(db) // respostas das fontes tambem
+            // copia do dia (7 guardadas) — em segundo plano, nao trava a UI
+            let dir = LibraryDatabase.backupDir(for: url.path)
+            Task.detached { try? await db.dailyBackup(dir: dir) }
         }
         purchases = (try? await db?.purchaseRows(sort: purchaseSort)) ?? []
         works = (try? await db?.workRows()) ?? []
