@@ -130,6 +130,7 @@ struct LibraryView: View {
                 StatsView(stats: model.stats) { applyStatFilter($0) }
             } else if model.selection == .compare {
                 CompareView(model: model) { wid in
+                    pushBack()
                     model.clearFilters()
                     model.selection = .works
                     selectedWorks = [wid]
@@ -159,7 +160,10 @@ struct LibraryView: View {
                                     ? colMiddleFrac * area.size.width
                                     : area.size.width / 2,
                                 nonce: colResetID))
-                        detailColumn
+                        VStack(spacing: 0) {
+                            backBar
+                            detailColumn
+                        }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minWidth: detMin(area.size.width))
                             .layoutPriority(1)
@@ -177,6 +181,25 @@ struct LibraryView: View {
         }
         .background(Color.clear.preference(
             key: ColWidthKey.self, value: ["window": win.size.width]))
+        // UM campo de busca, sempre na toolbar. Antes cada lista tinha
+        // seu .searchable: trocar Todos<->Obras removia um e inseria
+        // outro com o mesmo identificador e o NSToolbar abortava o app
+        // (crash 2026-10-09); em Stats/Comparar/bundle nem havia busca.
+        .searchable(text: $model.searchText, placement: .toolbar,
+                    prompt: model.selection == .works
+                        ? "Buscar obras: título ou autor"
+                        : "Buscar na biblioteca: título, autor, editora, ISBN")
+        .onChange(of: model.searchText) { _, q in
+            // busca e global: digitar fora das listas leva pra Todos
+            switch model.selection {
+            case .all, .works: break
+            default:
+                guard !q.isEmpty else { break }
+                pushBack()
+                model.selection = .all
+                selectedItems = []; selectedWorks = []
+            }
+        }
         .task(id: model.filterKey) {
             await model.reloadItems()
         }
@@ -408,10 +431,42 @@ struct LibraryView: View {
         }
         }
     }
+    private func pushBack() {
+        model.pushBack(items: selectedItems, works: selectedWorks)
+    }
+
+    private func goBack() {
+        guard let s = model.popBack() else { return }
+        selectedItems = s.items
+        selectedWorks = s.works
+    }
+
+    /// Barra "‹ Voltar para X" no topo da coluna da direita — so aparece
+    /// depois de um salto (Ver obra, outra copia, stats, Comparar).
+    /// Fica no conteudo, nao na toolbar: item de toolbar condicional
+    /// e justamente o que derrubava o NSToolbar.
+    @ViewBuilder
+    private var backBar: some View {
+        if let last = model.backStack.last {
+            HStack {
+                Button { goBack() } label: {
+                    Label("Voltar para \(model.sectionName(last.selection))",
+                          systemImage: "chevron.backward")
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Volta para onde você estava (⌘[)")
+                Spacer()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            Divider()
+        }
+    }
+
     /// Clique numa barra das estatísticas → aplica o filtro e volta pra lista.
     private func applyStatFilter(_ f: StatFilter) {
         // sem limpar antes, busca/filtros antigos somavam com o novo —
         // a lista não batia com a contagem da barra clicada
+        pushBack()
         model.clearFilters()
         switch f {
         case .year(let y): model.yearFilter = y
@@ -650,7 +705,6 @@ struct LibraryView: View {
                     }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .searchable(text: $model.searchText, prompt: "Título ou autor")
             .overlay {
                 if model.works.isEmpty && !model.searchText.isEmpty {
                     ContentUnavailableView.search(text: model.searchText)
@@ -716,7 +770,6 @@ struct LibraryView: View {
                 deleteItemsConfirm = selectedItems
                 return .handled
             }
-            .searchable(text: $model.searchText, prompt: "Título, autor, editora, ISBN…")
             .overlay {
                 if model.items.isEmpty && !model.searchText.isEmpty {
                     ContentUnavailableView.search(text: model.searchText)
@@ -746,6 +799,7 @@ struct LibraryView: View {
             if let wid = selectedWorks.sorted().first,
                let w = model.works.first(where: { $0.id == wid }) {
                 WorkDetailView(work: w, model: model) { itemId in
+                    pushBack()
                     model.clearFilters()
                     model.selection = .all
                     selectedItems = [itemId]
@@ -759,6 +813,7 @@ struct LibraryView: View {
                   let row = model.items.first(where: { $0.id == id }) {
             ItemDetailView(row: row, model: model,
                            onShowWork: { wid in
+                               pushBack()
                                model.clearFilters()
                                model.selection = .works
                                selectedWorks = [wid]
@@ -767,6 +822,7 @@ struct LibraryView: View {
                                // a cópia pode ser de OUTRO bundle — sem
                                // voltar pra .all a lista filtrada esconde
                                // o alvo e o detalhe vira placeholder
+                               pushBack()
                                model.clearFilters()
                                model.selection = .all
                                selectedItems = [$0]

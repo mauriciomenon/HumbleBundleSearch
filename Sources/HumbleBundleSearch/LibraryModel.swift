@@ -153,6 +153,57 @@ final class LibraryModel {
         if case .purchase(let id) = selection { id } else { nil }
     }
 
+    /// Onde o usuario estava antes de um salto programatico (Ver obra,
+    /// outra copia, barra de stats, Comparar) — o "Voltar" restaura
+    /// secao, filtros e selecao. Sem isso o salto era sem volta.
+    struct NavSnap {
+        var selection: SidebarSel
+        var items: Set<Int64>, works: Set<Int64>
+        var search: String, fuzzy: Bool
+        var format, publisher, year, pubYear, author, store: String?
+        var pendingOnly: Bool, dupOnly: Bool
+    }
+    var backStack: [NavSnap] = []
+
+    func snapshot(items: Set<Int64>, works: Set<Int64>) -> NavSnap {
+        NavSnap(selection: selection, items: items, works: works,
+                search: searchText, fuzzy: fuzzyMode,
+                format: formatFilter, publisher: publisherFilter,
+                year: yearFilter, pubYear: pubYearFilter,
+                author: authorFilter, store: storeFilter,
+                pendingOnly: pendingOnly, dupOnly: dupOnly)
+    }
+
+    /// Empilha o estado atual (teto de 30 — historico infinito nao ajuda).
+    func pushBack(items: Set<Int64>, works: Set<Int64>) {
+        backStack.append(snapshot(items: items, works: works))
+        if backStack.count > 30 { backStack.removeFirst() }
+    }
+
+    /// Restaura secao + filtros; devolve a selecao pra view reaplicar.
+    func popBack() -> NavSnap? {
+        guard let s = backStack.popLast() else { return nil }
+        selection = s.selection
+        searchText = s.search; fuzzyMode = s.fuzzy
+        formatFilter = s.format; publisherFilter = s.publisher
+        yearFilter = s.year; pubYearFilter = s.pubYear
+        authorFilter = s.author; storeFilter = s.store
+        pendingOnly = s.pendingOnly; dupOnly = s.dupOnly
+        return s
+    }
+
+    /// Nome legivel da secao — rotulo do botao "Voltar para …".
+    func sectionName(_ sel: SidebarSel) -> String {
+        switch sel {
+        case .all: "Todos os livros"
+        case .works: "Obras"
+        case .stats: "Estatísticas"
+        case .compare: "Comparar bundle"
+        case .purchase(let id):
+            purchases.first { $0.id == id }?.title ?? "bundle"
+        }
+    }
+
     /// Navegacao programatica (Ver obra, Abrir minha copia, outras copias)
     /// limpa filtros — senao o alvo pode nao estar na lista filtrada e o
     /// detalhe abre em placeholder vazio.
