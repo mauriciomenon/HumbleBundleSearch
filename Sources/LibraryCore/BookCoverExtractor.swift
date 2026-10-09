@@ -313,7 +313,13 @@ extension LibraryDatabase {
         var n = 0
         for id in ids {
             if Task.isCancelled { break }
-            if try extractEditionCover(editionId: id) != nil { n += 1 }
+            // PDFDocument/thumbnail/TIFF sao autoreleased: sem pool por
+            // iteracao, num Task sem runloop, tudo so era solto no FIM
+            // do loop — centenas de bitmaps de ~6MB acumulados na RAM
+            let got = try autoreleasepool {
+                try extractEditionCover(editionId: id)
+            }
+            if got != nil { n += 1 }
         }
         Log.write("enrich", "extractLocalCovers: \(n)/\(ids.count) capas de arquivo")
         return n
