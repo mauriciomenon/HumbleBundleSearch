@@ -2,46 +2,57 @@ import Foundation
 import CryptoKit
 import GRDB
 
-/// Capas em disco — ~/Library/Application Support/HumbleBundleSearch/covers.
-/// Nome do arquivo = md5 da URL (estável entre execuções).
-/// ANTES ficava em ~/Library/Caches — o macOS purga Caches quando falta
-/// espaço e ~700 capas iam embora: re-download, quota de API e trabalho
-/// perdido. Application Support sobrevive a update e ate a remocao do app.
-/// Na primeira execucao migra os arquivos do diretorio antigo.
+/// Capas guardadas DENTRO do banco (tabela `cover_blobs`). Historico:
+/// ~/Library/Caches (o macOS purgava ~700 capas) → arquivos soltos em
+/// Application Support/covers (fora do backup do banco) → agora o
+/// library.sqlite sozinho contem tudo: um arquivo, um backup completo.
+/// Chave = md5 da URL. Dentro do LibraryDatabase use as funcoes que
+/// recebem `Database` (mesma transacao); a UI le pela conexao do banco
+/// do app registrada com `attach` — mesma conexao, sem segunda porta.
 public enum CoverStore {
-    public static var dir: URL {
-        let url = FileManager.default.urls(for: .applicationSupportDirectory,
-                                           in: .userDomainMask)[0]
-            .appendingPathComponent("HumbleBundleSearch/covers", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url,
-                                                 withIntermediateDirectories: true)
-        migrateFromCaches(to: url)
-        return url
+    /// Conexao do banco aberto pelo app — so a UI usa (leitura sincrona
+    /// de miniaturas). Escrita unica no load(); unsafe = sem lock.
+    nonisolated(unsafe) private static var attached: DatabaseQueue?
+
+    /// O app registra o banco que abriu; antes disso a UI nao tem capa.
+    public static func attach(_ lib: LibraryDatabase) { attached = lib.db }
+
+    public enum StoreError: Error { case noDatabase }
+
+    /// md5 hex da URL — mesmo nome dos arquivos antigos de covers/.
+    /// Chave de busca, nao seguranca: precisa casar com os nomes legados.
+    static func key(_ url: URL) -> String {
+        Insecure.MD5.hash(data: Data(url.absoluteString.utf8))
+            .map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Diretorio antigo (purgavel). Mantido so pra migração.
-    private static var legacyDir: URL {
-        FileManager.default.urls(for: .cachesDirectory,
-                                 in: .userDomainMask)[0]
-            .appendingPathComponent("HumbleBundleSearch/covers", isDirectory: true)
+    /// Placeholder em branco do OpenLibrary (~43 B) nao e capa; custom/
+    /// book sao bytes do usuario/arquivo e valem com qualquer tamanho.
+    private static func isReal(_ url: URL, size: Int) -> Bool {
+        url.scheme == "custom" || url.scheme == "book" || size > 500
     }
 
-    /// Move as capas do Caches pro Application Support uma vez (marcador
-    /// evita re-varrer a cada acesso). Best-effort: arquivo que falhar e
-    /// re-baixado pelo prefetch.
-    private static func migrateFromCaches(to dir: URL) {
-        let marker = dir.appendingPathComponent(".migrated")
-        let fm = FileManager.default
-        guard !fm.fileExists(atPath: marker.path),
-              fm.fileExists(atPath: legacyDir.path),
-              let files = try? fm.contentsOfDirectory(atPath: legacyDir.path)
-        else { return }
-        for f in files where !f.hasPrefix(".") {
-            try? fm.moveItem(at: legacyDir.appendingPathComponent(f),
-                             to: dir.appendingPathComponent(f))
-        }
-        fm.createFile(atPath: marker.path, contents: nil)
-        Log.write("covers", "migradas do Caches: \(files.count) arquivo(s)")
+    static func data(_ d: Database, _ url: URL) throws -> Data? {
+        guard let blob = try Data.fetchOne(d, sql:
+                "SELECT data FROM cover_blobs WHERE key=?",
+                arguments: [key(url)]),
+              isReal(url, size: blob.count) else { return nil }
+        return blob
+    }
+
+    static func exists(_ d: Database, _ url: URL) throws -> Bool {
+        let size = try Int.fetchOne(d, sql:
+            "SELECT length(data) FROM cover_blobs WHERE key=?",
+            arguments: [key(url)])
+        return size.map { isReal(url, size: $0) } ?? false
+    }
+
+    static func put(_ d: Database, _ blob: Data, _ url: URL) throws {
+        try d.execute(sql: """
+            INSERT INTO cover_blobs(key,url,data) VALUES(?,?,?)
+            ON CONFLICT(key) DO UPDATE SET url=excluded.url,
+                data=excluded.data, stored_at=CURRENT_TIMESTAMP
+            """, arguments: [key(url), url.absoluteString, blob])
     }
 
     /// Registra uma capa candidata em edition_covers. `selected` só é
@@ -79,30 +90,59 @@ public enum CoverStore {
         }
     }
 
-    public static func file(for url: URL) -> URL {
-        let name = Insecure.MD5.hash(data: Data(url.absoluteString.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        return dir.appendingPathComponent(name)
-    }
-
+    /// Bytes da capa guardada (UI) — nil sem banco anexado ou sem capa.
     public static func cached(_ url: URL) -> Data? {
-        if url.scheme == "custom" || url.scheme == "book" {
-            return try? Data(contentsOf: file(for: url))
+        try? attached?.read { try data($0, url) }
+    }
+
+    /// Guarda a capa baixada pela UI (exibicao sob demanda).
+    public static func store(_ blob: Data, for url: URL) throws {
+        guard let q = attached else { throw StoreError.noDatabase }
+        try q.write { try put($0, blob, url) }
+    }
+}
+
+extension LibraryDatabase {
+    /// Importa a pasta antiga `covers/` (vizinha do banco) para dentro do
+    /// banco e manda a pasta pro Lixo — so depois de conferir que TODO
+    /// arquivo virou linha. Pasta ausente (banco novo, copia em outro
+    /// lugar, banco em memoria) = nada a fazer.
+    nonisolated static func importLegacyCoverFiles(_ q: DatabaseQueue,
+                                                   dbPath: String) {
+        let fm = FileManager.default
+        let dir = URL(fileURLWithPath: dbPath).deletingLastPathComponent()
+            .appendingPathComponent("covers", isDirectory: true)
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path)
+        else { return }
+        let files = names.filter { !$0.hasPrefix(".") }
+        do {
+            try q.write { d in
+                for f in files {
+                    let blob = try Data(contentsOf: dir.appendingPathComponent(f),
+                                        options: .alwaysMapped)
+                    // OR IGNORE: capa ja no banco (gravada depois) ganha
+                    try d.execute(sql: """
+                        INSERT OR IGNORE INTO cover_blobs(key,data) VALUES(?,?)
+                        """, arguments: [f, blob])
+                }
+            }
+            let inDB = try q.read { d in
+                try files.filter {
+                    try Bool.fetchOne(d, sql:
+                        "SELECT 1 FROM cover_blobs WHERE key=?",
+                        arguments: [$0]) == true
+                }.count
+            }
+            guard inDB == files.count else {
+                Log.write("covers", "import incompleto \(inDB)/\(files.count) — pasta mantida")
+                return
+            }
+            try fm.trashItem(at: dir, resultingItemURL: nil)
+            Log.write("covers", "\(files.count) capa(s) importadas pro banco; pasta covers/ no Lixo")
+        } catch {
+            // nada apagado: a pasta continua e o import roda de novo
+            Log.write("covers", "import das capas falhou: \(error)")
         }
-        guard let d = try? Data(contentsOf: file(for: url)),
-              d.count > 500 else { return nil } // placeholder em branco do OL
-        return d
-    }
-
-    public static func isCached(_ url: URL) -> Bool {
-        guard let a = try? FileManager.default
-                .attributesOfItem(atPath: file(for: url).path),
-              let size = a[.size] as? Int else { return false }
-        return url.scheme == "custom" || url.scheme == "book" || size > 500
-    }
-
-    public static func store(_ data: Data, for url: URL) throws {
-        try data.write(to: file(for: url))
     }
 }
 
@@ -175,15 +215,21 @@ extension LibraryDatabase {
                 SELECT id, source, url, selected FROM edition_covers
                 WHERE edition_id=? ORDER BY selected DESC, id
                 """, arguments: [editionId])
-        }.compactMap { r in
-            guard let id = r["id"] as Int64?,
-                  let url = r["url"] as String?,
-                  let u = URL(string: url) else { return nil }
-            return EditionCover(id: id, source: r["source"] as String,
-                                url: url,
-                                selected: r["selected"] as Bool,
-                                cached: CoverStore.isCached(u))
+            .compactMap { r -> EditionCover? in
+                guard let id = r["id"] as Int64?,
+                      let url = r["url"] as String?,
+                      let u = URL(string: url) else { return nil }
+                return EditionCover(id: id, source: r["source"] as String,
+                                    url: url,
+                                    selected: r["selected"] as Bool,
+                                    cached: try CoverStore.exists(d, u))
+            }
         }
+    }
+
+    /// Bytes de uma capa guardada no banco.
+    public func coverData(_ url: URL) throws -> Data? {
+        try db.read { try CoverStore.data($0, url) }
     }
 
     /// Escolhe uma das versoes registradas (seletor) — mesma regra de
@@ -203,9 +249,11 @@ extension LibraryDatabase {
                 """).compactMap { URL(string: $0["c"] as String) }
         }) ?? []
         var fetched = 0
-        for url in urls where url.scheme == "https"
-            && !CoverStore.isCached(url) {
+        for url in urls where url.scheme == "https" {
             if Task.isCancelled { break }
+            if (try? await db.read({ try CoverStore.exists($0, url) })) == true {
+                continue
+            }
             // pelo RateGate: antes saía em rajada sem pausa — 287 capas do
             // covers.openlibrary.org (limite ~100/5 min por IP) de uma vez.
             // Host barrado recusa sem rede, o laço segue pros outros hosts
@@ -213,21 +261,25 @@ extension LibraryDatabase {
                   // OL /b/isbn/ devolve JPEG em branco de 43B quando o ISBN
                   // não tem capa — abaixo de ~500B não é capa de verdade
                   data.count > 500 else { continue }
-            try? CoverStore.store(data, for: url)
-            fetched += 1
+            do {
+                try await db.write { try CoverStore.put($0, data, url) }
+                fetched += 1
+            } catch {
+                Log.write("covers", "falha ao guardar \(url.host ?? "?"): \(error)")
+            }
         }
         return fetched
     }
 
-    /// Capa escolhida pelo usuário: bytes vão pro Application Support sob um
-    /// pseudo-URL `custom://cover/<md5>` — exibe offline e o prefetch ignora
-    /// (não é http). Se a escrita falhar, o banco não é tocado.
+    /// Capa escolhida pelo usuário: bytes vão pro banco sob um pseudo-URL
+    /// `custom://cover/<md5>` — exibe offline e o prefetch ignora (não é
+    /// http). Bytes e selecao na MESMA transacao: tudo ou nada.
     public func setEditionCover(_ editionId: Int64, imageData: Data) throws {
         let hash = Insecure.MD5.hash(data: imageData)
             .map { String(format: "%02x", $0) }.joined()
         let url = URL(string: "custom://cover/\(hash)")! // md5 hex = path sempre valido
-        try CoverStore.store(imageData, for: url)
         try db.write { d in
+            try CoverStore.put(d, imageData, url)
             try d.execute(sql: """
                 UPDATE editions SET extras =
                     json_set(COALESCE(extras,'{}'),'$.cover',?)

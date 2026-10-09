@@ -1299,7 +1299,25 @@ import Testing
 
     let ed = try await lib.editionInfo(itemId: try #require(item.id))!
     #expect(ed.coverURL?.scheme == "custom")
-    #expect(CoverStore.cached(ed.coverURL!) == img)
+    // bytes no PROPRIO banco (cover_blobs), nao em arquivo solto
+    #expect(try await lib.coverData(ed.coverURL!) == img)
+}
+
+/// Pasta antiga covers/ (vizinha do banco) entra no banco ao abrir e
+/// vai pro Lixo so quando TODO arquivo virou linha.
+@Test func legacyCoverFolderImportsIntoDatabase() async throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-covers-\(UUID().uuidString)", isDirectory: true)
+    let covers = dir.appendingPathComponent("covers", isDirectory: true)
+    try FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = URL(string: "https://covers.openlibrary.org/b/isbn/1-L.jpg")!
+    let img = Data(repeating: 0xCD, count: 900)
+    try img.write(to: covers.appendingPathComponent(CoverStore.key(url)))
+
+    let lib = try LibraryDatabase(path: dir.appendingPathComponent("lib.sqlite").path)
+    #expect(try await lib.coverData(url) == img)
+    #expect(!FileManager.default.fileExists(atPath: covers.path))
 }
 
 @Test func titleMatchRejectsWrongBookAndAcceptsSubtitles() {

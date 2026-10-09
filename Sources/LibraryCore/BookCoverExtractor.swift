@@ -287,7 +287,7 @@ extension LibraryDatabase {
                 .map { String(format: "%02x", $0) }.joined()
             let url = "book://cover/\(hash)"
             guard let coverURL = URL(string: url) else { continue }
-            try CoverStore.store(data, for: coverURL)
+            try db.write { try CoverStore.put($0, data, coverURL) }
             try addCoverCandidate(editionId, url: url, source: "book")
             return url
         }

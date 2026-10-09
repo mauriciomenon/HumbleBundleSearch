@@ -145,6 +145,19 @@ enum Schema {
                 WHERE COALESCE(json_extract(extras,'$.cover'),'') != ''
                 """)
         }
+        // bytes das capas DENTRO do banco: antes eram arquivos soltos em
+        // covers/ (nome = md5 da URL) que o backup do banco nao levava.
+        // Chave = md5 da URL (o mesmo nome dos arquivos antigos, que nao
+        // da pra reverter em URL); url guardada quando conhecida.
+        m.registerMigration("v3-cover-blobs") { db in
+            try db.create(table: "cover_blobs") { t in
+                t.primaryKey("key", .text)
+                t.column("url", .text)
+                t.column("data", .blob).notNull()
+                t.column("stored_at", .text).notNull()
+                    .defaults(sql: "CURRENT_TIMESTAMP")
+            }
+        }
         return m
     }()
 }

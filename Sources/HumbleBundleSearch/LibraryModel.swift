@@ -228,6 +228,7 @@ final class LibraryModel {
             guard let url = try? LibraryDatabase.defaultURL(),
                   let db = try? LibraryDatabase(path: url.path) else { return }
             self.db = db
+            CoverStore.attach(db) // capas moram neste banco
         }
         purchases = (try? await db?.purchaseRows(sort: purchaseSort)) ?? []
         works = (try? await db?.workRows()) ?? []

@@ -178,7 +178,9 @@ public struct SyncRunRow: Decodable, FetchableRecord, Sendable, Identifiable {
 }
 
 public actor LibraryDatabase {
-    let db: DatabaseQueue
+    // nonisolated: DatabaseQueue e Sendable e serializa sozinho — a UI
+    // le capas por esta mesma conexao (CoverStore.attach)
+    nonisolated let db: DatabaseQueue
 
     public init(path: String? = nil) throws {
         // app e agente launchd abrem o mesmo arquivo — WAL + busy
@@ -229,6 +231,8 @@ public actor LibraryDatabase {
             Log.write("db", "backup pre-migracao: \(bak.lastPathComponent)")
         }
         try Schema.migrator.migrate(db)
+        // capas soltas em covers/ (formato antigo) entram no banco
+        if let path { Self.importLegacyCoverFiles(db, dbPath: path) }
     }
 
     /// Valor de um PRAGMA na conexao real — testes de durabilidade.
