@@ -82,6 +82,7 @@ public enum CoverStore {
         case "books.google.com", "books.googleusercontent.com",
              "encrypted-tbn0.gstatic.com": return "google"
         case "covers.openlibrary.org": return "openlibrary"
+        case let h? where h.hasSuffix("mzstatic.com"): return "apple"
         default:
             // icones do payload Humble vem do imgix da loja
             guard let h = url.host else { return "publisher" }
@@ -163,6 +164,7 @@ public struct EditionCover: Sendable, Identifiable {
         case "book": return "Arquivo"
         case "custom": return "Manual"
         case "humble": return "Humble"
+        case "apple": return "Apple Books"
         default: return source
         }
     }

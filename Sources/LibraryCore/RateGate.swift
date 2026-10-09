@@ -54,6 +54,7 @@ public actor RateGate {
         case "covers.openlibrary.org": return 3.1   // 100 req / 5 min
         case "openlibrary.org": return 1.0
         case "www.googleapis.com": return 1.0
+        case "itunes.apple.com": return 3.0     // ~20 req/min publico
         case let h where h.hasSuffix("imgix.net"): return 0.2 // CDN da Humble
         default: return 2.0                          // páginas de editora
         }

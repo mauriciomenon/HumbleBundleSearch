@@ -272,15 +272,8 @@ extension LibraryDatabase {
     /// `fetch` injetável para testes/reprocessamento. Re-rodável.
     public func enrichMissing(
         limit: Int = 100,
-        fetch: @Sendable (String) async throws -> EditionDraft? = { t in
-            // GB primeiro; falha/cota/sem-match → OpenLibrary
-            if let d = try? await GoogleBooks.fetch(title: t) { return d }
-            return try await OpenLibrary.search(title: t)
-        },
-        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
-            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
-            return try await OpenLibrary.searchISBN(isbn)
-        }
+        fetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byTitle,
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN
     ) async throws -> EnrichResult {
         var r = EnrichResult()
         var cursor: Int64 = 0
@@ -750,14 +743,8 @@ extension LibraryDatabase {
     /// Casado → a edição nova absorve o item e a esquelética é podada.
     public func enrichItem(
         _ itemId: Int64,
-        fetch: @Sendable (String) async throws -> EditionDraft? = { t in
-            if let d = try? await GoogleBooks.fetch(title: t) { return d }
-            return try await OpenLibrary.search(title: t)
-        },
-        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
-            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
-            return try await OpenLibrary.searchISBN(isbn)
-        },
+        fetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byTitle,
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN,
         pubFetch: @Sendable (String) async -> PublisherMeta.Result
             = PublisherMeta.fetch
     ) async throws -> Bool {
@@ -776,14 +763,8 @@ extension LibraryDatabase {
     @discardableResult
     public func enrichItemCore(
         _ itemId: Int64,
-        fetch: @Sendable (String) async throws -> EditionDraft? = { t in
-            if let d = try? await GoogleBooks.fetch(title: t) { return d }
-            return try await OpenLibrary.search(title: t)
-        },
-        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
-            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
-            return try await OpenLibrary.searchISBN(isbn)
-        },
+        fetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byTitle,
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN,
         pubFetch: @Sendable (String) async -> PublisherMeta.Result
             = PublisherMeta.fetch
     ) async throws -> Bool {
@@ -960,10 +941,7 @@ extension LibraryDatabase {
         progress?("Atualizando edições esqueléticas…")
         _ = try await upgradeSkeletalEditions()
         progress?("Sinopses e sumários por ISBN…")
-        let meta = try await metaPass(.combined, isbnFetch: { isbn in
-            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
-            return try await OpenLibrary.searchISBN(isbn)
-        }, olFetch: OpenLibrary.fetch)
+        let meta = try await metaPass(.combined, isbnFetch: MetadataSources.byISBN, olFetch: OpenLibrary.fetch)
         progress?("Autores faltantes por ISBN…")
         _ = try await fillMissingAuthors()
         progress?("Páginas das editoras…")
@@ -1232,14 +1210,8 @@ extension LibraryDatabase {
     @discardableResult
     public func upgradeSkeletalEditions(
         limit: Int = 50,
-        fetch: @Sendable (String) async throws -> EditionDraft? = { t in
-            if let d = try? await GoogleBooks.fetch(title: t) { return d }
-            return try await OpenLibrary.search(title: t)
-        },
-        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
-            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
-            return try await OpenLibrary.searchISBN(isbn)
-        }
+        fetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byTitle,
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN
     ) async throws -> Int {
         struct E: Sendable { var id: Int64; var title: String; var isbn: String?; var item: Item }
         var upgraded = 0
@@ -1468,44 +1440,76 @@ extension LibraryDatabase {
         }
     }
 
-    /// Obras SEM autor cuja edicao tem ISBN: busca o ISBN exato no
-    /// OpenLibrary e grava os autores — so se o titulo do resultado bate
-    /// com o da obra (titleMatches), entao um ISBN errado nao doa autor de
-    /// outro livro. So acrescenta: nada existente e alterado.
+    /// Obras SEM autor (com ou sem ISBN): ISBN pela cadeia de ISBN, senao
+    /// titulo pela cadeia de titulo (Google → OpenLibrary → Apple Books).
+    /// Autor so entra se o titulo do resultado bate com a obra — fonte
+    /// errada nao doa autor de outro livro. Aproveita o mesmo resultado
+    /// pra sinopse vazia. So acrescenta; nada existente e alterado.
+    /// Obra sem resultado so e re-tentada apos 30 dias (marca no extras).
     @discardableResult
     public func fillMissingAuthors(
-        limit: Int = 200,
-        fetch: @Sendable (String) async throws -> EditionDraft?
-            = OpenLibrary.searchISBN
+        limit: Int = 300,
+        isbnFetch: @Sendable (String) async throws -> EditionDraft?
+            = MetadataSources.byISBN,
+        titleFetch: @Sendable (String) async throws -> EditionDraft?
+            = MetadataSources.byTitle
     ) async throws -> Int {
-        let rows: [(wid: Int64, title: String, isbn: String)] =
+        let retryAfter = Date().addingTimeInterval(-30 * 86400)
+            .formatted(.iso8601.year().month().day())
+        let rows: [(wid: Int64, title: String, isbn: String?)] =
             try await db.read { d in
                 try Row.fetchAll(d, sql: """
                     SELECT w.id AS wid, w.title AS title,
                            MIN(COALESCE(NULLIF(e.isbn13,''), e.isbn10)) AS isbn
-                    FROM works w JOIN editions e ON e.work_id = w.id
+                    FROM works w
+                    JOIN editions e ON e.work_id = w.id
+                    JOIN items i ON i.edition_id = e.id
                     WHERE NOT EXISTS (SELECT 1 FROM work_authors wa
                                       WHERE wa.work_id = w.id)
-                      AND COALESCE(NULLIF(e.isbn13,''), e.isbn10) IS NOT NULL
+                      AND \(Self.isBookSQL(item: "i"))
+                      AND COALESCE(json_extract(w.extras,'$.authors_tried'),'') < ?
                     GROUP BY w.id LIMIT ?
-                    """, arguments: [limit])
+                    """, arguments: [retryAfter, limit])
                 .map { ($0["wid"], $0["title"], $0["isbn"]) }
             }
+        let today = Date().formatted(.iso8601.year().month().day())
         var filled = 0
         for r in rows {
             if Task.isCancelled { break }
-            guard let draft = try? await fetch(r.isbn),
-                  !draft.authors.isEmpty,
-                  let t = draft.title, Self.titleMatches(r.title, t)
-            else { continue }
+            var draft: EditionDraft?
+            if let isbn = r.isbn, let d = try? await isbnFetch(isbn),
+               !d.authors.isEmpty, let t = d.title, Self.titleMatches(r.title, t) {
+                draft = d
+            } else if let d = try? await titleFetch(r.title),
+                      !d.authors.isEmpty, let t = d.title,
+                      Self.titleMatches(r.title, t) {
+                draft = d
+            }
+            guard let draft else {
+                try await db.write { d in
+                    try d.execute(sql: """
+                        UPDATE works SET extras = json_set(COALESCE(extras,'{}'),
+                            '$.authors_tried', ?) WHERE id = ?
+                        """, arguments: [today, r.wid])
+                }
+                continue
+            }
             for (i, name) in draft.authors.enumerated() {
                 let a = try upsertAuthor(name: name)
                 try linkWorkAuthor(workId: r.wid, authorId: a, position: i)
             }
+            if let desc = draft.description, !desc.isEmpty {
+                try await db.write { d in
+                    try d.execute(sql: """
+                        UPDATE works SET description = ?
+                        WHERE id = ? AND COALESCE(description,'') = ''
+                        """, arguments: [desc, r.wid])
+                }
+            }
             filled += 1
         }
         if filled > 0 { try rebuildFTS() }
-        Log.write("enrich", "autores por ISBN: \(filled)/\(rows.count) obras")
+        Log.write("enrich", "autores: \(filled)/\(rows.count) obras preenchidas")
         return filled
     }
 
@@ -1941,10 +1945,7 @@ extension LibraryDatabase {
     @discardableResult
     public func enrichDescriptions(
         limit: Int = 50,
-        isbnFetch: @Sendable (String) async throws -> EditionDraft? = { isbn in
-            if let d = try? await GoogleBooks.fetch(isbn: isbn) { return d }
-            return try await OpenLibrary.searchISBN(isbn)
-        },
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN,
         olFetch: @Sendable (String) async throws -> OpenLibraryData? = OpenLibrary.fetch
     ) async throws -> Int {
         try await metaPass(.descriptions, limit: limit,

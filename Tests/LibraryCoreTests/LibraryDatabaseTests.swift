@@ -1685,8 +1685,8 @@ import Testing
     #expect(covers.first?.selected == true)
 }
 
-/// Autor por ISBN: grava so quando o titulo do resultado bate com a obra;
-/// ISBN que aponta pra outro livro nao doa autor.
+/// Autor: ISBN primeiro, depois titulo; so grava quando o titulo do
+/// resultado bate. Fonte errada nao doa autor; sinopse vazia aproveitada.
 @Test func fillMissingAuthorsRequiresTitleMatch() async throws {
     let lib = try LibraryDatabase()
     let s = try await lib.upsertStore(name: "humble")
@@ -1695,18 +1695,20 @@ import Testing
                          ("Linux Basics for Hackers", "9781593278557")] {
         var item = Item(purchaseId: p, remoteName: name, machineName: isbn)
         item.id = try await lib.upsertItem(item)
+        _ = try await lib.upsertDownload(Download(itemId: item.id!, format: "pdf"))
         var d = EditionDraft(); d.title = name; d.isbn13 = isbn
         try await lib.apply(d, to: item)
     }
-    let n = try await lib.fillMissingAuthors { isbn in
+    let n = try await lib.fillMissingAuthors(isbnFetch: { isbn in
         var d = EditionDraft()
         if isbn == "9781098159689" {
             d.title = "DuckDB: Up and Running"; d.authors = ["Wei-Meng Lee"]
+            d.description = "Analytics in-process."
         } else {
             d.title = "Cooking for Cats"; d.authors = ["Wrong Person"] // outro livro
         }
         return d
-    }
+    }, titleFetch: { _ in nil })
     #expect(n == 1)
     let rows = try await lib.workRows()
     #expect(rows.first { $0.title.hasPrefix("DuckDB") }?.authors == "Wei-Meng Lee")
@@ -1728,4 +1730,28 @@ import Testing
     _ = try await lib.upsertDownload(Download(itemId: book, format: "pdf"))
     let manual = try await lib.upsertItem(Item(purchaseId: q, remoteName: "Paper Book", machineName: "x"))
     #expect(Set(try await lib.pendingItemIds()) == [book, manual])
+}
+
+/// Apple Books: casa por titulo, separa autores "A, B & C", limpa HTML
+/// da sinopse, capa em 600px; titulo de outro livro e ignorado.
+@Test func appleBooksParsesMatchingResult() throws {
+    let json = #"""
+    {"resultCount":2,"results":[
+     {"trackName":"Cooking for Cats","artistName":"X"},
+     {"trackName":"Agile Application Security: Enabling Security in a Continuous Delivery Pipeline",
+      "artistName":"Laura Bell, Michael Brunton-Spall & Jim Bird",
+      "releaseDate":"2017-09-08T07:00:00Z",
+      "description":"<b>Secure</b> agile.<br />Done &amp; dusted.",
+      "artworkUrl100":"https://is1.mzstatic.com/a/100x100bb.jpg",
+      "genres":["Books","Security"],"trackId":123}]}
+    """#
+    let d = try #require(AppleBooks.parse(Data(json.utf8), title: "Agile Application Security"))
+    #expect(d.title == "Agile Application Security")
+    #expect(d.subtitle == "Enabling Security in a Continuous Delivery Pipeline")
+    #expect(d.authors == ["Laura Bell", "Michael Brunton-Spall", "Jim Bird"])
+    #expect(d.pubDate == "2017")
+    #expect(d.description == "Secure agile.\nDone & dusted.")
+    #expect(d.cover == "https://is1.mzstatic.com/a/600x600bb.jpg")
+    #expect(d.categories == ["Security"])
+    #expect(AppleBooks.parse(Data(json.utf8), title: "Linux Basics for Hackers") == nil)
 }

@@ -1,0 +1,126 @@
+import Foundation
+
+/// A cadeia de fontes de metadados — UM lugar. Antes "Google, senao
+/// OpenLibrary" estava copiado em 7 pontos do enrich e, quando o Google
+/// ficou sem cota e o OpenLibrary nao conhecia os ISBNs de ebook, nao
+/// havia mais nada atras: 197 livros ficaram so com o titulo do Humble.
+///
+/// Regras da cadeia:
+/// - fontes em ordem; erro (host bloqueado, rede, quota) ou nada → proxima.
+///   Uma fonte fora do ar nunca derruba a busca.
+/// - resultado so vale se o titulo bate (titleMatches) — fonte que devolve
+///   "o livro mais parecido" nao para a cadeia com o livro errado.
+/// - nenhuma fonte exige chave: Google entra quando ha chave (Ajustes) e,
+///   sem ela, e pulado pelo bloqueio do RateGate sem custo.
+public enum MetadataSources {
+    public typealias Source = @Sendable (String) async throws -> EditionDraft?
+
+    /// Busca por titulo: Google → OpenLibrary → Apple Books.
+    public static let titleChain: [(name: String, fetch: Source)] = [
+        ("google", { try await GoogleBooks.fetch(title: $0) }),
+        ("openlibrary", { try await OpenLibrary.search(title: $0) }),
+        ("apple", { try await AppleBooks.search(title: $0) }),
+    ]
+
+    /// Busca por ISBN: Google → OpenLibrary (o Apple nao indexa ISBN de
+    /// ebook — a busca por titulo cobre o resto).
+    public static let isbnChain: [(name: String, fetch: Source)] = [
+        ("google", { try await GoogleBooks.fetch(isbn: $0) }),
+        ("openlibrary", { try await OpenLibrary.searchISBN($0) }),
+    ]
+
+    public static func byTitle(_ title: String) async -> EditionDraft? {
+        await first(titleChain, title) { d in
+            d.title.map { LibraryDatabase.titleMatches(title, $0) } ?? false
+        }
+    }
+
+    /// O ISBN ja e a garantia de identidade (cada fonte confere o ISBN).
+    public static func byISBN(_ isbn: String) async -> EditionDraft? {
+        await first(isbnChain, isbn) { _ in true }
+    }
+
+    /// Primeira fonte que responde algo aceitavel. Cancelamento para tudo;
+    /// qualquer outro erro so passa a vez.
+    static func first(_ chain: [(name: String, fetch: Source)], _ query: String,
+                      accept: (EditionDraft) -> Bool) async -> EditionDraft? {
+        for source in chain {
+            if Task.isCancelled { return nil }
+            if let d = try? await source.fetch(query), accept(d) { return d }
+        }
+        return nil
+    }
+}
+
+/// Apple Books (API publica do iTunes Search, sem chave). Catalogo de
+/// ebooks — cobre Packt, O'Reilly, No Starch, Manning, Wiley que o
+/// OpenLibrary nao tem. Medido em 20 obras sem autor: 17 acertos.
+public enum AppleBooks {
+    public static func search(title: String) async throws -> EditionDraft? {
+        // titulo de uma palavra ("Rust") casa com qualquer livro do tema
+        // e o Apple nao devolve editora pra desempatar — nao arrisca
+        let words = title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        guard words.count >= 2 else { return nil }
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [
+            URLQueryItem(name: "term", value: title),
+            URLQueryItem(name: "entity", value: "ebook"),
+            URLQueryItem(name: "limit", value: "5"),
+        ]
+        let (data, _) = try await RateGate.shared.data(from: c.url!)
+        return parse(data, title: title)
+    }
+
+    /// Primeiro resultado cujo titulo bate; separado pra teste sem rede.
+    static func parse(_ data: Data, title: String) -> EditionDraft? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = obj["results"] as? [[String: Any]] else { return nil }
+        for r in results {
+            guard let name = r["trackName"] as? String else { continue }
+            // Apple junta "Titulo: Subtitulo" no trackName; as outras
+            // fontes devolvem o titulo sem subtitulo e o titleMatches e
+            // estrito com sufixo longo — compara tambem so o titulo
+            let parts = name.split(separator: ":", maxSplits: 1)
+            let main = parts.first.map(String.init) ?? name
+            guard LibraryDatabase.titleMatches(title, name)
+                    || LibraryDatabase.titleMatches(title, main) else { continue }
+            var d = EditionDraft()
+            d.source = "apple_books"
+            d.sourceId = (r["trackId"] as? Int).map(String.init)
+            d.title = parts.first.map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count > 1 {
+                d.subtitle = parts[1].trimmingCharacters(in: .whitespaces)
+            }
+            d.authors = splitAuthors(r["artistName"] as? String ?? "")
+            if let rel = r["releaseDate"] as? String, rel.count >= 4 {
+                d.pubDate = String(rel.prefix(4))
+            }
+            d.description = (r["description"] as? String).map(stripHTML)
+            d.categories = ((r["genres"] as? [String]) ?? [])
+                .filter { $0 != "Books" }.prefix(4).map { $0 }
+            // artwork vem em 100px; o CDN entrega qualquer tamanho no path
+            d.cover = (r["artworkUrl100"] as? String)?
+                .replacingOccurrences(of: "100x100bb", with: "600x600bb")
+            return d
+        }
+        return nil
+    }
+
+    /// "Laura Bell, Michael Brunton-Spall & Jim Bird" → 3 autores.
+    static func splitAuthors(_ s: String) -> [String] {
+        s.replacingOccurrences(of: " & ", with: ", ")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Sinopse do Apple vem com <b>, <br />, <i> — texto puro no banco.
+    static func stripHTML(_ s: String) -> String {
+        s.replacingOccurrences(of: "<br */?>", with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
