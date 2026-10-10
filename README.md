@@ -13,10 +13,13 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   ISBN criam edição de verdade e já deduplicam
 - **Obras ≠ edições ≠ cópias**: o mesmo livro em 2 bundles ou 2 lojas aparece
   como 1 obra com N cópias; edições BR/US diferentes ficam separadas
-- **Enriquecimento multi-backend**: Google Books (API key opcional em
-  Ajustes ou `GOOGLE_BOOKS_API_KEY`; a quota anônima é zero) → OpenLibrary
-  (sinopse, lugar, sumário, edição→obra) → página da própria editora
-  (`og:image`/`og:description` — capa oficial e descrição)
+- **Enriquecimento com fallback** (`MetadataSources`): uma cadeia única
+  Google Books (só com API key — opcional) → OpenLibrary → Apple Books
+  (sem chave; cobre ebooks de Packt/O'Reilly/No Starch). Fonte fora do ar,
+  bloqueada ou sem resultado passa a vez; resultado só vale com título
+  batendo e sem conflito com a editora informada pela Humble. Preenche só
+  o que falta (autor, sinopse, capa) — nunca sobrescreve. Página da
+  editora (`og:image`/`og:description`) como complemento
 - **Busca FTS5** + filtros (formato, editora, ano, autor, loja) +
   **fuzzy** (fzf-lite) + ordenação persistente (título, autor, editora,
   ano de publicação, compra recente, cópias)
@@ -96,7 +99,11 @@ Sources/
     LibraryDatabase.swift  # actor + records + upserts idempotentes
     HumbleImporter.swift   # export JSON + sync via API (HumbleSync)
     CSVImporter.swift      # outras lojas
-    Enrichment.swift       # Google Books + OpenLibrary + publisher page
+    Enrichment.swift       # passos do enriquecimento (esqueleto, sinopse, autor…)
+    MetadataSources.swift  # cadeia de fontes com fallback + Apple Books
+    SourceArchive.swift    # respostas cruas das fontes guardadas no banco
+    Safeguards.swift       # guarda do enriquecimento + cópias diárias
+    AutomationPrefs.swift  # chaves de tudo que roda sem clique
     Dedup.swift            # works/copies/merge/séries
     Stats.swift            # agregações p/ charts + canonicalPublisher
     Fuzzy.swift            # matching por subsequência
@@ -108,17 +115,26 @@ Sources/
     BookCoverExtractor.swift # capa embutida de EPUB/CBZ/PDF
     LocalFiles.swift       # pastas de busca (máx 3) + link por md5
   HumbleBundleSearch/   # SwiftUI (views, model, tema)
-Tests/LibraryCoreTests/ # 44 testes, DBs in-memory
+Tests/LibraryCoreTests/ # 72 testes (unidade, DBs in-memory/tmp)
+Scripts/smoke.sh        # smoke da UI na janela real, numa cópia do banco
 ```
 
-Banco: `~/Library/Application Support/HumbleBundleSearch/library.sqlite`.
-Raw JSON de cada order fica em `purchases.remote_payload` — campos novos
-podem ser re-parseados sem re-fetch. Cada sync é auditado em `sync_runs`.
+Banco: `~/Library/Application Support/HumbleBundleSearch/library.sqlite` —
+**um arquivo contém tudo**: compras, metadados, capas (`cover_blobs`) e as
+respostas cruas das fontes (`source_records`). Raw JSON de cada order fica
+em `purchases.remote_payload`; o sync é incremental (pedido já baixado há
+<30 dias não é rebaixado). Respostas das fontes valem 180 dias (404: 30) —
+reprocessar com regra nova não volta à rede.
 
-**Durabilidade** — tudo que importa vive em Application Support e sobrevive
-a update e a remoção do .app: banco, capas baixadas (antes em Caches,
-que o macOS purga — migradas na primeira execução) e sessão. Backup
-automático `library.sqlite.bak-<ts>` antes de cada migração de schema.
+**Durabilidade** — WAL com `synchronous=FULL` (fsync por commit). Cópia
+diária em `backups/` (7 guardadas) ao abrir o app e antes de cada
+enriquecimento; Ajustes → Cópias de segurança restaura. Todo
+enriquecimento roda sobre um snapshot e é **desfeito sozinho** se perder ou
+trocar dado bom (ISBN, autor, sinopse, edição, itens). Backup
+`library.sqlite.bak-<ts>` antes de cada migração de schema.
+
+**Antes de instalar**: `swift test` e `bash Scripts/smoke.sh` (o app
+percorre todas as telas sozinho e sai 0; crash = falha).
 
 **Versões de capa** — cada fonte (Google, OpenLibrary, editora, Humble,
 extraída do arquivo, escolha manual) fica registrada em `edition_covers`
