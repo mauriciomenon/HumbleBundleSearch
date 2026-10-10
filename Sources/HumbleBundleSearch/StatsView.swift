@@ -18,6 +18,10 @@ private func compactMoney(_ v: Double) -> String {
     return "$\(Int(v))"
 }
 
+/// Barras visiveis nos graficos por ano de compra/gasto — o tamanho de
+/// barra que a biblioteca tinha em 2026 (5 anos).
+private let yearWindow = 5
+
 /// Hover + clique num gráfico de barras de StatPoint.
 /// `axis: .x` = barras verticais (categoria no eixo x), `.y` = horizontais.
 private struct BarInteract: ViewModifier {
@@ -73,14 +77,27 @@ private func barGrad(_ c: Color, _ axis: BarInteract.Ax = .x) -> LinearGradient 
 }
 
 /// Barras verticais por ano — hover mostra valor, clique aplica o filtro.
+/// `window`: quantas barras cabem visiveis. Ano novo nao encolhe as
+/// barras: o excedente (os anos mais antigos) fica na rolagem horizontal,
+/// que abre na janela mais recente.
 private struct YearBars: View {
     let points: [StatPoint]
     let color: Color
     var money = false
+    var window = yearWindow
     var onSelect: (StatPoint) -> Void = { _ in }
     @State private var hover: StatPoint?
 
     var body: some View {
+        let visible = max(1, min(window, points.count))
+        chart
+            .chartScrollableAxes(points.count > visible ? .horizontal : [])
+            .chartXVisibleDomain(length: visible)
+            .chartScrollPosition(initialX: points.isEmpty
+                                 ? "" : points[points.count - visible].label)
+    }
+
+    private var chart: some View {
         Chart {
             ForEach(points.indices, id: \.self) { i in
                 BarMark(x: .value("Ano", points[i].label),
@@ -205,10 +222,30 @@ private struct HoverMark: ChartContent {
     }
 }
 
+/// Estado da tela que sobrevive ao "Voltar" (fica no LibraryModel).
+struct StatsUI {
+    static let page = 12
+    var openGap: HealthGap?
+    var gapShown = page
+    var gapBooks: [HealthBook] = []
+    var authorsShown = page
+    var publishersShown = page
+    /// Deslocamento vertical da rolagem — restaurado ao voltar.
+    var offset: CGFloat = 0
+}
+
+/// Altura de uma linha das barras horizontais: 12 linhas em 280pt, a
+/// mesma em autores e editoras — "exibir mais" cresce o grafico em vez
+/// de espremer as barras.
+private let catRowH: CGFloat = 280.0 / 12
+
 /// Conteúdo das estatísticas (sem ScrollView — renderizável headless).
 struct StatsContent: View {
     let stats: LibraryStats
+    var ui: Binding<StatsUI> = .constant(StatsUI())
     var onFilter: ((StatFilter) -> Void)? = nil
+    var onGap: ((HealthGap?, Int) -> Void)? = nil
+    var onOpenItem: ((Int64) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -229,11 +266,9 @@ struct StatsContent: View {
                             fromByteCount: stats.totalBytes, countStyle: .file),
                          icon: "internaldrive.fill", tint: Palette.accent)
                 StatCard(title: "Sem sinopse",
-                         value: "\(stats.worksWithoutDescription)",
+                         value: "\(stats.health[.noDescription] ?? 0)",
                          icon: "text.alignleft", tint: .secondary)
             }
-
-            HealthCard(stats: stats)
 
             chartsRow(
                 SectionCard(title: "Compras por ano — clique filtra",
@@ -253,44 +288,61 @@ struct StatsContent: View {
                 })
 
             if !stats.editionsPerPubYear.isEmpty {
+                let n = stats.editionsPerPubYear.count
                 SectionCard(title: "Edições por ano de publicação — clique filtra",
                             icon: "books.vertical") {
+                    // mesmo espaço, 1/3 a menos de barras: o terço mais
+                    // antigo fica na rolagem
                     YearBars(points: stats.editionsPerPubYear,
-                             color: Palette.accent) {
+                             color: Palette.accent,
+                             window: n - Int((Double(n) / 3).rounded())) {
                         onFilter?(.pubYear($0.label))
                     }
                 }
             }
 
             chartsRow(
-                SectionCard(title: "Autores (top 12) — clique filtra",
-                            icon: "person.2") {
-                    CatBars(points: stats.itemsPerAuthor, height: 280) {
+                SectionCard(title: "Autores — clique filtra", icon: "person.2") {
+                    pagedBars(stats.itemsPerAuthor, shown: ui.authorsShown) {
                         onFilter?(.author($0.label))
                     }
                 },
-                SectionCard(title: "Livros por editora (top 15) — clique filtra",
+                SectionCard(title: "Livros por editora — clique filtra",
                             icon: "building.2") {
-                    CatBars(points: stats.itemsPerPublisher, height: 280) {
+                    pagedBars(stats.itemsPerPublisher, shown: ui.publishersShown) {
                         onFilter?(.publisher($0.label))
                     }
                 })
 
-            chartsRow(
-                SectionCard(title: "Formatos de arquivo — clique filtra",
-                            icon: "doc.on.doc") {
-                    FormatBars(points: stats.filesPerFormat) {
-                        onFilter?(.format($0.label))
-                    }
-                },
-                SectionCard(title: "Livros por loja — clique filtra",
-                            icon: "storefront") {
-                    CatBars(points: stats.itemsPerStore, height: 160) {
-                        onFilter?(.store($0.label))
-                    }
-                })
+            SectionCard(title: "Formatos de arquivo — clique filtra",
+                        icon: "doc.on.doc") {
+                FormatBars(points: stats.filesPerFormat) {
+                    onFilter?(.format($0.label))
+                }
+            }
+
+            HealthCard(stats: stats, ui: ui.wrappedValue,
+                       onGap: onGap, onOpenItem: onOpenItem)
+
+            SectionCard(title: "Livros por loja — clique filtra",
+                        icon: "storefront") {
+                CatBars(points: stats.itemsPerStore,
+                        height: max(60, catRowH * CGFloat(stats.itemsPerStore.count))) {
+                    onFilter?(.store($0.label))
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 12 barras por vez; "Exibir mais 12" cresce o grafico pra baixo.
+    @ViewBuilder
+    private func pagedBars(_ all: [StatPoint], shown: Binding<Int>,
+                           onSelect: @escaping (StatPoint) -> Void) -> some View {
+        let pts = Array(all.prefix(shown.wrappedValue))
+        CatBars(points: pts, height: max(60, catRowH * CGFloat(pts.count)),
+                onSelect: onSelect)
+        MoreButtons(total: all.count, shown: shown)
     }
 
     // lado a lado quando houver largura (stats ocupa a área inteira)
@@ -305,37 +357,94 @@ struct StatsContent: View {
     }
 }
 
-struct StatsView: View {
-    let stats: LibraryStats?
-    var onFilter: ((StatFilter) -> Void)? = nil
+/// "Exibir mais 12" enquanto houver mais; "Recolher" depois de crescer.
+private struct MoreButtons: View {
+    let total: Int
+    @Binding var shown: Int
 
     var body: some View {
-        ScrollView {
-            if let s = stats {
-                StatsContent(stats: s, onFilter: onFilter).padding()
-            } else {
-                ContentUnavailableView("Sem dados", systemImage: "chart.bar")
+        if total > StatsUI.page {
+            HStack {
+                if shown < total {
+                    Button("Exibir mais \(min(StatsUI.page, total - shown)) (de \(total))") {
+                        shown += StatsUI.page
+                    }
+                }
+                if shown > StatsUI.page {
+                    Button("Recolher") { shown = StatsUI.page }
+                }
             }
+            .buttonStyle(.link)
+            .font(uiStyle(.caption))
         }
     }
 }
 
-/// "Saude da biblioteca": as lacunas que antes so apareciam numa
-/// auditoria manual, mais o resultado do ultimo enriquecimento (inclusive
-/// quando a protecao o desfez). Lacuna zero some da lista.
-struct HealthCard: View {
-    let stats: LibraryStats
-
-    private var gaps: [(String, Int, String)] {
-        [("obras sem autor", stats.worksWithoutAuthor, "person.crop.circle.badge.questionmark"),
-         ("obras sem sinopse", stats.worksWithoutDescription, "text.alignleft"),
-         ("livros só com o título do Humble", stats.skeletons, "questionmark.square.dashed"),
-         ("edições sem capa", stats.editionsWithoutCover, "photo"),
-         ("itens que não são livro (fora da fila)", stats.nonBooks, "gamecontroller")]
-            .filter { $0.1 > 0 }
-    }
+struct StatsView: View {
+    @Bindable var model: LibraryModel
+    var onFilter: ((StatFilter) -> Void)? = nil
+    var onOpenItem: ((Int64) -> Void)? = nil
+    @State private var pos = ScrollPosition()
+    @State private var restored = false
 
     var body: some View {
+        ScrollView {
+            if let s = model.stats {
+                StatsContent(stats: s, ui: $model.statsUI, onFilter: onFilter,
+                             onGap: { model.showHealth($0, limit: $1) },
+                             onOpenItem: onOpenItem)
+                    .padding()
+            } else {
+                ContentUnavailableView("Sem dados", systemImage: "chart.bar")
+            }
+        }
+        // volta do livro aberto pela saude (ou do filtro de uma barra)
+        // pra mesma altura da tela: grava o deslocamento a cada rolagem e
+        // reaplica quando a tela reaparece. A view nova nasce em 0 e
+        // gravava esse 0 por cima do salvo; e o conteudo chega depois
+        // (stats async), entao so restaura quando ja tem altura pra isso
+        .scrollPosition($pos)
+        .onScrollGeometryChange(for: ScrollGeo.self) {
+            ScrollGeo(y: $0.contentOffset.y,
+                      maxY: $0.contentSize.height - $0.containerSize.height)
+        } action: { _, g in
+            if restored {
+                model.statsUI.offset = g.y
+            } else if g.maxY >= model.statsUI.offset {
+                pos.scrollTo(y: model.statsUI.offset)
+                restored = true
+            }
+        }
+    }
+
+    private struct ScrollGeo: Equatable { var y, maxY: CGFloat }
+}
+
+/// "Saude da biblioteca": livros por lacuna; clicar na lacuna lista os
+/// livros (12 por vez) e cada um abre com "Voltar" pra ca. Lacuna zero
+/// some. Mais o resultado do ultimo enriquecimento (inclusive desfeito).
+struct HealthCard: View {
+    let stats: LibraryStats
+    let ui: StatsUI
+    var onGap: ((HealthGap?, Int) -> Void)?
+    var onOpenItem: ((Int64) -> Void)?
+
+    private static let rows: [(HealthGap, String, String)] = [
+        (.noTitle, "sem título", "textformat"),
+        (.noAuthor, "sem autor", "person.crop.circle.badge.questionmark"),
+        (.noYear, "sem ano de publicação", "calendar.badge.exclamationmark"),
+        (.noPublisher, "sem editora", "building.2"),
+        (.noDescription, "sem sinopse", "text.alignleft"),
+        (.skeleton, "só com o título do Humble", "questionmark.square.dashed"),
+        (.noCover, "sem capa", "photo"),
+        (.nonBook, "itens que não são livro (fora da fila)", "gamecontroller"),
+    ]
+
+    var body: some View {
+        let gaps = Self.rows.compactMap { r -> (HealthGap, Int, String, String)? in
+            let n = stats.health[r.0] ?? 0
+            return n > 0 ? (r.0, n, r.1, r.2) : nil
+        }
         SectionCard(title: "Saúde da biblioteca", icon: "stethoscope") {
             VStack(alignment: .leading, spacing: 6) {
                 if gaps.isEmpty {
@@ -343,8 +452,21 @@ struct HealthCard: View {
                         .foregroundStyle(Palette.accent)
                 }
                 ForEach(gaps, id: \.0) { g in
-                    Label("\(g.1) \(g.0)", systemImage: g.2)
+                    let open = ui.openGap == g.0
+                    Button {
+                        onGap?(open ? nil : g.0, StatsUI.page)
+                    } label: {
+                        Label {
+                            Text("\(g.1) \(g.0 == .nonBook ? "" : g.1 == 1 ? "livro " : "livros ")\(g.2)")
+                        } icon: {
+                            Image(systemName: open ? "chevron.down" : g.3)
+                        }
                         .font(uiStyle(.callout))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(open ? "Fechar a lista" : "Ver quais são")
+                    if open { bookList(total: g.1) }
                 }
                 if let last = EnrichJob.lastResult() {
                     Divider()
@@ -360,12 +482,30 @@ struct HealthCard: View {
                                          : AnyShapeStyle(.secondary))
                         .textSelection(.enabled)
                 }
-                Text("O enriquecimento preenche só o que falta, de várias "
-                     + "fontes (Google, OpenLibrary, Apple Books); se uma "
-                     + "rodada perder dado bom, é desfeita sozinha.")
-                    .font(uiStyle(.caption2)).foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// Livros da lacuna aberta; clique abre o livro (com Voltar).
+    @ViewBuilder
+    private func bookList(total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(ui.gapBooks) { b in
+                Button(b.title) { onOpenItem?(b.id) }
+                    .buttonStyle(.link)
+                    .lineLimit(1)
+                    .frame(height: catRowH, alignment: .leading)
+            }
+            if ui.gapShown < total, let g = ui.openGap {
+                Button("Exibir mais \(min(StatsUI.page, total - ui.gapShown)) (de \(total))") {
+                    onGap?(g, ui.gapShown + StatsUI.page)
+                }
+                .buttonStyle(.link)
+                .font(uiStyle(.caption))
+            }
+        }
+        .font(uiStyle(.callout))
+        .padding(.leading, 26)
     }
 }

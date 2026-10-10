@@ -128,7 +128,14 @@ struct LibraryView: View {
             sidebar(winW: win.size.width)
         } detail: {
             if model.selection == .stats {
-                StatsView(stats: model.stats) { applyStatFilter($0) }
+                StatsView(model: model, onFilter: { applyStatFilter($0) },
+                          onOpenItem: { id in
+                              // livro da saude: abre com "Voltar" pras stats
+                              pushBack()
+                              model.clearFilters()
+                              model.selection = .all
+                              selectedItems = [id]
+                          })
             } else if model.selection == .compare {
                 CompareView(model: model) { wid in
                     pushBack()

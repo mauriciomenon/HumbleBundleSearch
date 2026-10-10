@@ -20,17 +20,66 @@ public struct LibraryStats: Sendable {
     public var totalWorks = 0
     public var totalDownloads = 0
     public var totalBytes: Int64 = 0
-    /// Obras ainda sem sinopse — cobertura de metadados, não só a fila
-    /// de pendência (que conta só sem-edição/esqueléticas).
-    public var worksWithoutDescription = 0
-    /// Saude da biblioteca — as mesmas lacunas da auditoria manual,
-    /// sempre visiveis (Estatisticas) em vez de descobertas por acaso.
-    public var worksWithoutAuthor = 0
-    /// Livros so com o titulo do Humble (nenhuma fonte identificou ainda).
-    public var skeletons = 0
-    public var editionsWithoutCover = 0
-    /// Itens do Humble que nao sao livro (jogo, oferta) — fora da fila.
-    public var nonBooks = 0
+    /// Saude da biblioteca: livros por lacuna (ver `HealthGap`).
+    public var health: [HealthGap: Int] = [:]
+}
+
+/// Lacuna de metadado contada POR LIVRO (item) — a mesma unidade do card
+/// "Livros", e cada livro da lista abre direto. Jogo/oferta so entra em
+/// `.nonBook`: "jogo sem autor" era ruido nas outras contagens.
+public enum HealthGap: String, CaseIterable, Sendable {
+    case noTitle, noAuthor, noYear, noPublisher, noDescription
+    case skeleton, noCover, nonBook
+
+    /// Condicao sobre `i` (items), `e` (editions) e `w` (works), ambos
+    /// LEFT JOIN — livro sem edicao conta como sem todos os metadados.
+    var condition: String {
+        let book = LibraryDatabase.isBookSQL(item: "i")
+        let gap: String
+        switch self {
+        case .noTitle: gap = "COALESCE(TRIM(w.title),'') = ''"
+        case .noAuthor: gap = """
+            NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id)
+            """
+        case .noYear: gap = "COALESCE(TRIM(e.pub_date),'') = ''"
+        case .noPublisher: gap = "COALESCE(TRIM(e.publisher),'') = ''"
+        case .noDescription: gap = "COALESCE(w.description,'') = ''"
+        case .skeleton: gap = "COALESCE(json_extract(e.extras,'$.skeleton'),0) = 1"
+        case .noCover: gap = """
+            NOT EXISTS (SELECT 1 FROM edition_covers c WHERE c.edition_id = e.id)
+            """
+        case .nonBook: return "NOT \(book)"
+        }
+        return "(\(book) AND \(gap))"
+    }
+
+    static let from = """
+        FROM items i LEFT JOIN editions e ON e.id = i.edition_id
+        LEFT JOIN works w ON w.id = e.work_id
+        """
+    /// Mesmo livro em dois bundles = uma linha (a obra); sem obra, o item.
+    static let key = "COALESCE(e.work_id, -i.id)"
+}
+
+public struct HealthBook: Sendable, Identifiable, Equatable {
+    public var id: Int64
+    public var title: String
+}
+
+extension LibraryDatabase {
+    /// Livros com a lacuna, por titulo. `limit` cresce de 12 em 12 na UI.
+    public func healthBooks(_ gap: HealthGap, limit: Int) throws -> [HealthBook] {
+        try db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT MIN(i.id) AS id,
+                       COALESCE(NULLIF(TRIM(w.title),''), i.remote_name) AS t
+                \(HealthGap.from) WHERE \(gap.condition)
+                GROUP BY \(HealthGap.key)
+                ORDER BY t COLLATE NOCASE, id LIMIT ?
+                """, arguments: [limit])
+            .map { HealthBook(id: $0["id"], title: $0["t"]) }
+        }
+    }
 }
 
 extension LibraryDatabase {
@@ -74,7 +123,6 @@ extension LibraryDatabase {
                 .map { StatPoint(label: $0.key, value: $0.value) }
                 .sorted { $0.value == $1.value ? $0.label < $1.label
                                                : $0.value > $1.value }
-                .prefix(15).map { $0 }
             // conta LIVROS (items), não obras — o clique filtra a lista de
             // itens e a contagem precisa bater com o que aparece lá
             s.itemsPerAuthor = try StatPoint.fetchAll(d, sql: """
@@ -83,7 +131,7 @@ extension LibraryDatabase {
                 JOIN work_authors wa ON wa.author_id = a.id
                 JOIN editions e ON e.work_id = wa.work_id
                 JOIN items i ON i.edition_id = e.id
-                GROUP BY a.id ORDER BY value DESC, label LIMIT 12
+                GROUP BY a.id ORDER BY value DESC, label
                 """)
             s.editionsPerPubYear = try StatPoint.fetchAll(d, sql: """
                 SELECT substr(pub_date,1,4) AS label, COUNT(DISTINCT id) AS value
@@ -109,24 +157,15 @@ extension LibraryDatabase {
             s.totalDownloads = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM downloads") ?? 0
             s.totalBytes = try Int64.fetchOne(d,
                 sql: "SELECT COALESCE(SUM(size_bytes),0) FROM downloads") ?? 0
-            s.worksWithoutDescription = try Int.fetchOne(d, sql: """
-                SELECT COUNT(*) FROM works WHERE COALESCE(description,'') = ''
-                """) ?? 0
-            s.worksWithoutAuthor = try Int.fetchOne(d, sql: """
-                SELECT COUNT(*) FROM works w WHERE NOT EXISTS
-                    (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id)
-                """) ?? 0
-            s.skeletons = try Int.fetchOne(d, sql: """
-                SELECT COUNT(*) FROM editions
-                WHERE json_extract(extras,'$.skeleton') = 1
-                """) ?? 0
-            s.editionsWithoutCover = try Int.fetchOne(d, sql: """
-                SELECT COUNT(*) FROM editions e WHERE NOT EXISTS
-                    (SELECT 1 FROM edition_covers c WHERE c.edition_id = e.id)
-                """) ?? 0
-            s.nonBooks = try Int.fetchOne(d, sql: """
-                SELECT COUNT(*) FROM items i WHERE NOT \(Self.isBookSQL(item: "i"))
-                """) ?? 0
+            // uma passada so; conta livros distintos (como a lista)
+            let gaps = HealthGap.allCases
+            let cols = gaps.map {
+                "COUNT(DISTINCT CASE WHEN \($0.condition) THEN \(HealthGap.key) END)"
+            }
+                .joined(separator: ", ")
+            if let row = try Row.fetchOne(d, sql: "SELECT \(cols) \(HealthGap.from)") {
+                for (k, g) in gaps.enumerated() { s.health[g] = row[k] }
+            }
             return s
         }
     }

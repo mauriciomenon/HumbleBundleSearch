@@ -32,6 +32,10 @@ final class LibraryModel {
     var items: [ItemRow] = []
     var works: [WorkRow] = []
     var stats: LibraryStats?
+    /// Estado da tela de Estatisticas no modelo, nao na view: o "Voltar"
+    /// de um livro aberto de la recria a view e devolve lista aberta,
+    /// "exibir mais" e rolagem como estavam.
+    var statsUI = StatsUI()
     var formats: [String] = []
     var publishers: [String] = []
     var years: [String] = []
@@ -178,6 +182,22 @@ final class LibraryModel {
     func pushBack(items: Set<Int64>, works: Set<Int64>) {
         backStack.append(snapshot(items: items, works: works))
         if backStack.count > 30 { backStack.removeFirst() }
+    }
+
+    /// Abre/fecha a lista de uma lacuna da saude, ou cresce ate `limit`.
+    func showHealth(_ gap: HealthGap?, limit: Int = StatsUI.page) {
+        statsUI.openGap = gap
+        statsUI.gapShown = limit
+        guard let gap else { statsUI.gapBooks = []; return }
+        Task {
+            do {
+                let books = try await db?.healthBooks(gap, limit: limit) ?? []
+                // clique rapido em outra lacuna: resposta velha nao entra
+                if statsUI.openGap == gap { statsUI.gapBooks = books }
+            } catch {
+                Log.write("ui", "lista da saude (\(gap.rawValue)) falhou: \(error)")
+            }
+        }
     }
 
     /// Restaura secao + filtros; devolve a selecao pra view reaplicar.

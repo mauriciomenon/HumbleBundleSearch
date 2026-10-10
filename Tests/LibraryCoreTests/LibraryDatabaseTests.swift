@@ -1972,11 +1972,30 @@ import GRDB
     let game = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Game", machineName: "g"))
     _ = try await lib.upsertDownload(Download(itemId: game, format: "installer"))
     _ = try await lib.createSkeletalEditions()
-    let st = try await lib.stats()
-    #expect(st.skeletons == 2)            // livro e jogo ganham esqueleto
-    #expect(st.worksWithoutAuthor == 2)
-    #expect(st.editionsWithoutCover == 2) // sem icon no payload
-    #expect(st.nonBooks == 1)
+    // mesma obra em outro bundle: conta e lista UMA vez
+    let p2 = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k2", title: "B2"))
+    let copy = try await lib.upsertItem(Item(purchaseId: p2, remoteName: "Bare Book", machineName: "b"))
+    _ = try await lib.upsertDownload(Download(itemId: copy, format: "pdf"))
+    let full = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Full Book", machineName: "f"))
+    _ = try await lib.upsertDownload(Download(itemId: full, format: "epub"))
+    var it = Item(purchaseId: p, remoteName: "Full Book", machineName: "f"); it.id = full
+    var dr = EditionDraft(); dr.title = "Full Book"; dr.authors = ["A"]
+    dr.publisher = "P"; dr.pubDate = "2020"; dr.description = "d"
+    try await lib.apply(dr, to: it)
+    _ = try await lib.createSkeletalEditions()
+    let h = try await lib.stats().health
+    // por LIVRO; o jogo só conta como não-livro, o livro completo em nada
+    // (exceto capa, que o draft não trouxe)
+    #expect(h[.skeleton] == 1)
+    #expect(h[.noAuthor] == 1)
+    #expect(h[.noYear] == 1)
+    #expect(h[.noDescription] == 1)
+    #expect(h[.noTitle] == 0)
+    #expect(h[.noCover] == 2)
+    #expect(h[.nonBook] == 1)
+    // a lista é a mesma condição da contagem, paginada
+    #expect(try await lib.healthBooks(.noAuthor, limit: 12).map(\.id) == [book])
+    #expect(try await lib.healthBooks(.noCover, limit: 1).map(\.title) == ["Bare Book"])
 }
 
 /// Homonimo de outra editora: OpenLibrary devolve "The Shape of the Data"
