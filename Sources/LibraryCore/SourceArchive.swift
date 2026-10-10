@@ -17,10 +17,7 @@ import GRDB
 public enum SourceArchive {
     /// Banco que recebe o arquivo — o app/CLI registram o banco aberto.
     /// Sem banco anexado (testes), tudo segue sem cache.
-    nonisolated(unsafe) private static var attached: DatabaseQueue?
-
-    public static func attach(_ lib: LibraryDatabase) { attached = lib.db }
-    static func attach(queue: DatabaseQueue?) { attached = queue }
+    private static var attached: DatabaseQueue? { SharedDatabase.queue }
 
     /// Validade: resposta boa vale meses (livro publicado nao muda);
     /// "nao existe" (404) vale menos — o catalogo da fonte cresce.

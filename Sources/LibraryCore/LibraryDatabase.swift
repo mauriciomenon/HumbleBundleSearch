@@ -179,7 +179,7 @@ public struct SyncRunRow: Decodable, FetchableRecord, Sendable, Identifiable {
 
 public actor LibraryDatabase {
     // nonisolated: DatabaseQueue e Sendable e serializa sozinho — a UI
-    // le capas por esta mesma conexao (CoverStore.attach)
+    // le capas por esta mesma conexao (SharedDatabase)
     nonisolated let db: DatabaseQueue
     /// Arquivo do banco (nil = memoria) — copias e snapshots ficam ao lado.
     public nonisolated let path: String?
@@ -203,35 +203,31 @@ public actor LibraryDatabase {
             ?? DatabaseQueue(configuration: cfg)
         // backup antes de migrar: o db e o trabalho do usuario — uma
         // migracao ruim nao pode destruir o que ja foi enriquecido
-        if let p = path,
-           try db.read({ d in
-               try !Schema.migrator.hasCompletedMigrations(d) }) {
-            let f = DateFormatter()
-            f.dateFormat = "yyyyMMdd-HHmmss"
-            f.locale = Locale(identifier: "en_US_POSIX")
-            // WAL: commits nao-checkpointados moram no -wal — copiar so o
-            // .sqlite produziria um bak atrasado (crash sem checkpoint)
-            try? db.writeWithoutTransaction { d in
-                try d.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+        if let p = path {
+            let dir = Self.backupDir(for: p)
+            Self.adoptLegacyBackups(dbPath: p, into: dir)
+            if try db.read({ try !Schema.migrator.hasCompletedMigrations($0) }) {
+                let f = DateFormatter()
+                f.dateFormat = "yyyyMMdd-HHmmss"
+                f.locale = Locale(identifier: "en_US_POSIX")
+                let bak = dir.appendingPathComponent(
+                    "pre-migracao-\(f.string(from: Date())).sqlite")
+                // API de backup (inclui o que esta no -wal) → arquivo unico.
+                // Sem copia, NAO migra: migracao ruim sem volta e o pior caso
+                do {
+                    try Self.standaloneCopy(of: db, to: bak)
+                } catch {
+                    Log.write("db", "copia pre-migracao FALHOU — migracao adiada: \(error)")
+                    throw error
+                }
+                // rotacao: 5 copias pre-migracao bastam
+                let olds = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+                    .filter { $0.hasPrefix("pre-migracao-") }.sorted()
+                for old in olds.dropLast(5) {
+                    try? FileManager.default.removeItem(at: dir.appendingPathComponent(old))
+                }
+                Log.write("db", "copia pre-migracao: \(bak.lastPathComponent)")
             }
-            let bak = URL(fileURLWithPath: p + ".bak-" + f.string(from: Date()))
-            try? FileManager.default.copyItem(at: URL(fileURLWithPath: p),
-                                              to: bak)
-            // o bak tem o historico de compras inteiro — mesma perm do db
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: bak.path)
-            // rotacao: sem isso os backups acumulam pra sempre (1 por
-            // migracao pendente). Timestamp ordena lexicograficamente.
-            let base = URL(fileURLWithPath: p).lastPathComponent
-            let dir = URL(fileURLWithPath: p).deletingLastPathComponent()
-            let olds = ((try? FileManager.default
-                .contentsOfDirectory(atPath: dir.path)) ?? [])
-                .filter { $0.hasPrefix(base + ".bak-") }.sorted()
-            for old in olds.dropLast(5) {
-                try? FileManager.default.removeItem(
-                    at: dir.appendingPathComponent(old))
-            }
-            Log.write("db", "backup pre-migracao: \(bak.lastPathComponent)")
         }
         try Schema.migrator.migrate(db)
         // capas soltas em covers/ (formato antigo) entram no banco

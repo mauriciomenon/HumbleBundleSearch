@@ -1796,8 +1796,8 @@ import GRDB
         .appendingPathComponent("hbs-arch-\(UUID().uuidString).sqlite").path
     defer { for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + s) } }
     let lib = try LibraryDatabase(path: path)
-    SourceArchive.attach(lib)
-    defer { SourceArchive.attach(queue: nil) }
+    SharedDatabase.attach(lib)
+    defer { SharedDatabase.set(nil) }
 
     let u = URL(string: "https://books.example.invalid/v1?q=isbn:1&key=SECRET")!
     #expect(SourceArchive.key(u) == "https://books.example.invalid/v1?q=isbn:1")
@@ -1822,6 +1822,13 @@ import GRDB
     let img = URL(string: "https://books.example.invalid/c.jpg")!
     SourceArchive.store(img, status: 200, body: Data([0xFF, 0xD8, 0xFF]))
     #expect(SourceArchive.lookup(img) == nil)
+    // bloqueio gravado no banco (por outro processo) vale aqui, sem JSON
+    try await lib.db.write {
+        try $0.execute(sql: "INSERT INTO host_blocks(host, until) VALUES(?,?)",
+                       arguments: ["blocked.example.invalid", Date().addingTimeInterval(3600)])
+    }
+    #expect(await RateGate().isBlocked("blocked.example.invalid"))
+    #expect(await !RateGate().isBlocked("free.example.invalid"))
 }
 
 /// Sync incremental: so pula pedido do Humble com payload gravado ha
@@ -2043,4 +2050,23 @@ import GRDB
     let ro = try DatabaseQueue(path: snap.path, configuration: cfg)
     #expect(try await ro.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") } == "delete")
     #expect(try await ro.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM stores") } == 1)
+}
+
+/// Todas as copias num lugar: .bak antigo ao lado do banco vai pra
+/// backups/, e a copia pre-migracao nasce la como arquivo unico.
+@Test func backupsLiveInOneFolder() throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-bkdir-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let dbPath = dir.appendingPathComponent("lib.sqlite").path
+    try Data("old".utf8).write(to: URL(fileURLWithPath: dbPath + ".bak-20260101-000000"))
+    _ = try LibraryDatabase(path: dbPath)
+    let files = try FileManager.default.contentsOfDirectory(
+        atPath: dir.appendingPathComponent("backups").path).sorted()
+    #expect(files.contains("pre-migracao-20260101-000000.sqlite"))      // .bak adotado
+    #expect(files.filter { $0.hasPrefix("pre-migracao-2") }.count == 2, "\(files)") // + a desta abertura
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        .allSatisfy { !$0.contains(".bak-") })
+    #expect(!files.contains { $0.hasSuffix("-wal") })
 }

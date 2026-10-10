@@ -10,12 +10,9 @@ import GRDB
 /// recebem `Database` (mesma transacao); a UI le pela conexao do banco
 /// do app registrada com `attach` — mesma conexao, sem segunda porta.
 public enum CoverStore {
-    /// Conexao do banco aberto pelo app — so a UI usa (leitura sincrona
-    /// de miniaturas). Escrita unica no load(); unsafe = sem lock.
-    nonisolated(unsafe) private static var attached: DatabaseQueue?
-
-    /// O app registra o banco que abriu; antes disso a UI nao tem capa.
-    public static func attach(_ lib: LibraryDatabase) { attached = lib.db }
+    /// Conexao do banco do processo (SharedDatabase) — a UI le miniaturas
+    /// por ela; antes do banco abrir a UI nao tem capa.
+    private static var attached: DatabaseQueue? { SharedDatabase.queue }
 
     public enum StoreError: Error { case noDatabase }
 

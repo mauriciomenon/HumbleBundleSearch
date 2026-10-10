@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 /// Toda chamada a serviço de terceiros (Google Books, OpenLibrary, capas,
 /// páginas de editora) passa por aqui. Antes não havia nada: o Google com
@@ -10,10 +11,11 @@ import Foundation
 ///    não furam o intervalo)
 ///  - disjuntor: 429/403/503 bloqueia o host pelo `Retry-After` (ou um
 ///    padrão por host) e as próximas chamadas falham SEM rede
-///  - bloqueio persistido em disco: o agente diário e o app respeitam o
-///    mesmo bloqueio, a rodada de amanhã não insiste num host barrado
+///  - bloqueio persistido no BANCO (tabela host_blocks): o agente diário e
+///    o app respeitam o mesmo bloqueio, a rodada de amanhã não insiste num
+///    host barrado. Era rate-blocks.json — migrado e apagado no 1º uso.
 public actor RateGate {
-    public static let shared = RateGate(store: RateGate.defaultStore)
+    public static let shared = RateGate()
 
     /// Host barrado — o chamador trata como "fonte indisponível", nunca
     /// como "livro não encontrado".
@@ -26,28 +28,62 @@ public actor RateGate {
     /// Resposta HTTP que não é 200 nem bloqueio (404, 500…).
     public struct HTTPStatus: Error { public let code: Int }
 
-    private let store: URL?
     private var lastSlot: [String: Date] = [:]
+    /// Ultima leitura de host_blocks — outro processo (agente) pode ter
+    /// barrado um host; relido a cada 15 s, nao a cada chamada.
+    private var blocksSyncedAt = Date.distantPast
     private var blockedUntil: [String: Date] = [:]
     private var calls: [String: Int] = [:]
     private var refusals: [String: Int] = [:]
     /// respostas servidas pelo SourceArchive, sem rede
     private var cacheHits: [String: Int] = [:]
 
-    init(store: URL?) {
-        self.store = store
-        if let store, let data = try? Data(contentsOf: store),
-           let raw = try? JSONDecoder().decode([String: Date].self, from: data) {
-            blockedUntil = raw.filter { $0.value > Date() }
+    init() {}
+
+    /// Arquivo antigo dos bloqueios — lido uma vez pro banco e apagado.
+    static var legacyStore: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("HumbleBundleSearch/rate-blocks.json")
+    }
+
+    /// Traz pra memoria os bloqueios vigentes do banco (inclusive os que
+    /// o outro processo gravou). Sem banco anexado: so memoria.
+    private func syncBlocks(force: Bool = false) {
+        let now = Date()
+        guard let q = SharedDatabase.queue,
+              force || now.timeIntervalSince(blocksSyncedAt) > 15 else { return }
+        blocksSyncedAt = now
+        do {
+            try importLegacyBlocks(into: q)
+            let rows = try q.read { d in
+                try Row.fetchAll(d, sql: "SELECT host, until FROM host_blocks WHERE until > ?",
+                                 arguments: [now])
+            }
+            for r in rows {
+                let host: String = r["host"], until: Date = r["until"]
+                blockedUntil[host] = max(blockedUntil[host] ?? .distantPast, until)
+            }
+        } catch {
+            Log.write("rate", "falha ao ler bloqueios do banco: \(error)")
         }
     }
 
-    static let defaultStore: URL? = {
-        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory,
-                                                 in: .userDomainMask).first
-        else { return nil }
-        return dir.appendingPathComponent("HumbleBundleSearch/rate-blocks.json")
-    }()
+    private func importLegacyBlocks(into q: DatabaseQueue) throws {
+        guard let url = Self.legacyStore,
+              FileManager.default.fileExists(atPath: url.path) else { return }
+        let raw = (try? Data(contentsOf: url))
+            .flatMap { try? JSONDecoder().decode([String: Date].self, from: $0) } ?? [:]
+        try q.write { d in
+            for (host, until) in raw where until > Date() {
+                try d.execute(sql: """
+                    INSERT INTO host_blocks(host, until, reason) VALUES(?,?,'migrado')
+                    ON CONFLICT(host) DO UPDATE SET until = MAX(until, excluded.until)
+                    """, arguments: [host, until])
+            }
+        }
+        try FileManager.default.removeItem(at: url)
+        Log.write("rate", "rate-blocks.json migrado pro banco (\(raw.count) hosts) e removido")
+    }
 
     /// Intervalo mínimo entre chamadas ao mesmo host. Conservador de
     /// propósito: o app roda em lote, ninguém espera resposta interativa.
@@ -82,6 +118,7 @@ public actor RateGate {
                                        httpVersion: nil, headerFields: nil)!
             return (hit.body, resp)
         }
+        syncBlocks() // bloqueio gravado por outro processo vale aqui
         let now = Date()
         if let until = blockedUntil[host], until > now {
             refusals[host, default: 0] += 1
@@ -131,7 +168,8 @@ public actor RateGate {
     /// Host barrado agora? Laços longos param cedo em vez de iterar
     /// centenas de itens só pra receber `Blocked` em cada um.
     public func isBlocked(_ host: String) -> Bool {
-        (blockedUntil[host] ?? .distantPast) > Date()
+        syncBlocks()
+        return (blockedUntil[host] ?? .distantPast) > Date()
     }
 
     /// "openlibrary.org 120 chamadas, www.googleapis.com bloqueado…" —
@@ -151,14 +189,19 @@ public actor RateGate {
     private func block(_ host: String, until: Date, code: Int) {
         blockedUntil[host] = until
         Log.write("rate", "\(host) HTTP \(code) — bloqueado até \(until)")
-        guard let store else { return }
-        // relê o arquivo: app e agente diário escrevem no mesmo
-        var merged = (try? Data(contentsOf: store))
-            .flatMap { try? JSONDecoder().decode([String: Date].self, from: $0) } ?? [:]
-        merged = merged.filter { $0.value > Date() }
-        merged[host] = until
-        if let data = try? JSONEncoder().encode(merged) {
-            try? data.write(to: store, options: .atomic)
+        guard let q = SharedDatabase.queue else { return }
+        do {
+            // MAX: app e agente podem barrar o mesmo host — vale o mais longo
+            try q.write { d in
+                try d.execute(sql: """
+                    INSERT INTO host_blocks(host, until, reason) VALUES(?,?,?)
+                    ON CONFLICT(host) DO UPDATE SET until = MAX(until, excluded.until),
+                        reason = excluded.reason
+                    """, arguments: [host, until, "HTTP \(code)"])
+            }
+        } catch {
+            // bloqueio em memoria continua valendo nesta execucao
+            Log.write("rate", "falha ao gravar bloqueio de \(host): \(error)")
         }
     }
 }

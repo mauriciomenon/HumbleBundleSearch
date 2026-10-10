@@ -1,20 +1,30 @@
 import Foundation
+import GRDB
 
-/// Estado do enrich em processo separado (`--enrich` no próprio
-/// binário): o filho grava `pid + fase` neste JSON dentro de
-/// Application Support; o app lê para mostrar o progresso e mata pelo
-/// pid no Cancelar. Fechar o app não encerra o filho — cada item
-/// commita sozinho (WAL), nada se perde. Na próxima abertura o app
-/// "adota" um status cujo pid ainda vive e volta a mostrar/matar o job.
+/// Enrich em processo separado (`--enrich` no proprio binario). O estado
+/// de cada execucao — pid, fase, resultado — mora na tabela `job_runs` do
+/// banco (antes: enrich-status.json + enrich-result.json, sem historico).
+/// O app le de la para mostrar o progresso e mata pelo pid no Cancelar.
+/// Fechar o app nao encerra o filho (salvo opcao em Ajustes) — cada item
+/// commita sozinho, nada se perde. Na proxima abertura o app "adota" uma
+/// execucao aberta cujo pid ainda vive.
+///
+/// Fica em arquivo SO o flock: e o primitivo certo para exclusao entre
+/// processos — o kernel solta o lock quando o processo morre, inclusive
+/// num crash; uma linha de tabela ficaria "presa" ate alguem limpar.
 public enum EnrichJob {
-    public struct Status: Codable, Sendable {
+    public struct Status: Sendable {
         public var pid: Int32
         public var phase: String
         public var updated: TimeInterval
     }
 
-    /// Testes apontam pra um diretorio temporario — o default e o
-    /// Application Support real, onde o status sobrevive ao processo.
+    public struct Result: Sendable {
+        public var updated: TimeInterval
+        public var summary: String
+    }
+
+    /// Testes apontam o LOCK pra um diretorio temporario.
     /// unsafe: so escrito em setUp/tearDown serial de teste.
     nonisolated(unsafe) static var dirOverride: URL?
 
@@ -24,37 +34,98 @@ public enum EnrichJob {
             .appendingPathComponent("HumbleBundleSearch", isDirectory: true)
     }
 
-    public static var statusURL: URL {
-        dir.appendingPathComponent("enrich-status.json")
+    private static var lockURL: URL { dir.appendingPathComponent("enrich.lock") }
+
+    /// Execucao aberta por ESTE processo (o filho).
+    nonisolated(unsafe) private static var currentRun: Int64?
+
+    /// Escrita de estado nunca derruba o job: sem banco ou com erro, loga.
+    private static func write(_ what: String, _ body: (Database) throws -> Void) {
+        guard let q = SharedDatabase.queue else { return }
+        do { try q.write(body) }
+        catch { Log.write("job", "falha ao gravar \(what): \(error)") }
     }
 
-    /// Arquivo só existe pro flock — o conteúdo não importa.
-    private static var lockURL: URL {
-        dir.appendingPathComponent("enrich.lock")
+    /// O filho grava sua fase — a 1a chamada abre a execucao.
+    public static func update(_ phase: String) {
+        let now = Date()
+        write("fase") { d in
+            if let id = currentRun {
+                try d.execute(sql: """
+                    UPDATE job_runs SET phase=?, updated_at=?
+                    WHERE id=? AND finished_at IS NULL
+                    """, arguments: [phase, now, id])
+            }
+            // sem execucao aberta deste processo (1a fase, ou a anterior
+            // ja foi fechada): abre uma nova — progresso nunca some
+            if currentRun == nil || d.changesCount == 0 {
+                try d.execute(sql: """
+                    INSERT INTO job_runs(kind,pid,phase,started_at,updated_at)
+                    VALUES('enrich',?,?,?,?)
+                    """, arguments: [getpid(), phase, now, now])
+                currentRun = d.lastInsertedRowID
+            }
+        }
     }
 
-    /// Relatorio do fim do job — separado do status vivo porque o
-    /// status some com o processo e o resumo precisa sobreviver pra
-    /// o app mostrar num box. Kill/crash nao gera resultado.
-    public struct Result: Codable, Sendable {
-        public var updated: TimeInterval
-        public var summary: String
+    /// Execucao em curso mais recente (de qualquer processo).
+    public static func read() -> Status? {
+        guard let q = SharedDatabase.queue else { return nil }
+        return try? q.read { d -> Status? in
+            guard let r = try Row.fetchOne(d, sql: """
+                    SELECT pid, phase, updated_at FROM job_runs
+                    WHERE kind='enrich' AND finished_at IS NULL
+                    ORDER BY id DESC LIMIT 1
+                    """) else { return nil }
+            let at: Date = r["updated_at"]
+            return Status(pid: r["pid"], phase: r["phase"] ?? "",
+                          updated: at.timeIntervalSince1970)
+        }
     }
 
-    public static var resultURL: URL {
-        dir.appendingPathComponent("enrich-result.json")
-    }
-
-    /// O filho grava o resumo final — o app le quando o processo morre.
+    /// O filho grava o resumo final e fecha a execucao.
     public static func finish(_ summary: String) {
-        let r = Result(updated: Date().timeIntervalSince1970,
-                       summary: summary)
-        try? JSONEncoder().encode(r).write(to: resultURL, options: .atomic)
+        let outcome = summary.hasPrefix("DESFEITO") ? "desfeito" : "ok"
+        write("resultado") { d in
+            guard let id = currentRun else { return }
+            try d.execute(sql: """
+                UPDATE job_runs SET finished_at=?, outcome=?, summary=? WHERE id=?
+                """, arguments: [Date(), outcome, summary, id])
+        }
+        currentRun = nil // execucao fechada: a proxima fase abre outra
     }
 
+    /// Ultimo resumo (sobrevive ao processo — o app mostra num box).
     public static func lastResult() -> Result? {
-        guard let d = try? Data(contentsOf: resultURL) else { return nil }
-        return try? JSONDecoder().decode(Result.self, from: d)
+        guard let q = SharedDatabase.queue else { return nil }
+        return try? q.read { d -> Result? in
+            guard let r = try Row.fetchOne(d, sql: """
+                    SELECT finished_at, summary FROM job_runs
+                    WHERE kind='enrich' AND summary IS NOT NULL
+                    ORDER BY id DESC LIMIT 1
+                    """) else { return nil }
+            let at: Date = r["finished_at"]
+            return Result(updated: at.timeIntervalSince1970, summary: r["summary"])
+        }
+    }
+
+    /// Fecha execucoes abertas sem processo vivo (crash, kill, Cancelar)
+    /// como "interrompido" — e a do proprio processo, se ainda aberta.
+    public static func clear() {
+        write("limpeza") { d in
+            let open = try Row.fetchAll(d, sql: """
+                SELECT id, pid FROM job_runs WHERE kind='enrich' AND finished_at IS NULL
+                """)
+            for r in open {
+                let id: Int64 = r["id"], pid: Int32 = r["pid"]
+                guard id == currentRun || !alive(pid) else { continue }
+                try d.execute(sql: """
+                    UPDATE job_runs SET finished_at=?, outcome='interrompido'
+                    WHERE id=? AND finished_at IS NULL
+                    """, arguments: [Date(), id])
+            }
+        }
+        currentRun = nil
     }
 
     /// Job vivo? O pid sozinho nao basta: se o filho crashou, o pid
@@ -75,26 +146,9 @@ public enum EnrichJob {
         return false
     }
 
-    /// O filho grava sua fase — atômico (tmp + rename), nunca truncado.
-    public static func update(_ phase: String) {
-        let s = Status(pid: getpid(), phase: phase,
-                       updated: Date().timeIntervalSince1970)
-        try? JSONEncoder().encode(s)
-            .write(to: statusURL, options: .atomic)
-    }
-
-    public static func read() -> Status? {
-        guard let d = try? Data(contentsOf: statusURL) else { return nil }
-        return try? JSONDecoder().decode(Status.self, from: d)
-    }
-
-    public static func clear() {
-        try? FileManager.default.removeItem(at: statusURL)
-    }
-
-    /// flock exclusivo não-bloqueante: impede dois enriches ao mesmo
-    /// tempo (toolbar + `launchd --daily` + CLI manual). O retorno é o
-    /// fd a segurar até o fim do job — `close(fd)` ou a morte do
+    /// flock exclusivo nao-bloqueante: impede dois enriches ao mesmo
+    /// tempo (toolbar + `launchd --daily` + CLI manual). O retorno e o
+    /// fd a segurar ate o fim do job — `close(fd)` ou a morte do
     /// processo soltam o lock automaticamente.
     public static func acquireLock() -> Int32? {
         let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
@@ -104,5 +158,12 @@ public enum EnrichJob {
             return nil
         }
         return fd
+    }
+
+    /// Arquivos JSON da versao antiga — removidos ao abrir o banco novo.
+    static func removeLegacyFiles() {
+        for f in ["enrich-status.json", "enrich-result.json"] {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
+        }
     }
 }

@@ -62,8 +62,7 @@ private func runCLI(_ label: String,
                 ?? LibraryDatabase.defaultURL().path
             let db = try LibraryDatabase(path: path)
             // agente/CLI tambem relem do arquivo antes de ir a rede
-            SourceArchive.attach(db)
-            CoverStore.attach(db)
+            SharedDatabase.attach(db)
             try await work(db, box)
         } catch is LibraryDatabase.SyncAuthError {
             print("sync: sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes")

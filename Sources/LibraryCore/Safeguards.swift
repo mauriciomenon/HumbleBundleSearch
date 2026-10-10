@@ -13,20 +13,24 @@ extension LibraryDatabase {
     /// Copia consistente do banco inteiro (API de backup do SQLite —
     /// funciona com o app e o agente lendo/escrevendo ao mesmo tempo).
     public func snapshot(to url: URL) throws {
-        try? FileManager.default.removeItem(at: url)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Self.standaloneCopy(of: db, to: url)
+    }
+
+    /// Copia consistente num ARQUIVO UNICO: a copia herda o modo WAL do
+    /// original e ficava com -wal/-shm soltos (e nao abria so-leitura).
+    /// Usada pela copia diaria, pelo guarda e pela copia pre-migracao.
+    nonisolated static func standaloneCopy(of src: DatabaseQueue, to url: URL) throws {
+        let fm = FileManager.default
+        for side in ["", "-wal", "-shm"] { try? fm.removeItem(atPath: url.path + side) }
+        try fm.createDirectory(at: url.deletingLastPathComponent(),
+                               withIntermediateDirectories: true)
         let dst = try DatabaseQueue(path: url.path)
-        try db.backup(to: dst)
-        // a copia herda o modo WAL do original: ficava com -wal/-shm soltos
-        // e nao abria so-leitura. Copia e arquivo unico e autonomo
+        try src.backup(to: dst)
         try dst.writeWithoutTransaction { try $0.execute(sql: "PRAGMA journal_mode = DELETE") }
         try dst.close()
-        for side in ["-wal", "-shm"] {
-            try? FileManager.default.removeItem(atPath: url.path + side)
-        }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600],
-                                               ofItemAtPath: url.path)
+        for side in ["-wal", "-shm"] { try? fm.removeItem(atPath: url.path + side) }
+        // a copia tem o historico de compras inteiro — mesma perm do banco
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     /// Volta o banco ao conteudo de `url` (copia por cima, mesma API).
@@ -162,6 +166,29 @@ extension LibraryDatabase {
         }
         Log.write("backup", "copia diaria: \(url.lastPathComponent)")
         return url
+    }
+
+    /// Copias antigas `library.sqlite.bak-<ts>` (ao lado do banco) vao pra
+    /// pasta backups/ — todas as copias num lugar so. Mover, nunca apagar.
+    nonisolated static func adoptLegacyBackups(dbPath: String, into dir: URL) {
+        let fm = FileManager.default
+        let home = URL(fileURLWithPath: dbPath).deletingLastPathComponent()
+        let base = URL(fileURLWithPath: dbPath).lastPathComponent + ".bak-"
+        let olds = ((try? fm.contentsOfDirectory(atPath: home.path)) ?? [])
+            .filter { $0.hasPrefix(base) }
+        guard !olds.isEmpty else { return }
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for name in olds {
+                let ts = String(name.dropFirst(base.count))
+                try fm.moveItem(at: home.appendingPathComponent(name),
+                                to: dir.appendingPathComponent("pre-migracao-\(ts).sqlite"))
+            }
+            Log.write("db", "\(olds.count) copia(s) .bak movidas para backups/")
+        } catch {
+            // copia continua onde estava — nada se perde
+            Log.write("db", "falha ao mover copias .bak: \(error)")
+        }
     }
 
     /// Pasta das copias, ao lado do banco.

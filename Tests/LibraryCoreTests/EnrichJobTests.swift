@@ -1,10 +1,11 @@
 import XCTest
 import Testing
+import GRDB
 import PDFKit
 import AppKit
 @testable import LibraryCore
 
-/// EnrichJob: o contrato do enrich persistente — status file que o
+/// EnrichJob: o contrato do enrich persistente — execucao em job_runs que o
 /// processo filho escreve e o app le, pid liveness pro Cancelar=kill,
 /// e o flock que impede dois enriches ao mesmo tempo.
 final class EnrichJobTests: XCTestCase {
@@ -17,9 +18,12 @@ final class EnrichJobTests: XCTestCase {
         try? FileManager.default.createDirectory(
             at: tmp, withIntermediateDirectories: true)
         EnrichJob.dirOverride = tmp
+        // estado do job mora no banco (job_runs) — banco em memoria por teste
+        SharedDatabase.attach(try! LibraryDatabase())
     }
 
     override func tearDown() {
+        SharedDatabase.set(nil)
         EnrichJob.dirOverride = nil
         try? FileManager.default.removeItem(at: tmp)
     }
@@ -37,8 +41,27 @@ final class EnrichJobTests: XCTestCase {
 
     /// O resumo de fim de job sobrevive a morte do processo — o app
     /// mostra no box quando o pid some.
+    /// Execucao aberta de processo morto (crash/kill) fecha como
+    /// "interrompido" — nao fica "rodando" pra sempre; a do proprio
+    /// processo tambem fecha no clear.
+    func testDeadRunClosedAsInterrupted() throws {
+        let q = try XCTUnwrap(SharedDatabase.queue)
+        try q.write { d in
+            try d.execute(sql: """
+                INSERT INTO job_runs(kind,pid,phase,started_at,updated_at)
+                VALUES('enrich', 999999, 'x', datetime('now'), datetime('now'))
+                """)
+        }
+        XCTAssertEqual(EnrichJob.read()?.pid, 999999)
+        EnrichJob.clear()
+        XCTAssertNil(EnrichJob.read())
+        let outcome = try q.read { try String.fetchOne($0, sql: "SELECT outcome FROM job_runs") }
+        XCTAssertEqual(outcome, "interrompido")
+    }
+
     func testResultRoundTrip() {
         XCTAssertNil(EnrichJob.lastResult())
+        EnrichJob.update("Iniciando…")
         EnrichJob.finish("12/30 com metadados · 4 capas")
         let r = EnrichJob.lastResult()
         XCTAssertEqual(r?.summary, "12/30 com metadados · 4 capas")

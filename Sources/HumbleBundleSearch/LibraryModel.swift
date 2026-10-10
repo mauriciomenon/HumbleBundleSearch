@@ -210,7 +210,10 @@ final class LibraryModel {
         let dir = LibraryDatabase.backupDir(for: path)
         return ((try? FileManager.default.contentsOfDirectory(
             at: dir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix("library-") }
+            // copias diarias e pre-migracao: todas restauraveis
+            .filter { $0.pathExtension == "sqlite"
+                      && ($0.lastPathComponent.hasPrefix("library-")
+                          || $0.lastPathComponent.hasPrefix("pre-migracao-")) }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
@@ -262,8 +265,8 @@ final class LibraryModel {
                     ?? (try? LibraryDatabase.defaultURL()),
                   let db = try? LibraryDatabase(path: url.path) else { return }
             self.db = db
-            CoverStore.attach(db) // capas moram neste banco
-            SourceArchive.attach(db) // respostas das fontes tambem
+            // capas, respostas das fontes, bloqueios e jobs moram neste banco
+            SharedDatabase.attach(db)
             // copia do dia (7 guardadas) — em segundo plano, nao trava a UI
             let dir = LibraryDatabase.backupDir(for: url.path)
             Task.detached { try? await db.dailyBackup(dir: dir) }

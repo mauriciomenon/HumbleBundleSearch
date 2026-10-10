@@ -248,6 +248,27 @@ enum Schema {
                    OR json_extract(extras,'$.pub_fail') IS NOT NULL
                 """)
         }
+        // estado de execucao no banco, nao em JSON solto: bloqueios de host
+        // (era rate-blocks.json) e cada execucao de job com fase/resultado
+        // (era enrich-status.json + enrich-result.json, sem historico)
+        m.registerMigration("v8-runtime-state") { db in
+            try db.create(table: "host_blocks") { t in
+                t.primaryKey("host", .text)
+                t.column("until", .datetime).notNull()
+                t.column("reason", .text)
+            }
+            try db.create(table: "job_runs") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("kind", .text).notNull()          // enrich
+                t.column("pid", .integer).notNull()
+                t.column("phase", .text)
+                t.column("started_at", .datetime).notNull()
+                t.column("updated_at", .datetime).notNull()
+                t.column("finished_at", .datetime)          // NULL = em curso
+                t.column("outcome", .text)                  // ok | desfeito | interrompido
+                t.column("summary", .text)
+            }
+        }
         return m
     }()
 }
