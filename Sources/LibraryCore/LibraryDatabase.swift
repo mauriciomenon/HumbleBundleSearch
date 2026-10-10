@@ -210,8 +210,11 @@ public actor LibraryDatabase {
                 let f = DateFormatter()
                 f.dateFormat = "yyyyMMdd-HHmmss"
                 f.locale = Locale(identifier: "en_US_POSIX")
+                // sufixo aleatorio: dois processos (app + agente, ou testes
+                // em paralelo) no mesmo segundo gravavam o MESMO arquivo e
+                // o backup falhava com SQLITE_IOERR — e a migracao abortava
                 let bak = dir.appendingPathComponent(
-                    "pre-migracao-\(f.string(from: Date())).sqlite")
+                    "pre-migracao-\(f.string(from: Date()))-\(UUID().uuidString.prefix(8)).sqlite")
                 // API de backup (inclui o que esta no -wal) → arquivo unico.
                 // Sem copia, NAO migra: migracao ruim sem volta e o pior caso
                 do {
