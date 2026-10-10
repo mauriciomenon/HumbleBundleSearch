@@ -123,7 +123,7 @@ import GRDB
         return d
     }()
 
-    let r = try await lib.enrichMissing { _ in draft }
+    let r = try await lib.enrichMissing { _, _ in draft }
     #expect(r.checked == 2 && r.matched == 2 && r.failed == 0)
 
     // dedup: mesmo work, mesma edition nos dois items
@@ -150,7 +150,7 @@ import GRDB
     _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Book: Alt Title", machineName: "b2"))
 
     // títulos normalizados diferentes → 2 works
-    let r = try await lib.enrichMissing { title in
+    let r = try await lib.enrichMissing { title, _ in
         var d = EditionDraft()
         d.title = title
         d.isbn13 = title == "Some Book" ? "9780000000019" : "9780000000002"
@@ -611,7 +611,7 @@ import GRDB
     let storeId = try await lib.upsertStore(name: "humble")
     let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
     let i1 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Great Book"))
-    _ = try await lib.enrichMissing { _ in
+    _ = try await lib.enrichMissing { _, _ in
         var d = EditionDraft()
         d.title = "Some Great Book"
         d.isbn13 = "9781234567897"
@@ -621,7 +621,7 @@ import GRDB
     // segunda obra com ordinal no título — direção "anterior" por edição
     _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Another Book",
                                       machineName: "another"))
-    _ = try await lib.enrichMissing { _ in
+    _ = try await lib.enrichMissing { _, _ in
         var d = EditionDraft()
         d.title = "Another Book, Second Edition"
         d.isbn13 = "9781234567804"
@@ -730,7 +730,7 @@ import GRDB
     for (name, work) in titles {
         _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: name,
                                           machineName: name))
-        _ = try await lib.enrichMissing { q in
+        _ = try await lib.enrichMissing { q, _ in
             guard LibraryDatabase.searchVariants(name).contains(q) else { return nil }
             var d = EditionDraft(); d.title = work; return d
         }
@@ -790,7 +790,7 @@ import GRDB
     let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
     _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Handbook 1ed",
                                       machineName: "h1"))
-    _ = try await lib.enrichMissing { _ in
+    _ = try await lib.enrichMissing { _, _ in
         var d = EditionDraft()
         d.title = "Handbook"
         d.isbn13 = "9781234567897"
@@ -807,7 +807,7 @@ import GRDB
     // comprei a 2nd e o enrich jogou na mesma edição → agora é a mesma
     _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Handbook, 2nd Edition",
                                       machineName: "h2"))
-    _ = try await lib.enrichMissing { _ in
+    _ = try await lib.enrichMissing { _, _ in
         var d = EditionDraft()
         d.title = "Handbook"
         d.isbn13 = "9781234567897"
@@ -825,7 +825,7 @@ import GRDB
     let storeId = try await lib.upsertStore(name: "humble")
     let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
     let i1 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Great Book"))
-    _ = try await lib.enrichMissing { _ in
+    _ = try await lib.enrichMissing { _, _ in
         var d = EditionDraft()
         d.title = "Some Great Book"
         d.isbn13 = "9781234567897"
@@ -854,7 +854,7 @@ import GRDB
     // edição sem capa ganha URL derivada do ISBN (OpenLibrary covers)
     _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Other Book",
                                       machineName: "ob"))
-    _ = try await lib.enrichMissing { _ in
+    _ = try await lib.enrichMissing { _, _ in
         var d = EditionDraft()
         d.title = "Other Book"
         d.isbn13 = "9788500608698"
@@ -872,7 +872,7 @@ import GRDB
     let storeId = try await lib.upsertStore(name: "humble")
     let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
     let i1 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Some Book"))
-    _ = try await lib.enrichMissing { _ in
+    _ = try await lib.enrichMissing { _, _ in
         var d = EditionDraft()
         d.title = "Some Book"
         d.isbn13 = "9781234567897"
@@ -909,7 +909,7 @@ import GRDB
     // do OpenLibrary cobre via description + subjects
     let i2 = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Other",
                                           machineName: "other"))
-    _ = try await lib.enrichMissing { _ in
+    _ = try await lib.enrichMissing { _, _ in
         var d = EditionDraft()
         d.title = "Other"
         d.isbn13 = "9788500608698"
@@ -1056,7 +1056,7 @@ import GRDB
 
     // quando uma fonte indexa o ISBN, a esquelética vira edição cheia
     let upgraded = try await lib.upgradeSkeletalEditions(
-        fetch: { _ in nil },
+        fetch: { _, _ in nil },
         isbnFetch: { _ in
             var d = EditionDraft()
             d.title = "Thing Book"; d.authors = ["A. Writer"]
@@ -1068,8 +1068,31 @@ import GRDB
     #expect(info?.authors == "A. Writer")
     #expect(info?.pubDate == "2025")
     // upgrade é re-rodável: flag skeleton já saiu
-    #expect(try await lib.upgradeSkeletalEditions(fetch: { _ in nil },
+    #expect(try await lib.upgradeSkeletalEditions(fetch: { _, _ in nil },
                                                   isbnFetch: { _ in nil }) == 0)
+}
+
+/// Esqueleto sem ISBN cai na busca por título: o payee tem que chegar à
+/// cadeia, senão o OL devolve homônimo de outra editora e o Apple nem é
+/// consultado.
+@Test func skeletonUpgradePassesPayeeToTitleChain() async throws {
+    let lib = try LibraryDatabase()
+    let storeId = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: storeId, remoteKey: "a", title: "B"))
+    let i = try await lib.upsertItem(Item(purchaseId: p, remoteName: "The Shape of Data",
+                                          machineName: "x", extras: #"{"payee":"No Starch Press"}"#))
+    _ = try await lib.upsertDownload(Download(itemId: i, format: "pdf"))
+    #expect(try await lib.createSkeletalEditions() == 1)
+    let upgraded = try await lib.upgradeSkeletalEditions(
+        fetch: { title, payee in
+            guard payee == "No Starch Press" else { return nil }
+            var d = EditionDraft()
+            d.title = title; d.authors = ["G. Pinker"]; d.publisher = "No Starch Press"
+            return d
+        },
+        isbnFetch: { _ in nil })
+    #expect(upgraded == 1)
+    #expect(try await lib.editionInfo(itemId: i)?.authors == "G. Pinker")
 }
 
 @Test func enrichItemRetriesOnlyThatItem() async throws {
@@ -1086,7 +1109,7 @@ import GRDB
 
     // re-tenta só i1 via ISBN da URL — i2 fica esquelético.
     // pubFetch stubado: sem ele o teste batia em packtpub.com de verdade
-    let ok = try await lib.enrichItem(i1, fetch: { _ in nil }, isbnFetch: { _ in
+    let ok = try await lib.enrichItem(i1, fetch: { _, _ in nil }, isbnFetch: { _ in
         var d = EditionDraft()
         d.title = "Thing Book"; d.authors = ["A. Writer"]
         d.publisher = "Packt Publishing"; d.pubDate = "2025"
@@ -1102,10 +1125,10 @@ import GRDB
     #expect(try await lib.editionInfo(itemId: i2)?.isSkeleton == true)
 
     // sem match em nenhuma fonte → false, nada muda
-    #expect(try await lib.enrichItem(i2, fetch: { _ in nil },
+    #expect(try await lib.enrichItem(i2, fetch: { _, _ in nil },
                                     isbnFetch: { _ in nil }) == false)
     // item inexistente → false
-    #expect(try await lib.enrichItem(9999, fetch: { _ in nil },
+    #expect(try await lib.enrichItem(9999, fetch: { _, _ in nil },
                                      isbnFetch: { _ in nil }) == false)
 }
 
@@ -1430,7 +1453,7 @@ import GRDB
     _ = try await lib.upsertItem(Item(purchaseId: pOld, remoteName: "AAA", machineName: "a"))
     _ = try await lib.upsertItem(Item(purchaseId: pNew, remoteName: "ZZZ", machineName: "z"))
 
-    try await lib.enrichMissing { title in
+    try await lib.enrichMissing { title, _ in
         var d = EditionDraft()
         d.title = title
         if title == "AAA" {

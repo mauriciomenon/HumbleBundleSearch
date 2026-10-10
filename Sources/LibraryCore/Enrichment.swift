@@ -276,7 +276,7 @@ extension LibraryDatabase {
     /// `fetch` injetável para testes/reprocessamento. Re-rodável.
     public func enrichMissing(
         limit: Int = 100,
-        fetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byTitle,
+        fetch: @Sendable (String, String?) async throws -> EditionDraft? = MetadataSources.byTitle(_:payee:),
         isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN
     ) async throws -> EnrichResult {
         var r = EnrichResult()
@@ -299,7 +299,7 @@ extension LibraryDatabase {
                     }
                     if draft == nil {
                         for q in Self.searchVariants(item.remoteName) {
-                            if let d = try await fetch(q)
+                            if let d = try await fetch(q, Self.payeeInExtras(item.extras))
                     .flatMap({ Self.fitEdition($0, to: item) }) { draft = d; break }
                         }
                     }
@@ -309,7 +309,7 @@ extension LibraryDatabase {
                         // Só aceita se o resultado também casar com o
                         // remoteName original do item.
                         for q in Self.slugVariants(item.extras) {
-                            if let d = try await fetch(q)
+                            if let d = try await fetch(q, Self.payeeInExtras(item.extras))
                     .flatMap({ Self.fitEdition($0, to: item) }),
                                let t = d.title,
                                Self.titleMatches(item.remoteName, t) {
@@ -747,7 +747,7 @@ extension LibraryDatabase {
     /// Casado → a edição nova absorve o item e a esquelética é podada.
     public func enrichItem(
         _ itemId: Int64,
-        fetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byTitle,
+        fetch: @Sendable (String, String?) async throws -> EditionDraft? = MetadataSources.byTitle(_:payee:),
         isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN,
         pubFetch: @Sendable (String) async -> PublisherMeta.Result
             = PublisherMeta.fetch
@@ -767,7 +767,7 @@ extension LibraryDatabase {
     @discardableResult
     public func enrichItemCore(
         _ itemId: Int64,
-        fetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byTitle,
+        fetch: @Sendable (String, String?) async throws -> EditionDraft? = MetadataSources.byTitle(_:payee:),
         isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN,
         pubFetch: @Sendable (String) async -> PublisherMeta.Result
             = PublisherMeta.fetch
@@ -798,14 +798,14 @@ extension LibraryDatabase {
         }
         if draft == nil {
             for q in Self.searchVariants(item.remoteName) {
-                if let d = try await fetch(q)
+                if let d = try await fetch(q, Self.payeeInExtras(item.extras))
                     .flatMap({ Self.fitEdition($0, to: item) }) { draft = d; break }
             }
         }
         if draft == nil {
             // idem enrichMissing: slug só vale confirmado pelo remoteName
             for q in Self.slugVariants(item.extras) {
-                if let d = try await fetch(q)
+                if let d = try await fetch(q, Self.payeeInExtras(item.extras))
                     .flatMap({ Self.fitEdition($0, to: item) }),
                    let t = d.title,
                    Self.titleMatches(item.remoteName, t) {
@@ -1219,7 +1219,7 @@ extension LibraryDatabase {
     @discardableResult
     public func upgradeSkeletalEditions(
         limit: Int = 50,
-        fetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byTitle,
+        fetch: @Sendable (String, String?) async throws -> EditionDraft? = MetadataSources.byTitle(_:payee:),
         isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN
     ) async throws -> Int {
         struct E: Sendable { var id: Int64; var title: String; var isbn: String?; var item: Item }
@@ -1276,7 +1276,7 @@ extension LibraryDatabase {
                 if draft == nil {
                     for q in Self.searchVariants(e.item.remoteName) {
                         do {
-                            if let d = try await fetch(q).flatMap({
+                            if let d = try await fetch(q, Self.payeeInExtras(e.item.extras)).flatMap({
                                 Self.fitEdition($0, to: e.item)
                             }) { draft = d; break }
                         } catch is MetadataSources.Unreachable { unreachable = true
