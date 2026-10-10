@@ -233,6 +233,8 @@ struct StatsContent: View {
                          icon: "text.alignleft", tint: .secondary)
             }
 
+            HealthCard(stats: stats)
+
             chartsRow(
                 SectionCard(title: "Compras por ano — clique filtra",
                             icon: "calendar") {
@@ -314,6 +316,56 @@ struct StatsView: View {
             } else {
                 ContentUnavailableView("Sem dados", systemImage: "chart.bar")
             }
+        }
+    }
+}
+
+/// "Saude da biblioteca": as lacunas que antes so apareciam numa
+/// auditoria manual, mais o resultado do ultimo enriquecimento (inclusive
+/// quando a protecao o desfez). Lacuna zero some da lista.
+struct HealthCard: View {
+    let stats: LibraryStats
+
+    private var gaps: [(String, Int, String)] {
+        [("obras sem autor", stats.worksWithoutAuthor, "person.crop.circle.badge.questionmark"),
+         ("obras sem sinopse", stats.worksWithoutDescription, "text.alignleft"),
+         ("livros só com o título do Humble", stats.skeletons, "questionmark.square.dashed"),
+         ("edições sem capa", stats.editionsWithoutCover, "photo"),
+         ("itens que não são livro (fora da fila)", stats.nonBooks, "gamecontroller")]
+            .filter { $0.1 > 0 }
+    }
+
+    var body: some View {
+        SectionCard(title: "Saúde da biblioteca", icon: "stethoscope") {
+            VStack(alignment: .leading, spacing: 6) {
+                if gaps.isEmpty {
+                    Label("Nenhuma lacuna", systemImage: "checkmark.seal")
+                        .foregroundStyle(Palette.accent)
+                }
+                ForEach(gaps, id: \.0) { g in
+                    Label("\(g.1) \(g.0)", systemImage: g.2)
+                        .font(uiStyle(.callout))
+                }
+                if let last = EnrichJob.lastResult() {
+                    Divider()
+                    Text("Último enriquecimento — "
+                         + Date(timeIntervalSince1970: last.updated)
+                            .formatted(date: .abbreviated, time: .shortened))
+                        .font(uiStyle(.caption, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(last.summary)
+                        .font(uiStyle(.caption))
+                        .foregroundStyle(last.summary.hasPrefix("DESFEITO")
+                                         ? AnyShapeStyle(.orange)
+                                         : AnyShapeStyle(.secondary))
+                        .textSelection(.enabled)
+                }
+                Text("O enriquecimento preenche só o que falta, de várias "
+                     + "fontes (Google, OpenLibrary, Apple Books); se uma "
+                     + "rodada perder dado bom, é desfeita sozinha.")
+                    .font(uiStyle(.caption2)).foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

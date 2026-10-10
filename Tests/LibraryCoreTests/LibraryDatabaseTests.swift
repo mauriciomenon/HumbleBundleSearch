@@ -1930,3 +1930,20 @@ import Testing
     }
     #expect(tried == nil) // offline nao trava o livro por 30 dias
 }
+
+/// Saude: esqueleto sem autor/capa e um jogo aparecem nas contagens.
+@Test func statsReportHealthGaps() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    let book = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Bare Book", machineName: "b"))
+    _ = try await lib.upsertDownload(Download(itemId: book, format: "pdf"))
+    let game = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Game", machineName: "g"))
+    _ = try await lib.upsertDownload(Download(itemId: game, format: "installer"))
+    _ = try await lib.createSkeletalEditions()
+    let st = try await lib.stats()
+    #expect(st.skeletons == 2)            // livro e jogo ganham esqueleto
+    #expect(st.worksWithoutAuthor == 2)
+    #expect(st.editionsWithoutCover == 2) // sem icon no payload
+    #expect(st.nonBooks == 1)
+}

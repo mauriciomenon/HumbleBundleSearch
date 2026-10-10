@@ -23,6 +23,14 @@ public struct LibraryStats: Sendable {
     /// Obras ainda sem sinopse — cobertura de metadados, não só a fila
     /// de pendência (que conta só sem-edição/esqueléticas).
     public var worksWithoutDescription = 0
+    /// Saude da biblioteca — as mesmas lacunas da auditoria manual,
+    /// sempre visiveis (Estatisticas) em vez de descobertas por acaso.
+    public var worksWithoutAuthor = 0
+    /// Livros so com o titulo do Humble (nenhuma fonte identificou ainda).
+    public var skeletons = 0
+    public var editionsWithoutCover = 0
+    /// Itens do Humble que nao sao livro (jogo, oferta) — fora da fila.
+    public var nonBooks = 0
 }
 
 extension LibraryDatabase {
@@ -103,6 +111,21 @@ extension LibraryDatabase {
                 sql: "SELECT COALESCE(SUM(size_bytes),0) FROM downloads") ?? 0
             s.worksWithoutDescription = try Int.fetchOne(d, sql: """
                 SELECT COUNT(*) FROM works WHERE COALESCE(description,'') = ''
+                """) ?? 0
+            s.worksWithoutAuthor = try Int.fetchOne(d, sql: """
+                SELECT COUNT(*) FROM works w WHERE NOT EXISTS
+                    (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id)
+                """) ?? 0
+            s.skeletons = try Int.fetchOne(d, sql: """
+                SELECT COUNT(*) FROM editions
+                WHERE json_extract(extras,'$.skeleton') = 1
+                """) ?? 0
+            s.editionsWithoutCover = try Int.fetchOne(d, sql: """
+                SELECT COUNT(*) FROM editions e WHERE NOT EXISTS
+                    (SELECT 1 FROM edition_covers c WHERE c.edition_id = e.id)
+                """) ?? 0
+            s.nonBooks = try Int.fetchOne(d, sql: """
+                SELECT COUNT(*) FROM items i WHERE NOT \(Self.isBookSQL(item: "i"))
                 """) ?? 0
             return s
         }
