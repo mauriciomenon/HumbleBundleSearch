@@ -281,6 +281,62 @@ extension LibraryDatabase {
         }
     }
 
+    /// Resultado da busca de um livro nas fontes.
+    enum DraftLookup {
+        case found(EditionDraft)
+        case notFound
+        /// Nenhuma fonte respondeu (offline, quota, host fora): nao conta
+        /// como "procurado e nao achado" — senao o livro fica dias sem chance.
+        case unreachable
+    }
+
+    /// UMA busca de livro, usada pelos tres caminhos (itens sem edicao,
+    /// esqueletos, "tentar de novo" de um item). Antes cada um tinha a sua
+    /// copia, com tratamento de erro diferente: um engolia o bloqueio de
+    /// host e seguia batendo na fonte barrada, outro contava fonte fora do
+    /// ar como falha. Ordem: ISBN (conferido com isSameBook) → variantes do
+    /// titulo (fitEdition) → slug da URL (so se o titulo do resultado casa
+    /// com o do item). Fonte inacessivel numa consulta passa pra proxima;
+    /// bloqueio de host e cancelamento sobem (o chamador para o lote).
+    func findDraft(
+        for item: Item, isbn: String?,
+        fetch: @Sendable (String, String?) async throws -> EditionDraft?,
+        isbnFetch: @Sendable (String) async throws -> EditionDraft?
+    ) async throws -> DraftLookup {
+        var unreachable = false
+        let payee = Self.payeeInExtras(item.extras)
+        if let isbn, !isbn.isEmpty {
+            let (d, down) = try await Self.attempt { try await isbnFetch(isbn) }
+            unreachable = unreachable || down
+            if let d, Self.isSameBook(d, as: item) { return .found(d) }
+        }
+        for q in Self.searchVariants(item.remoteName) {
+            let (d, down) = try await Self.attempt { try await fetch(q, payee) }
+            unreachable = unreachable || down
+            if let d = d.flatMap({ Self.fitEdition($0, to: item) }) { return .found(d) }
+        }
+        // slug da URL e ambiguo — prefixo de titulos alheios ("a functional
+        // approach" casa "…to neuroanatomy"): so vale confirmado pelo titulo
+        for q in Self.slugVariants(item.extras) {
+            let (d, down) = try await Self.attempt { try await fetch(q, payee) }
+            unreachable = unreachable || down
+            if let d = d.flatMap({ Self.fitEdition($0, to: item) }),
+               let t = d.title, Self.titleMatches(item.remoteName, t) {
+                return .found(d)
+            }
+        }
+        return unreachable ? .unreachable : .notFound
+    }
+
+    /// Uma consulta: (resultado, fonte-inacessivel). Bloqueio de host e
+    /// cancelamento sobem; o resto e erro de verdade e tambem sobe.
+    static func attempt(_ run: () async throws -> EditionDraft?)
+        async throws -> (EditionDraft?, Bool) {
+        do { return (try await run(), false) }
+        catch is MetadataSources.Unreachable { return (nil, true) }
+        catch is URLError { return (nil, true) }
+    }
+
     /// Enriquece itens sem edição — varre o backlog inteiro via cursor de id
     /// (sem cursor, os sem-match ficavam na cabeça da fila e eram re-tentados
     /// a cada chamada, e a cauda nunca era consultada).
@@ -302,35 +358,13 @@ extension LibraryDatabase {
                 r.checked += 1
                 do {
                     // ISBN na URL da editora (Packt: /product/slug/978…) = match exato
-                    var draft: EditionDraft?
-                    if let isbn = Self.isbnInExtras(item.extras) {
-                        draft = try await isbnFetch(isbn).flatMap {
-                            Self.isSameBook($0, as: item) ? $0 : nil
-                        }
-                    }
-                    if draft == nil {
-                        for q in Self.searchVariants(item.remoteName) {
-                            if let d = try await fetch(q, Self.payeeInExtras(item.extras))
-                    .flatMap({ Self.fitEdition($0, to: item) }) { draft = d; break }
-                        }
-                    }
-                    if draft == nil {
-                        // slug da URL é ambíguo — prefixo de títulos alheios
-                        // ("a functional approach" casa "…to neuroanatomy").
-                        // Só aceita se o resultado também casar com o
-                        // remoteName original do item.
-                        for q in Self.slugVariants(item.extras) {
-                            if let d = try await fetch(q, Self.payeeInExtras(item.extras))
-                    .flatMap({ Self.fitEdition($0, to: item) }),
-                               let t = d.title,
-                               Self.titleMatches(item.remoteName, t) {
-                                draft = d; break
-                            }
-                        }
-                    }
-                    if let draft {
+                    switch try await findDraft(for: item, isbn: Self.isbnInExtras(item.extras),
+                                               fetch: fetch, isbnFetch: isbnFetch) {
+                    case .found(let draft):
                         try apply(draft, to: item)
                         r.matched += 1
+                    case .unreachable: r.netErrors += 1
+                    case .notFound: break
                     }
                 } catch is RateGate.Blocked {
                     // última fonte (OL) barrada: o resto do lote só
@@ -796,37 +830,19 @@ extension LibraryDatabase {
                 JOIN items i ON i.edition_id = e.id WHERE i.id = ?
                 """, arguments: [itemId])
         }
+        // ISBN gravado pode ter vindo de um casamento ERRADO — reusar sem
+        // conferir repetia o erro pra sempre (findDraft confere). Item de
+        // 2ª+ edição nem tenta o gravado: a busca antiga só achava a 1ª; vai
+        // pro título + fitEdition (sem ISBN > ISBN errado).
+        let isbn = Self.isbnInExtras(item.extras)
+            ?? ((Self.edition(name: item.remoteName, machine: item.machineName) ?? 1) < 2
+                ? storedISBN : nil)
         var draft: EditionDraft?
-        if let isbn = Self.isbnInExtras(item.extras) {
-            draft = try await isbnFetch(isbn).flatMap {
-                Self.isSameBook($0, as: item) ? $0 : nil
-            }
-        } else if let isbn = storedISBN,
-                  (Self.edition(name: item.remoteName, machine: item.machineName) ?? 1) < 2 {
-            // ISBN gravado pode ter vindo de um casamento ERRADO — reusar
-            // sem conferir repetia o erro pra sempre. Item de 2ª+ edição
-            // nem tenta: a busca antiga só achava a 1ª; vai pro título +
-            // fitEdition (sem ISBN > ISBN errado).
-            draft = try await isbnFetch(isbn).flatMap {
-                Self.isSameBook($0, as: item) ? $0 : nil
-            }
-        }
-        if draft == nil {
-            for q in Self.searchVariants(item.remoteName) {
-                if let d = try await fetch(q, Self.payeeInExtras(item.extras))
-                    .flatMap({ Self.fitEdition($0, to: item) }) { draft = d; break }
-            }
-        }
-        if draft == nil {
-            // idem enrichMissing: slug só vale confirmado pelo remoteName
-            for q in Self.slugVariants(item.extras) {
-                if let d = try await fetch(q, Self.payeeInExtras(item.extras))
-                    .flatMap({ Self.fitEdition($0, to: item) }),
-                   let t = d.title,
-                   Self.titleMatches(item.remoteName, t) {
-                    draft = d; break
-                }
-            }
+        switch try await findDraft(for: item, isbn: isbn, fetch: fetch, isbnFetch: isbnFetch) {
+        case .found(let d): draft = d
+        case .notFound: draft = nil
+        // "tentar de novo" manual: fonte fora do ar é o recado, não "sem resultado"
+        case .unreachable: throw MetadataSources.Unreachable()
         }
         guard var normalizedDraft = draft else {
             // sem match GB/OL a página da editora ainda pode render
@@ -1274,36 +1290,31 @@ extension LibraryDatabase {
             for e in eds {
                 if Task.isCancelled { break }
                 cursor = max(cursor, e.id)
+                // ISBN do esqueleto vem da URL da Humble — que erra (Docker
+                // Workshop no lugar de Azure): findDraft confere o livro
                 var draft: EditionDraft?
-                // nenhuma fonte respondeu (offline/todas barradas): nao
-                // marca "tentado" — senao ficaria 30 dias sem chance
-                var unreachable = false
-                if let isbn = e.isbn, !isbn.isEmpty {
-                    // ISBN do esqueleto vem da URL da Humble — que erra
-                    // (Docker Workshop no lugar de Azure): confere o livro
-                    do {
-                        draft = try await isbnFetch(isbn).flatMap {
-                            Self.isSameBook($0, as: e.item) ? $0 : nil
+                do {
+                    switch try await findDraft(for: e.item, isbn: e.isbn,
+                                               fetch: fetch, isbnFetch: isbnFetch) {
+                    case .found(let d): draft = d
+                    // nenhuma fonte respondeu: nao marca "tentado"
+                    case .unreachable: continue
+                    case .notFound:
+                        try await db.write { d in
+                            try Self.noteMiss(d, subject: "edition", id: e.id,
+                                              step: .skeletonUpgrade)
                         }
-                    } catch is MetadataSources.Unreachable { unreachable = true
-                    } catch {}
-                }
-                if draft == nil {
-                    for q in Self.searchVariants(e.item.remoteName) {
-                        do {
-                            if let d = try await fetch(q, Self.payeeInExtras(e.item.extras)).flatMap({
-                                Self.fitEdition($0, to: e.item)
-                            }) { draft = d; break }
-                        } catch is MetadataSources.Unreachable { unreachable = true
-                        } catch {}
                     }
-                }
-                if draft == nil && unreachable { continue }
-                if draft == nil {
-                    try await db.write { d in
-                        try Self.noteMiss(d, subject: "edition", id: e.id,
-                                          step: .skeletonUpgrade)
-                    }
+                } catch is RateGate.Blocked {
+                    // antes engolido: seguia batendo na fonte barrada pelo
+                    // resto dos esqueletos. Para; a proxima rodada retoma
+                    Log.write("enrich", "upgradeSkeletalEditions parou: \(await RateGate.shared.summary())")
+                    return upgraded
+                } catch is CancellationError {
+                    return upgraded
+                } catch {
+                    Log.write("enrich", "esqueleto \(e.id): \(error)")
+                    continue
                 }
                 if var d = draft {
                     // este caminho nao passa pelo apply() — normaliza aqui
