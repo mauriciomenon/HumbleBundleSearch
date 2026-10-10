@@ -1964,3 +1964,36 @@ import Testing
         accept: MetadataSources.titleAccept("The Shape of Data", payee: "No Starch Press"))
     #expect(got?.authors.first == "Colleen M. Farrelly")
 }
+
+/// Registro de buscas: espera cresce a cada falha (7 → 30 → 90 → 180),
+/// "nunca mais" so com permanent, acerto apaga, clear libera os temporarios.
+@Test func lookupLogBacksOffAndClears() async throws {
+    let lib = try LibraryDatabase()
+    #expect(LibraryDatabase.backoff(attempts: 1) == 7 * 86400)
+    #expect(LibraryDatabase.backoff(attempts: 2) == 30 * 86400)
+    #expect(LibraryDatabase.backoff(attempts: 9) == 180 * 86400)
+    func due(_ id: Int64, _ step: LookupStep) async throws -> Bool {
+        try await lib.db.read { d in
+            try Bool.fetchOne(d, sql: "SELECT \(LibraryDatabase.dueSQL(subject: "edition", id: String(id), step: step))") ?? false
+        }
+    }
+    #expect(try await due(1, .meta))
+    try await lib.db.write { try LibraryDatabase.noteMiss($0, subject: "edition", id: 1, step: .meta) }
+    #expect(try await !due(1, .meta))
+    #expect(try await due(1, .publisher))           // passo diferente
+    try await lib.db.write { try LibraryDatabase.noteMiss($0, subject: "edition", id: 1, step: .meta) }
+    let attempts = try await lib.db.read { try Int.fetchOne($0, sql: "SELECT attempts FROM lookups WHERE subject_id=1") }
+    #expect(attempts == 2)
+    // vencido volta a ser devido
+    try await lib.db.write { try LibraryDatabase.noteMiss($0, subject: "edition", id: 2, step: .meta,
+                                                         now: Date().addingTimeInterval(-60 * 86400)) }
+    #expect(try await due(2, .meta))
+    // nunca mais sobrevive ao clear; temporario nao
+    try await lib.db.write { try LibraryDatabase.noteMiss($0, subject: "edition", id: 3, step: .publisher, permanent: true) }
+    try await lib.clearLookups()
+    #expect(try await due(1, .meta))
+    #expect(try await !due(3, .publisher))
+    // acerto apaga
+    try await lib.db.write { try LibraryDatabase.noteHit($0, subject: "edition", id: 3, step: .publisher) }
+    #expect(try await due(3, .publisher))
+}

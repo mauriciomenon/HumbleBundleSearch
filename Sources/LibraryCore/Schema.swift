@@ -199,6 +199,55 @@ enum Schema {
                 t.column("fetched_at", .datetime).notNull()
             }
         }
+        // registro unico de buscas sem resultado (LookupLog) — converte as
+        // marcas soltas do extras e as remove
+        m.registerMigration("v7-lookup-log") { db in
+            try db.create(table: "lookups") { t in
+                t.column("subject", .text).notNull()      // edition | work
+                t.column("subject_id", .integer).notNull()
+                t.column("step", .text).notNull()
+                t.column("attempts", .integer).notNull().defaults(to: 1)
+                t.column("last_at", .text).notNull()
+                t.column("next_at", .text)                // NULL = nunca mais
+                t.primaryKey(["subject", "subject_id", "step"])
+            }
+            // datas antigas eram 'AAAA-MM-DD' com 30 dias fixos
+            for (subject, table, key, step) in [
+                ("edition", "editions", "upgrade_tried", "skeleton_upgrade"),
+                ("work", "works", "fill_tried", "work_fill"),
+                ("edition", "editions", "meta_tried", "meta"),
+            ] {
+                try db.execute(sql: """
+                    INSERT OR IGNORE INTO lookups(subject,subject_id,step,attempts,last_at,next_at)
+                    SELECT '\(subject)', id, '\(step)', 1,
+                           json_extract(extras,'$.\(key)') || ' 00:00:00',
+                           datetime(json_extract(extras,'$.\(key)'), '+30 days')
+                    FROM \(table) WHERE json_extract(extras,'$.\(key)') IS NOT NULL
+                    """)
+                try db.execute(sql: """
+                    UPDATE \(table) SET extras = json_remove(extras,'$.\(key)')
+                    WHERE json_extract(extras,'$.\(key)') IS NOT NULL
+                    """)
+            }
+            // pub_try=1: desistiu (404 ou 3 falhas) → nunca mais;
+            // pub_fail<3: falhas contadas, re-tenta em 7 dias
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO lookups(subject,subject_id,step,attempts,last_at,next_at)
+                SELECT 'edition', id, 'publisher',
+                       MAX(1, COALESCE(json_extract(extras,'$.pub_fail'),1)),
+                       datetime('now'),
+                       CASE WHEN COALESCE(json_extract(extras,'$.pub_try'),0) = 1
+                            THEN NULL ELSE datetime('now','+7 days') END
+                FROM editions
+                WHERE json_extract(extras,'$.pub_try') = 1
+                   OR COALESCE(json_extract(extras,'$.pub_fail'),0) > 0
+                """)
+            try db.execute(sql: """
+                UPDATE editions SET extras = json_remove(extras,'$.pub_try','$.pub_fail')
+                WHERE json_extract(extras,'$.pub_try') IS NOT NULL
+                   OR json_extract(extras,'$.pub_fail') IS NOT NULL
+                """)
+        }
         return m
     }()
 }

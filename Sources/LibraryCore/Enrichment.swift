@@ -987,9 +987,9 @@ extension LibraryDatabase {
                        OR (SELECT COALESCE(w.description,'') FROM works w
                             WHERE w.id = e.work_id) = '')
                   AND json_extract(i.extras,'$.url') IS NOT NULL
-                  AND COALESCE(json_extract(e.extras,'$.pub_try'),0) = 0
+                  AND \(Self.dueSQL(subject: "edition", id: "e.id", step: .publisher))
                 GROUP BY e.id -- copias da mesma edicao nao queimam
-                              -- tentativas: pub_fail e POR edicao
+                              -- tentativas: o registro e POR edicao
                 ORDER BY RANDOM() LIMIT ?
                 """, arguments: [limit])
             .compactMap { r in
@@ -1003,7 +1003,7 @@ extension LibraryDatabase {
         for r in rows {
             if Task.isCancelled { break }
             let m = await fetch(r.2)
-            // cancelamento nao e falha da editora — nao conta pub_fail
+            // cancelamento nao e falha da editora — nao registra busca
             if Task.isCancelled { break }
             try await db.write { d in
                 try applyPublisherMeta(m, eid: r.0, wid: r.1, d: d)
@@ -1017,7 +1017,7 @@ extension LibraryDatabase {
 
     /// Escreve capa/sinopse vindas da página da editora — compartilhado
     /// entre a passada em lote e o retry individual de um item.
-    /// pub_try só marca quando a página respondeu (reached).
+    /// "nunca mais" só quando a página respondeu (reached).
     nonisolated private func applyPublisherMeta(_ m: PublisherMeta.Result,
                                                 eid: Int64, wid: Int64,
                                                 d: Database) throws {
@@ -1040,21 +1040,10 @@ extension LibraryDatabase {
                 WHERE id=? AND COALESCE(description,'')=''
                 """, arguments: [desc, wid])
         }
-        // reached (200 ou URL morta) → para de tentar. Sem resposta
-        // → conta a falha; 3 falhas transitórias também param pra
-        // não ocupar a fila pra sempre
-        try d.execute(sql: """
-            UPDATE editions SET extras = json_set(
-                COALESCE(extras,'{}'),
-                '$.pub_try', CASE WHEN ?
-                             OR COALESCE(
-                                json_extract(extras,'$.pub_fail'),0)+1 >= 3
-                             THEN 1 ELSE 0 END,
-                '$.pub_fail', CASE WHEN ? THEN 0
-                             ELSE COALESCE(
-                                json_extract(extras,'$.pub_fail'),0)+1 END)
-            WHERE id=?
-            """, arguments: [m.reached, m.reached, eid])
+        // pagina respondeu (200 ou URL morta) → ja temos o que ela tem,
+        // nunca mais. Sem resposta (bloqueio, rede) → espera crescente
+        try Self.noteMiss(d, subject: "edition", id: eid, step: .publisher,
+                          permanent: m.reached)
     }
 
     /// Itens sem match externo viram edição "esquelética" com o que o payload
@@ -1227,10 +1216,8 @@ extension LibraryDatabase {
         var cursor: Int64 = 0
         // Antes: TODOS os esqueletos re-tentados em TODA rodada diária
         // (130 × GB+OL × variantes), e qualquer resultado aceito — inclusive
-        // relinkItems, que APAGA o esqueleto. Agora: 1 tentativa por
-        // esqueleto a cada 30 dias, resultado validado contra o item.
-        let retryAfter = Date().addingTimeInterval(-30 * 86400)
-            .formatted(.iso8601.year().month().day())
+        // relinkItems, que APAGA o esqueleto. Agora: re-tentativa pelo
+        // registro de buscas (espera crescente), resultado validado.
         while true {
             let after = cursor
             let eds = try await db.read { d in
@@ -1244,12 +1231,12 @@ extension LibraryDatabase {
                                             WHERE edition_id = e.id)
                     WHERE e.id > ?
                       AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 1
-                      AND COALESCE(json_extract(e.extras,'$.upgrade_tried'),'') < ?
+                      AND \(Self.dueSQL(subject: "edition", id: "e.id", step: .skeletonUpgrade))
                       -- jogo/oferta nao e livro: buscar "livro" pra ele
                       -- so podia trazer metadado de outra coisa
                       AND \(Self.isBookSQL(item: "i"))
                     ORDER BY e.id LIMIT ?
-                    """, arguments: [after, retryAfter, limit])
+                    """, arguments: [after, limit])
                 .map { r in
                     var it = Item(purchaseId: r["purchase_id"], remoteName: r["remote_name"],
                                   machineName: r["machine_name"], extras: r["iextras"])
@@ -1286,11 +1273,11 @@ extension LibraryDatabase {
                     }
                 }
                 if draft == nil && unreachable { continue }
-                try await db.write { d in
-                    try d.execute(sql: """
-                        UPDATE editions SET extras = json_set(
-                            COALESCE(extras,'{}'),'$.upgrade_tried',?) WHERE id=?
-                        """, arguments: [Date().formatted(.iso8601.year().month().day()), e.id])
+                if draft == nil {
+                    try await db.write { d in
+                        try Self.noteMiss(d, subject: "edition", id: e.id,
+                                          step: .skeletonUpgrade)
+                    }
                 }
                 if var d = draft {
                     // este caminho nao passa pelo apply() — normaliza aqui
@@ -1483,8 +1470,6 @@ extension LibraryDatabase {
         struct W { var wid: Int64; var title: String; var isbn: String?
                    var payee: String?
                    var needAuthor: Bool; var needDesc: Bool }
-        let retryAfter = Date().addingTimeInterval(-30 * 86400)
-            .formatted(.iso8601.year().month().day())
         let rows: [W] = try await db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT w.id AS wid, w.title AS title,
@@ -1500,13 +1485,12 @@ extension LibraryDatabase {
                                    WHERE wa.work_id = w.id)
                        OR COALESCE(w.description,'') = '')
                   AND \(Self.isBookSQL(item: "i"))
-                  AND COALESCE(json_extract(w.extras,'$.fill_tried'),'') < ?
+                  AND \(Self.dueSQL(subject: "work", id: "w.id", step: .workFill))
                 GROUP BY w.id ORDER BY w.id LIMIT ?
-                """, arguments: [retryAfter, limit])
+                """, arguments: [limit])
             .map { W(wid: $0["wid"], title: $0["title"], isbn: $0["isbn"],
                      payee: $0["payee"], needAuthor: $0["needAuthor"], needDesc: $0["needDesc"]) }
         }
-        let today = Date().formatted(.iso8601.year().month().day())
         var filled = 0
         for r in rows {
             if Task.isCancelled { break }
@@ -1537,10 +1521,7 @@ extension LibraryDatabase {
             if draft == nil && unreachable { continue }
             guard let draft else {
                 try await db.write { d in
-                    try d.execute(sql: """
-                        UPDATE works SET extras = json_set(COALESCE(extras,'{}'),
-                            '$.fill_tried', ?) WHERE id = ?
-                        """, arguments: [today, r.wid])
+                    try Self.noteMiss(d, subject: "work", id: r.wid, step: .workFill)
                 }
                 continue
             }
@@ -1805,7 +1786,7 @@ extension LibraryDatabase {
         var mSource: String?
         var d = prefetched
         // "a fonte RESPONDEU" (achou ou não) ≠ "falhou/bloqueada": só a
-        // primeira conta como tentativa — ver meta_tried no fim
+        // primeira conta como tentativa — ver noteMiss(.meta) no fim
         var responded = prefetched != nil
         if d == nil, needDesc {
             do { d = try await isbnFetch(isbn); responded = true } catch {}
@@ -1901,14 +1882,10 @@ extension LibraryDatabase {
         // fonte respondeu (com ou sem dado): marca a data. Antes só "achou"
         // marcava — edição que o OL não conhece era consultada de novo em
         // TODA rodada diária, para sempre: 841 chamadas ao OL por rodada.
-        // metaPass pula quem foi tentado nos últimos 30 dias.
+        // metaPass pula pelo registro de buscas (espera crescente).
         if responded {
-            let today = Date().formatted(.iso8601.year().month().day())
             try await db.write { db in
-                try db.execute(sql: """
-                    UPDATE editions SET extras = json_set(
-                        COALESCE(extras,'{}'),'$.meta_tried',?) WHERE id=?
-                    """, arguments: [today, id])
+                try Self.noteMiss(db, subject: "edition", id: id, step: .meta)
             }
         }
         return (wroteDesc, olData != nil)
@@ -1944,9 +1921,6 @@ extension LibraryDatabase {
         }
         var descN = 0, olN = 0
         var cursor: Int64 = 0
-        // tentada (fonte respondeu) nos últimos 30 dias → pula
-        let retryAfter = Date().addingTimeInterval(-30 * 86400)
-            .formatted(.iso8601.year().month().day())
         while true {
             let after = cursor
             let eds = try await db.read { d in
@@ -1960,10 +1934,10 @@ extension LibraryDatabase {
                     WHERE e.id > ?
                       AND COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) IS NOT NULL
                       AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 0
-                      AND COALESCE(json_extract(e.extras,'$.meta_tried'),'') < ?
+                      AND \(Self.dueSQL(subject: "edition", id: "e.id", step: .meta))
                       AND (\(whereExtra))
                     ORDER BY e.id LIMIT ?
-                    """, arguments: [after, retryAfter, limit])
+                    """, arguments: [after, limit])
                 .map { E(id: $0["id"], workId: $0["work_id"],
                          isbn: $0["isbn"]!,
                          needDesc: $0["need_desc"], needOL: $0["need_ol"]) }
@@ -2024,7 +1998,7 @@ public enum PublisherMeta {
         public var cover: String?
         public var description: String?
         /// HTTP 200 recebido — página existe mas não tinha meta útil.
-        /// Sem isso, falha de rede/Cloudflare marcaria pub_try=1 e o
+        /// Sem isso, falha de rede/Cloudflare viraria "nunca mais" e o
         /// item nunca mais seria tentado (mesmo bug das flags desc/ol).
         public var reached = false
     }
@@ -2049,7 +2023,7 @@ public enum PublisherMeta {
             return Result()
         }
         var r = Result()
-        // só 404/410 são morte definitiva → pub_try imediato. 403
+        // só 404/410 são morte definitiva → "nunca mais" já. 403
         // (Cloudflare/anti-bot) e 429 (rate limit) são transitórios —
         // o contador de falhas para depois de 3 tentativas em vez de
         // nunca mais retentar
