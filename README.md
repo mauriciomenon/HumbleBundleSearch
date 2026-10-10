@@ -26,7 +26,23 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **Dedup visual**: merge manual, desvincular, coleções/séries
 - **Estatísticas**: gráficos Swift Charts (compras/ano, gasto por moeda,
   editoras canônicas, autores, formatos) — contagem no rótulo de cada
-  barra, tooltip no hover, clique filtra a biblioteca
+  barra, tooltip no hover, clique filtra a biblioteca. Gráficos por ano
+  mantêm o tamanho da barra e rolam (abrem no mais recente); autores e
+  editoras de 12 em 12. **Saúde da biblioteca**: livros sem título, autor,
+  ano, editora, sinopse, capa — clique lista quais, cada um abre com
+  "Voltar" para a mesma altura da tela
+- **Pesquisa avançada** (barra lateral): condições campo/operador/valor —
+  contém, não contém, igual, diferente, começa/termina, regex, vazio,
+  maior/menor — por E ou OU, diferenciando maiúsculas/acentos por
+  condição. A consulta fica salva entre aberturas
+- **Baixar livros** (barra lateral): baixa os formatos escolhidos para
+  `~/Downloads/LivrosComprados` (ou outra pasta). Cada arquivo passa pela
+  pasta interna `.baixando/` e só aparece depois do md5 do Humble
+  conferido; link vencido é renovado no Humble; o mesmo arquivo em dois
+  bundles baixa uma vez; rodar de novo baixa só o que falta.
+  **Organizar**: nome por padrão (`{titulo} - {autor} ({ano})`, tokens de
+  metadados), uma pasta por editora, editoras que mantêm o nome original,
+  prévia antes de aplicar e **desfazer** (tabela `file_moves`)
 - **"Devo comprar?"**: cole o link de um bundle (ou os títulos) e veja o que
   você já tem, edições que possui, títulos parecidos e assuntos próximos
 - **Arquivos locais**: até 3 pastas globais de busca + vinculação por
