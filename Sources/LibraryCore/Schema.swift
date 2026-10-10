@@ -299,6 +299,35 @@ enum Schema {
                               AND COALESCE(json_extract(i.extras,'$.payee'),'') <> '')
                 """, arguments: StatementArguments(LibraryDatabase.distributors.map { "%\($0)%" }))
         }
+        // payee errado da Humble (livro Manning como "Packt"): aplica o
+        // resolvePayee aos itens ja importados; o esqueleto que herdou a
+        // editora errada e corrigido e volta pra fila de enriquecimento
+        m.registerMigration("v11-resolve-payee") { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT i.id, i.edition_id, i.extras, p.title,
+                       json_extract(i.extras,'$.url') AS url FROM items i
+                JOIN purchases p ON p.id = i.purchase_id
+                WHERE json_extract(i.extras,'$.url') IS NOT NULL
+                """)
+            for r in rows {
+                let extras: String = r["extras"]
+                let old = LibraryDatabase.payeeInExtras(extras)
+                guard let new = LibraryDatabase.resolvePayee(old, url: r["url"], bundle: r["title"]),
+                      new != old else { continue }
+                try db.execute(sql: """
+                    UPDATE items SET extras = json_set(extras,'$.payee',?,'$.payee_humble',?)
+                    WHERE id = ?
+                    """, arguments: [new, old, r["id"] as Int64])
+                guard let eid = r["edition_id"] as Int64? else { continue }
+                try db.execute(sql: """
+                    UPDATE editions SET publisher = ?
+                    WHERE id = ? AND publisher = ?
+                      AND COALESCE(json_extract(extras,'$.skeleton'),0) = 1
+                    """, arguments: [new, eid, old])
+                try db.execute(sql: "DELETE FROM lookups WHERE subject='edition' AND subject_id=?",
+                               arguments: [eid])
+            }
+        }
         return m
     }()
 }

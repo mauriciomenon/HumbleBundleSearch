@@ -134,6 +134,36 @@ private func seeded(urlExp: Int = 4_000_000_000) async throws -> (LibraryDatabas
     #expect(try await lib.editionInfo(itemId: it2.id!)?.publisher == "Packt Publishing")
 }
 
+/// Os dois casos reais: payee errado (Manning como Packt) e link errado
+/// (O'Reilly com link da Packt). O bundle desempata.
+@Test func payeeResolvedByLinkWhenBundleAgrees() {
+    #expect(LibraryDatabase.resolvePayee(
+        "Packt", url: "https://www.manning.com/books/rust-web-development",
+        bundle: "Humble Tech Book Bundle: Serious Web Development by Manning") == "Manning Publications")
+    #expect(LibraryDatabase.resolvePayee(
+        "O'Reilly", url: "https://www.packtpub.com/big-data/tensorflow-deep-learning",
+        bundle: "Humble Tech Book Bundle: Machine Learning, AI, and Bots by O'Reilly") == "O'Reilly")
+    // concordam (selo da mesma casa): nada muda
+    #expect(LibraryDatabase.resolvePayee("Springer", url: "https://www.apress.com/x", bundle: "by Apress") == "Springer")
+    // sem payee: o dominio basta
+    #expect(LibraryDatabase.resolvePayee(nil, url: "https://nostarch.com/x", bundle: nil) == "No Starch Press")
+}
+
+@Test func importStoresResolvedPayee() async throws {
+    let lib = try LibraryDatabase()
+    let order: [String: Any] = [
+        "gamekey": "g1", "product": ["human_name": "Bundle by Manning"],
+        "subproducts": [["machine_name": "rwd", "human_name": "Rust Web Development",
+                         "url": "https://www.manning.com/books/rust-web-development",
+                         "payee": ["human_name": "Packt"]]]]
+    try await lib.importOrders([order], source: "test")
+    let extras = try await lib.db.read { d in
+        try String.fetchOne(d, sql: "SELECT extras FROM items")
+    }
+    #expect(LibraryDatabase.payeeInExtras(extras) == "Manning Publications")
+    #expect(extras?.contains("payee_humble") == true)
+}
+
 @Test func organizerNamesFromPattern() {
     let s = OrganizeSource(path: "/r/gobook.pdf", downloadIds: [1], title: "Go: The Book",
                            authors: ["Ann Lee", "Bo"], publisher: "O’Reilly Media, Inc.",

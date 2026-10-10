@@ -207,9 +207,25 @@ extension LibraryDatabase {
                                        withIntermediateDirectories: true)
                 try fm.moveItem(at: tmp, to: to)
             } catch {
-                // nao achou destino: volta pro lugar de origem
-                try? fm.moveItem(at: tmp, to: URL(fileURLWithPath: m.from))
-                failures.append("\(to.lastPathComponent): \(error.localizedDescription)")
+                // nao achou destino: volta pro lugar de origem. Se nem isso
+                // der, o arquivo esta no nome temporario oculto — o banco
+                // passa a apontar pra la e a falha diz onde, senao o livro
+                // "sumia" (oculto e com local_path velho)
+                do {
+                    try fm.moveItem(at: tmp, to: URL(fileURLWithPath: m.from))
+                    failures.append("\(to.lastPathComponent): \(error.localizedDescription)")
+                } catch let back {
+                    try db.write { d in
+                        for id in m.downloadIds {
+                            try d.execute(sql: "UPDATE downloads SET local_path=? WHERE id=?",
+                                          arguments: [tmp.path, id])
+                        }
+                    }
+                    let msg = "\(to.lastPathComponent): \(error.localizedDescription); "
+                        + "não voltou ao lugar (\(back.localizedDescription)) — está em \(tmp.path)"
+                    failures.append(msg)
+                    Log.write("organize", "ARQUIVO PRESO \(msg)")
+                }
                 continue
             }
             try db.write { d in

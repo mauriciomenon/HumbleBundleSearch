@@ -151,6 +151,35 @@ public enum HumbleSync {
 }
 
 extension LibraryDatabase {
+    /// Editora pelo dominio do link do proprio livro.
+    static func publisherOfURL(_ url: String?) -> String? {
+        guard let host = url.flatMap({ URL(string: $0)?.host?.lowercased() }) else { return nil }
+        let map: [(String, String)] = [
+            ("packtpub.com", "Packt"), ("manning.com", "Manning Publications"),
+            ("oreilly.com", "O'Reilly"), ("makershed.com", "O'Reilly"),
+            ("makezine.com", "O'Reilly"), ("nostarch.com", "No Starch Press"),
+            ("informit.com", "Pearson"), ("ciscopress.com", "Pearson"),
+            ("wiley.com", "Wiley"), ("apress.com", "Springer"),
+            ("springer.com", "Springer"), ("pragprog.com", "Pragmatic Programmers"),
+        ]
+        return map.first { host == $0.0 || host.hasSuffix("." + $0.0) }?.1
+    }
+
+    /// Editora do item. A Humble erra as duas pistas, cada uma as vezes:
+    /// payee "Packt" num livro da Manning (link manning.com, bundle "by
+    /// Manning") e link packtpub.com num O'Reilly (payee e bundle "by
+    /// O'Reilly" certos). Payee e o padrao; o dominio do link so vence
+    /// quando discorda E o nome do bundle confirma o dominio.
+    static func resolvePayee(_ payee: String?, url: String?, bundle: String?) -> String? {
+        guard let payee, !payee.isEmpty else { return publisherOfURL(url) }
+        guard let fromURL = publisherOfURL(url),
+              publishingHouse(fromURL) != publishingHouse(payee),
+              let bundle else { return payee }
+        let b = AdvancedSearch.norm(bundle, false)
+        let says = { (p: String) in b.contains(AdvancedSearch.norm(canonicalPublisher(p), false)) }
+        return says(fromURL) && !says(payee) ? fromURL : payee
+    }
+
     /// Importa humble-export.json (array de orders) — M1.
     @discardableResult
     public func importHumbleExport(_ data: Data, source: String = "humble-export.json") throws -> ImportResult {
@@ -251,7 +280,13 @@ extension LibraryDatabase {
                 let name = sub.humanName ?? machine
                 guard !name.isEmpty else { continue }
                 var extras: [String: String] = [:]
-                if let payee = sub.payee?.humanName { extras["payee"] = payee }
+                if let payee = LibraryDatabase.resolvePayee(
+                    sub.payee?.humanName, url: sub.url,
+                    bundle: order.product?.humanName) {
+                    extras["payee"] = payee
+                    // o valor cru fica guardado quando foi corrigido
+                    if payee != sub.payee?.humanName { extras["payee_humble"] = sub.payee?.humanName }
+                }
                 if let url = sub.url { extras["url"] = url }
                 if let icon = sub.icon { extras["icon"] = icon }
                 let extrasJSON = extras.isEmpty ? nil
