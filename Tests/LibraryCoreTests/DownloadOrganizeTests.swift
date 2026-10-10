@@ -1,0 +1,192 @@
+import Foundation
+import CryptoKit
+import Testing
+@testable import LibraryCore
+
+private func md5(_ s: String) -> String {
+    Insecure.MD5.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
+}
+
+private func tempDir() throws -> URL {
+    let u = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-dl-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+    return u
+}
+
+/// Rede falsa: o conteudo de cada URL e o proprio nome do arquivo.
+private func fakeFetch(_ log: Log2? = nil, status: Int = 200) -> FileFetch {
+    { url in
+        log?.add(url.absoluteString)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data(url.lastPathComponent.utf8).write(to: tmp)
+        return (tmp, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+private final class Log2: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func add(_ s: String) { lock.lock(); items.append(s); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return items }
+}
+
+/// Biblioteca com 2 bundles; "Go Book" nos dois (mesmo md5), pdf+epub.
+private func seeded(urlExp: Int = 4_000_000_000) async throws -> (LibraryDatabase, [Int64]) {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    var ids: [Int64] = []
+    for (k, key) in ["k1", "k2"].enumerated() {
+        let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: key, title: "Bundle \(k)",
+                                                      purchasedAt: "2024-0\(k + 1)-01"))
+        var it = Item(purchaseId: p, remoteName: "Go Book", machineName: "go",
+                      extras: #"{"payee":"O'Reilly Media"}"#)
+        it.id = try await lib.upsertItem(it)
+        for f in ["pdf", "epub"] {
+            let name = "gobook.\(f)"
+            ids.append(try await lib.upsertDownload(Download(
+                itemId: it.id!, format: f, sizeBytes: 10,
+                url: "https://cdn.humble.com/x/\(name)?t=st=1~exp=\(urlExp)~hmac=z",
+                md5: md5(name))))
+        }
+        var d = EditionDraft(); d.title = "Go Book"; d.authors = ["Ann Lee"]
+        d.publisher = "O'Reilly Media"; d.pubDate = "2022"
+        try await lib.apply(d, to: it)
+    }
+    return (lib, ids)
+}
+
+@Test func downloadVerifiesDedupsAndResumes() async throws {
+    let (lib, _) = try await seeded()
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let calls = Log2()
+    let settings = DownloadSettings(root: root.path, formats: ["pdf", "epub"])
+    let r = try await lib.downloadBooks(settings, fetch: fakeFetch(calls), refresh: { _ in })
+    // 4 linhas, 2 arquivos distintos: baixa 2, vincula a copia do outro bundle
+    #expect(r.downloaded == 2 && r.linked == 2 && r.failures.isEmpty)
+    #expect(calls.all.count == 2)
+    let names = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+    #expect(names == [".baixando", "gobook.epub", "gobook.pdf"])
+    // segunda rodada: nada a baixar
+    let r2 = try await lib.downloadBooks(settings, fetch: fakeFetch(calls), refresh: { _ in })
+    #expect(r2.alreadyHad == 4 && r2.downloaded == 0 && calls.all.count == 2)
+}
+
+@Test func downloadRejectsCorruptFile() async throws {
+    let (lib, _) = try await seeded()
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let corrupt: FileFetch = { url in
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("lixo".utf8).write(to: tmp)
+        return (tmp, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+    let r = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf"]),
+                                        fetch: corrupt, refresh: { _ in })
+    #expect(r.downloaded == 0 && r.failures.count == 2)
+    // nada pela metade na pasta, nem na interna
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [".baixando"])
+    #expect(try FileManager.default.contentsOfDirectory(
+        atPath: root.appendingPathComponent(".baixando").path).isEmpty)
+}
+
+@Test func downloadRefreshesExpiredLinks() async throws {
+    let (lib, ids) = try await seeded(urlExp: 1000) // vencido
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let refreshed = Log2()
+    let r = try await lib.downloadBooks(
+        DownloadSettings(root: root.path, formats: ["pdf"]), fetch: fakeFetch(),
+        refresh: { key in
+            refreshed.add(key)
+            // o refresh real reimporta o pedido com link novo
+            for id in ids {
+                try await lib.db.write { d in
+                    try d.execute(sql: "UPDATE downloads SET url=replace(url,'exp=1000','exp=4000000000') WHERE id=?",
+                                  arguments: [id])
+                }
+            }
+        })
+    #expect(r.downloaded == 1 && r.linked == 1)
+    #expect(refreshed.all == ["k1"]) // o segundo bundle so vinculou
+    #expect(LibraryDatabase.isExpired("https://x/a.pdf?t=st=1~exp=1000~hmac=a"))
+    #expect(!LibraryDatabase.isExpired("https://x/a.pdf?t=st=1~exp=4000000000~hmac=a"))
+}
+
+/// Fonte que da o distribuidor como editora: grava a editora da Humble.
+@Test func distributorPublisherReplacedByPayee() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Rust Book", machineName: "r",
+                  extras: #"{"payee":"Packt"}"#)
+    it.id = try await lib.upsertItem(it)
+    var d = EditionDraft(); d.title = "Rust Book"; d.publisher = "de Gruyter GmbH, Walter"
+    try await lib.apply(d, to: it)
+    #expect(try await lib.editionInfo(itemId: it.id!)?.publisher == "Packt")
+    // editora de verdade (nao distribuidor) fica como veio
+    var it2 = Item(purchaseId: p, remoteName: "Go Book", machineName: "g",
+                   extras: #"{"payee":"Packt"}"#)
+    it2.id = try await lib.upsertItem(it2)
+    var d2 = EditionDraft(); d2.title = "Go Book"; d2.publisher = "Packt Publishing"
+    try await lib.apply(d2, to: it2)
+    #expect(try await lib.editionInfo(itemId: it2.id!)?.publisher == "Packt Publishing")
+}
+
+@Test func organizerNamesFromPattern() {
+    let s = OrganizeSource(path: "/r/gobook.pdf", downloadIds: [1], title: "Go: The Book",
+                           authors: ["Ann Lee", "Bo"], publisher: "O’Reilly Media, Inc.",
+                           year: nil, isbn: nil, format: "pdf", bundle: "B")
+    // ano vazio leva o "()" junto; ":" vira "-"
+    #expect(BookOrganizer.name(for: s, pattern: OrganizeOptions.defaultPattern) == "Go- The Book - Ann Lee.pdf")
+    #expect(BookOrganizer.name(for: s, pattern: "{editora} - {autores} - {original}") == "O'Reilly - Ann Lee, Bo - gobook.pdf")
+    #expect(BookOrganizer.publisherFolder("O'Reilly Media, Inc.") == "O'Reilly")
+    #expect(BookOrganizer.publisherFolder(nil) == "Sem editora")
+}
+
+@Test func organizeAppliesKeepsAndUndoes() async throws {
+    let (lib, _) = try await seeded()
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    _ = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf", "epub"]),
+                                    fetch: fakeFetch(), refresh: { _ in })
+    let fm = FileManager.default
+    // arquivo de fora que ja ocupa o nome alvo: plano desvia pra "(2)"
+    try fm.createDirectory(at: root.appendingPathComponent("O'Reilly"), withIntermediateDirectories: true)
+    try Data("x".utf8).write(to: root.appendingPathComponent("O'Reilly/Go Book - Ann Lee (2022).pdf"))
+
+    // editora marcada como "manter nome": so entra na pasta, nome do Humble
+    let keep = try await lib.organizePlan(root: root.path,
+                                          options: OrganizeOptions(keepName: ["O'Reilly"]))
+    #expect(keep.map { URL(fileURLWithPath: $0.to).lastPathComponent }.sorted()
+            == ["gobook.epub", "gobook.pdf"])
+
+    let opts = OrganizeOptions()
+    let plan = try await lib.organizePlan(root: root.path, options: opts)
+    #expect(plan.map { URL(fileURLWithPath: $0.to).lastPathComponent }.sorted()
+            == ["Go Book - Ann Lee (2022) (2).pdf", "Go Book - Ann Lee (2022).epub"])
+    #expect(plan.allSatisfy { $0.downloadIds.count == 2 }) // copia dos 2 bundles
+    let res = try await lib.applyOrganize(plan)
+    #expect(res.failures.isEmpty)
+    #expect(fm.fileExists(atPath: root.appendingPathComponent("O'Reilly/Go Book - Ann Lee (2022).epub").path))
+    // local_path seguiu o arquivo: rodar o download de novo nao rebaixa nada
+    let again = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf", "epub"]),
+                                            fetch: fakeFetch(), refresh: { _ in })
+    #expect(again.alreadyHad == 4 && again.downloaded == 0)
+    // replanejar com a mesma opcao: nada a mover
+    #expect(try await lib.organizePlan(root: root.path, options: opts).isEmpty)
+
+    // "manter" depois de renomeado: deixa como esta, nada a mover
+    #expect(try await lib.organizePlan(root: root.path,
+                                       options: OrganizeOptions(keepName: ["O'Reilly"])).isEmpty)
+
+    // desfazer devolve os arquivos e os caminhos no banco
+    let undo = try await lib.undoLastOrganize()
+    #expect(undo.restored == 2 && undo.failures.isEmpty)
+    #expect(fm.fileExists(atPath: root.appendingPathComponent("gobook.pdf").path))
+    #expect(try await lib.lastOrganizeBatch() == nil)
+    let back = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf", "epub"]),
+                                           fetch: fakeFetch(), refresh: { _ in })
+    #expect(back.alreadyHad == 4)
+}

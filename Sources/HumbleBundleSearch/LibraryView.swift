@@ -136,6 +136,8 @@ struct LibraryView: View {
                               model.selection = .all
                               selectedItems = [id]
                           })
+            } else if model.selection == .books {
+                BooksFolderView(model: model, folder: model.booksFolder)
             } else if model.selection == .search {
                 SearchView(model: model) { id in
                     // livro da pesquisa: abre com "Voltar" pra pesquisa
@@ -430,6 +432,7 @@ struct LibraryView: View {
         await step("estatisticas") { model.selection = .stats }
         await step("comparar") { model.selection = .compare }
         await step("pesquisa") { model.selection = .search }
+        await step("baixar livros") { model.selection = .books }
         if let p = model.purchases.first {
             await step("bundle") { model.selection = .purchase(p.id) }
         }
@@ -551,6 +554,8 @@ struct LibraryView: View {
                     .tag(SidebarSel.search)
                 sideLabel("Estatísticas", "chart.bar.fill")
                     .tag(SidebarSel.stats)
+                sideLabel("Baixar livros", "arrow.down.circle")
+                    .tag(SidebarSel.books)
                 sideLabel("Comparar bundle", "checkmark.rectangle.stack.fill")
                     .tag(SidebarSel.compare)
             } header: {

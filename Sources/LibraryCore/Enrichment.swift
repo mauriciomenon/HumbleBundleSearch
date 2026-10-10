@@ -42,6 +42,17 @@ public struct EditionDraft: Sendable {
         // 10 do impresso e o 13 do e-book/outra edição no mesmo volume
         isbn10 = isbn13.flatMap(LibraryDatabase.isbn10Of13)
     }
+
+    /// Tudo que todo caminho de gravacao precisa: ISBNs higienizados e,
+    /// se a fonte deu o DISTRIBUIDOR como editora ("de Gruyter" nos Packt,
+    /// "Ingram [Distributor]"), a editora que a Humble informa no lugar.
+    public mutating func normalize(payee: String?) {
+        normalizeISBNs()
+        if let payee, !payee.isEmpty,
+           let p = publisher, LibraryDatabase.isDistributor(p) {
+            publisher = payee
+        }
+    }
 }
 
 public struct EnrichResult: Sendable {
@@ -364,17 +375,21 @@ extension LibraryDatabase {
     }
 
     /// Distribuidores que o OL lista no lugar da editora — não são evidência.
-    private static let distributors = ["gruyter", "ingram", "baker & taylor",
-                                       "simon & schuster", "penguin random", "macmillan"]
+    static let distributors = ["gruyter", "ingram", "baker & taylor",
+                               "simon & schuster", "penguin random", "macmillan",
+                               "[distributor]"]
+
+    static func isDistributor(_ p: String) -> Bool {
+        let l = p.lowercased()
+        return distributors.contains { l.contains($0) }
+    }
 
     /// Conflito só com evidência: payee conhecido E toda editora do
     /// resultado conhecida (nenhum distribuidor) E nenhuma é a do payee.
     /// Selos da mesma casa pelo `canonicalPublisher` das estatísticas.
     static func publisherConflicts(payee: String?, publishers: [String]) -> Bool {
         guard let payee, !payee.isEmpty, !publishers.isEmpty else { return false }
-        if publishers.contains(where: { p in
-            distributors.contains(where: { p.lowercased().contains($0) })
-        }) { return false }
+        if publishers.contains(where: isDistributor) { return false }
         let mine = publishingHouse(payee)
         return !publishers.contains { publishingHouse($0) == mine }
     }
@@ -821,7 +836,7 @@ extension LibraryDatabase {
         }
         // o UPDATE de preenchimento abaixo usa o draft cru — normaliza
         // antes que um ISBN malformado chegue ao SQL
-        normalizedDraft.normalizeISBNs()
+        normalizedDraft.normalize(payee: Self.payeeInExtras(item.extras))
         let resolved = normalizedDraft
         // durante os awaits de rede o usuário pode ter movido/desvinculado
         // o item — aborta em vez de desfazer a correção manual
@@ -1293,7 +1308,7 @@ extension LibraryDatabase {
                 if var d = draft {
                     // este caminho nao passa pelo apply() — normaliza aqui
                     // ou um ISBN cru de API vai direto pro UPDATE
-                    d.normalizeISBNs()
+                    d.normalize(payee: Self.payeeInExtras(e.item.extras))
                     let d = d // let: o db.write abaixo captura o draft
                     // ISBN do draft pode já existir em outra edição → funde
                     // em vez de criar duplicata e quebrar o dedup
@@ -1377,7 +1392,7 @@ extension LibraryDatabase {
         var d = d
         // identificadores chegam crus da API — um ISBN inválido gravado
         // quebra dedup e a fila de enriquecimento
-        d.normalizeISBNs()
+        d.normalize(payee: Self.payeeInExtras(item.extras))
         let workId = try upsertWork(title: d.title ?? item.remoteName,
                                     subtitle: d.subtitle,
                                     language: d.language,

@@ -269,6 +269,36 @@ enum Schema {
                 t.column("summary", .text)
             }
         }
+        // cada arquivo movido/renomeado pela organizacao da pasta de
+        // livros — "desfazer" le daqui e devolve cada um ao lugar
+        m.registerMigration("v9-file-moves") { db in
+            try db.create(table: "file_moves") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("batch", .integer).notNull()
+                t.column("from_path", .text).notNull()
+                t.column("to_path", .text).notNull()
+                t.column("moved_at", .datetime).notNull()
+                t.column("undone_at", .datetime)
+            }
+            try db.create(index: "idx_file_moves_batch", on: "file_moves", columns: ["batch"])
+        }
+        // editora gravada era o DISTRIBUIDOR (94 livros: Packt/O'Reilly como
+        // "de Gruyter", "Ingram [Distributor]") — volta pra editora que a
+        // Humble informa. Mesma lista do enriquecimento (isDistributor).
+        m.registerMigration("v10-distributor-publisher") { db in
+            let like = LibraryDatabase.distributors
+                .map { _ in "lower(e.publisher) LIKE ?" }.joined(separator: " OR ")
+            try db.execute(sql: """
+                UPDATE editions AS e SET publisher = (
+                    SELECT json_extract(i.extras,'$.payee') FROM items i
+                    WHERE i.edition_id = e.id
+                      AND COALESCE(json_extract(i.extras,'$.payee'),'') <> ''
+                    ORDER BY i.id LIMIT 1)
+                WHERE (\(like))
+                  AND EXISTS (SELECT 1 FROM items i WHERE i.edition_id = e.id
+                              AND COALESCE(json_extract(i.extras,'$.payee'),'') <> '')
+                """, arguments: StatementArguments(LibraryDatabase.distributors.map { "%\($0)%" }))
+        }
         return m
     }()
 }
