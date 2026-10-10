@@ -1477,10 +1477,11 @@ extension LibraryDatabase {
         limit: Int = 800,
         isbnFetch: @Sendable (String) async throws -> EditionDraft?
             = MetadataSources.byISBN,
-        titleFetch: @Sendable (String) async throws -> EditionDraft?
-            = MetadataSources.byTitle
+        titleFetch: @Sendable (String, String?) async throws -> EditionDraft?
+            = MetadataSources.byTitle(_:payee:)
     ) async throws -> Int {
         struct W { var wid: Int64; var title: String; var isbn: String?
+                   var payee: String?
                    var needAuthor: Bool; var needDesc: Bool }
         let retryAfter = Date().addingTimeInterval(-30 * 86400)
             .formatted(.iso8601.year().month().day())
@@ -1488,6 +1489,7 @@ extension LibraryDatabase {
             try Row.fetchAll(d, sql: """
                 SELECT w.id AS wid, w.title AS title,
                        MIN(COALESCE(NULLIF(e.isbn13,''), e.isbn10)) AS isbn,
+                       MIN(json_extract(i.extras,'$.payee')) AS payee,
                        NOT EXISTS (SELECT 1 FROM work_authors wa
                                    WHERE wa.work_id = w.id) AS needAuthor,
                        COALESCE(w.description,'') = '' AS needDesc
@@ -1502,7 +1504,7 @@ extension LibraryDatabase {
                 GROUP BY w.id ORDER BY w.id LIMIT ?
                 """, arguments: [retryAfter, limit])
             .map { W(wid: $0["wid"], title: $0["title"], isbn: $0["isbn"],
-                     needAuthor: $0["needAuthor"], needDesc: $0["needDesc"]) }
+                     payee: $0["payee"], needAuthor: $0["needAuthor"], needDesc: $0["needDesc"]) }
         }
         let today = Date().formatted(.iso8601.year().month().day())
         var filled = 0
@@ -1510,7 +1512,10 @@ extension LibraryDatabase {
             if Task.isCancelled { break }
             // resultado util = titulo bate E traz algo que falta
             func useful(_ d: EditionDraft?) -> EditionDraft? {
-                guard let d, let t = d.title, Self.titleMatches(r.title, t)
+                guard let d, let t = d.title, Self.titleMatches(r.title, t),
+                      // homonimo de outra editora (ver isSameBook)
+                      !Self.publisherConflicts(payee: r.payee, publishers:
+                          d.publishers + [d.publisher].compactMap { $0 })
                 else { return nil }
                 let hasAuthor = r.needAuthor && !d.authors.isEmpty
                 let hasDesc = r.needDesc && !(d.description ?? "").isEmpty
@@ -1524,7 +1529,7 @@ extension LibraryDatabase {
                 catch {}
             }
             if draft == nil {
-                do { draft = useful(try await titleFetch(r.title)) }
+                do { draft = useful(try await titleFetch(r.title, r.payee)) }
                 catch is MetadataSources.Unreachable { unreachable = true }
                 catch {}
             }

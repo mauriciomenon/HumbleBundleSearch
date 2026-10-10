@@ -35,8 +35,23 @@ public enum MetadataSources {
     public struct Unreachable: Error {}
 
     public static func byTitle(_ title: String) async throws -> EditionDraft? {
-        try await first(titleChain, title) { d in
-            d.title.map { LibraryDatabase.titleMatches(title, $0) } ?? false
+        try await byTitle(title, payee: nil)
+    }
+
+    /// `payee` = editora que a Humble informa. Resultado de OUTRA editora
+    /// e homonimo ("The Shape of Data", No Starch x "The Shape of the
+    /// Data", outro livro no OpenLibrary): a cadeia segue pra proxima
+    /// fonte em vez de parar no livro errado.
+    public static func byTitle(_ title: String, payee: String?) async throws -> EditionDraft? {
+        try await first(titleChain, title, accept: titleAccept(title, payee: payee))
+    }
+
+    /// Resultado e o livro pedido: titulo bate e editora nao conflita.
+    static func titleAccept(_ title: String, payee: String?) -> (EditionDraft) -> Bool {
+        { d in
+            guard let t = d.title, LibraryDatabase.titleMatches(title, t) else { return false }
+            return !LibraryDatabase.publisherConflicts(
+                payee: payee, publishers: d.publishers + [d.publisher].compactMap { $0 })
         }
     }
 

@@ -1708,7 +1708,7 @@ import Testing
             d.title = "Cooking for Cats"; d.authors = ["Wrong Person"] // outro livro
         }
         return d
-    }, titleFetch: { _ in nil })
+    }, titleFetch: { _, _ in nil })
     #expect(n == 1)
     let rows = try await lib.workRows()
     #expect(rows.first { $0.title.hasPrefix("DuckDB") }?.authors == "Wei-Meng Lee")
@@ -1766,7 +1766,7 @@ import Testing
     _ = try await lib.upsertDownload(Download(itemId: item.id!, format: "epub"))
     var d = EditionDraft(); d.title = "Dive into Data Science"; d.authors = ["Bradford Tuckfield"]
     try await lib.apply(d, to: item)
-    let n = try await lib.fillMissingWorkData(isbnFetch: { _ in nil }, titleFetch: { _ in
+    let n = try await lib.fillMissingWorkData(isbnFetch: { _ in nil }, titleFetch: { _, _ in
         var r = EditionDraft(); r.title = "Dive into Data Science"
         r.authors = ["Someone Else"]; r.description = "Data science with Python."
         return r
@@ -1868,7 +1868,7 @@ import Testing
     let good = try await lib.guarded(snapshotDir: dir) {
         try await lib.fillMissingWorkData(isbnFetch: { _ in
             var r = EditionDraft(); r.title = "Some Book"; r.authors = ["A. Writer"]; return r
-        }, titleFetch: { _ in nil })
+        }, titleFetch: { _, _ in nil })
     }
     #expect(good.damage.isClean)
     #expect(try await lib.workRows().first?.authors == "A. Writer")
@@ -1924,7 +1924,7 @@ import Testing
     var d = EditionDraft(); d.title = "Offline Book"
     try await lib.apply(d, to: item)
     _ = try await lib.fillMissingWorkData(isbnFetch: { _ in nil },
-                                          titleFetch: { _ in throw MetadataSources.Unreachable() })
+                                          titleFetch: { _, _ in throw MetadataSources.Unreachable() })
     let tried = try await lib.db.read { db in
         try String.fetchOne(db, sql: "SELECT json_extract(extras,'$.fill_tried') FROM works")
     }
@@ -1946,4 +1946,21 @@ import Testing
     #expect(st.worksWithoutAuthor == 2)
     #expect(st.editionsWithoutCover == 2) // sem icon no payload
     #expect(st.nonBooks == 1)
+}
+
+/// Homonimo de outra editora: OpenLibrary devolve "The Shape of the Data"
+/// (outro livro); a Humble diz No Starch — a cadeia pula e usa o Apple.
+@Test func titleChainSkipsHomonymFromAnotherPublisher() async throws {
+    let wrong: MetadataSources.Source = { _ in
+        var d = EditionDraft(); d.title = "The Shape of Data"
+        d.authors = ["Susan Jo Russell"]; d.publishers = ["Dale Seymour Publications"]
+        return d
+    }
+    let right: MetadataSources.Source = { _ in
+        var d = EditionDraft(); d.title = "The Shape of Data"
+        d.authors = ["Colleen M. Farrelly", "Yaé Ulrich Gaba"]; return d
+    }
+    let got = try await MetadataSources.first([("ol", wrong), ("apple", right)], "The Shape of Data",
+        accept: MetadataSources.titleAccept("The Shape of Data", payee: "No Starch Press"))
+    #expect(got?.authors.first == "Colleen M. Farrelly")
 }
