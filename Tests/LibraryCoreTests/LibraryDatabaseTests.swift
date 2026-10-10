@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Testing
+import GRDB
 @testable import LibraryCore
 
 @Test func migrationsAndUpsertsAreIdempotent() async throws {
@@ -2024,4 +2025,22 @@ import Testing
     let got = try await MetadataSources.first([("ol", ol), ("apple", apple)], "Threat Modeling",
         accept: MetadataSources.titleAccept("Threat Modeling", payee: "O'Reilly"))
     #expect(got == nil)
+}
+
+/// Copia de seguranca e arquivo unico: sem -wal/-shm, journal DELETE,
+/// abre so-leitura sozinha (antes nao abria e deixava sobras no backups/).
+@Test func snapshotIsStandaloneFile() async throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-snap-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lib = try LibraryDatabase(path: dir.appendingPathComponent("lib.sqlite").path)
+    _ = try await lib.upsertStore(name: "humble")
+    let snap = dir.appendingPathComponent("copy.sqlite")
+    try await lib.snapshot(to: snap)
+    #expect(!FileManager.default.fileExists(atPath: snap.path + "-wal"))
+    var cfg = Configuration(); cfg.readonly = true
+    let ro = try DatabaseQueue(path: snap.path, configuration: cfg)
+    #expect(try await ro.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") } == "delete")
+    #expect(try await ro.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM stores") } == 1)
 }

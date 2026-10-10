@@ -18,7 +18,13 @@ extension LibraryDatabase {
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let dst = try DatabaseQueue(path: url.path)
         try db.backup(to: dst)
+        // a copia herda o modo WAL do original: ficava com -wal/-shm soltos
+        // e nao abria so-leitura. Copia e arquivo unico e autonomo
+        try dst.writeWithoutTransaction { try $0.execute(sql: "PRAGMA journal_mode = DELETE") }
         try dst.close()
+        for side in ["-wal", "-shm"] {
+            try? FileManager.default.removeItem(atPath: url.path + side)
+        }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600],
                                                ofItemAtPath: url.path)
     }
@@ -123,7 +129,11 @@ extension LibraryDatabase {
     ) async throws -> (result: T?, damage: Damage) {
         let snap = snapshotDir.appendingPathComponent("pre-enrich.sqlite")
         try snapshot(to: snap)
-        defer { try? FileManager.default.removeItem(at: snap) }
+        defer {
+            for side in ["", "-wal", "-shm"] {
+                try? FileManager.default.removeItem(atPath: snap.path + side)
+            }
+        }
         let out = try await work()
         let dmg = try damage(since: snap)
         guard dmg.isClean else {
