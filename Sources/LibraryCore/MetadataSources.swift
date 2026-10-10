@@ -47,11 +47,27 @@ public enum MetadataSources {
     }
 
     /// Resultado e o livro pedido: titulo bate e editora nao conflita.
+    /// Memoria entre fontes: livro recusado por ser de OUTRA editora nao
+    /// volta por uma fonte seguinte que nao informa editora (Apple) —
+    /// "Threat Modeling" O'Reilly: OpenLibrary trouxe o Shostack (Wiley),
+    /// recusado; o Apple trazia o mesmo Shostack sem editora e passava.
     static func titleAccept(_ title: String, payee: String?) -> (EditionDraft) -> Bool {
-        { d in
+        final class Seen { var rejectedAuthors = Set<String>() }
+        let seen = Seen()
+        func key(_ name: String) -> String { LibraryDatabase.normalizeTitle(name) }
+        return { d in
             guard let t = d.title, LibraryDatabase.titleMatches(title, t) else { return false }
-            return !LibraryDatabase.publisherConflicts(
-                payee: payee, publishers: d.publishers + [d.publisher].compactMap { $0 })
+            let pubs = d.publishers + [d.publisher].compactMap { $0 }
+            if LibraryDatabase.publisherConflicts(payee: payee, publishers: pubs) {
+                seen.rejectedAuthors.formUnion(d.authors.map(key))
+                return false
+            }
+            // mesmo(s) autor(es) do homonimo ja recusado = mesmo livro errado
+            if !d.authors.isEmpty,
+               !seen.rejectedAuthors.isDisjoint(with: d.authors.map(key)) {
+                return false
+            }
+            return true
         }
     }
 

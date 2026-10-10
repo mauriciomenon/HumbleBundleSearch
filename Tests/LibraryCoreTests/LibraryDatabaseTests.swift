@@ -2010,3 +2010,18 @@ import Testing
                                      "HTML and CSS: Visual QuickStart Guide") == false) // ":" muda o principal
     #expect(AppleBooks.sameMainTitle("Linux Pocket Guide, 4th Edition", "Linux Pocket Guide"))
 }
+
+/// "Threat Modeling" O'Reilly: OL traz Shostack (Wiley) → recusado; o Apple
+/// traz o mesmo Shostack sem editora → tambem recusado (mesmo livro errado).
+@Test func rejectedHomonymCannotReturnViaSourceWithoutPublisher() async throws {
+    let ol: MetadataSources.Source = { _ in
+        var d = EditionDraft(); d.title = "Threat Modeling"
+        d.authors = ["Adam Shostack"]; d.publishers = ["Wiley"]; return d
+    }
+    let apple: MetadataSources.Source = { _ in
+        var d = EditionDraft(); d.title = "Threat Modeling"; d.authors = ["Adam Shostack"]; return d
+    }
+    let got = try await MetadataSources.first([("ol", ol), ("apple", apple)], "Threat Modeling",
+        accept: MetadataSources.titleAccept("Threat Modeling", payee: "O'Reilly"))
+    #expect(got == nil)
+}
