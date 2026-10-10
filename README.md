@@ -120,8 +120,13 @@ Scripts/smoke.sh        # smoke da UI na janela real, numa cópia do banco
 ```
 
 Banco: `~/Library/Application Support/HumbleBundleSearch/library.sqlite` —
-**um arquivo contém tudo**: compras, metadados, capas (`cover_blobs`) e as
-respostas cruas das fontes (`source_records`). Raw JSON de cada order fica
+**um arquivo contém tudo**: compras, metadados, capas (`cover_blobs`), as
+respostas cruas das fontes (`source_records`), buscas sem resultado com
+espera crescente (`lookups`), bloqueios de host (`host_blocks`) e cada
+execução de enriquecimento com fase e resultado (`job_runs`). Fora do banco
+ficam só: a sessão do Humble (Keychain + arquivo 0600 — credencial não vai
+pro banco), o `enrich.lock` (flock: o kernel solta se o processo morrer) e
+as cópias em `backups/`. Raw JSON de cada order fica
 em `purchases.remote_payload`; o sync é incremental (pedido já baixado há
 <30 dias não é rebaixado). Respostas das fontes valem 180 dias (404: 30) —
 reprocessar com regra nova não volta à rede.

@@ -890,10 +890,15 @@ extension LibraryDatabase {
             .map { ($0["eid"] as Int64, $0["wid"] as Int64,
                     $0["isbn"] as String?) }
         }), let isbn = link.2, !isbn.isEmpty {
-            _ = try? await enrichOneEdition(
-                id: link.0, workId: link.1, isbn: isbn,
-                needDesc: true, needOL: true, prefetched: resolved,
-                isbnFetch: isbnFetch, olFetch: OpenLibrary.fetch)
+            do {
+                _ = try await enrichOneEdition(
+                    id: link.0, workId: link.1, isbn: isbn,
+                    needDesc: true, needOL: true, prefetched: resolved,
+                    isbnFetch: isbnFetch, olFetch: OpenLibrary.fetch)
+            } catch {
+                // a edicao ja foi gravada; so sinopse/sumario ficam pra depois
+                Log.write("enrich", "sinopse/sumario do item \(itemId) falhou: \(error)")
+            }
         }
         // último backend também no retry manual — a página da editora
         // (extras.url do payload) cobre capa/sinopse que GB e OL não têm
@@ -925,8 +930,14 @@ extension LibraryDatabase {
         }), let url = pub.url, !url.isEmpty,
            pub.cover.isEmpty || pub.wdesc.isEmpty else { return false }
         let m = await pubFetch(url)
-        try? await db.write { d in
-            try applyPublisherMeta(m, eid: pub.eid, wid: pub.wid, d: d)
+        do {
+            try await db.write { d in
+                try applyPublisherMeta(m, eid: pub.eid, wid: pub.wid, d: d)
+            }
+        } catch {
+            // buscou e nao gravou: tem que aparecer, nao sumir calado
+            Log.write("enrich", "gravar pagina da editora falhou (item \(itemId)): \(error)")
+            return false
         }
         return m.cover != nil || m.description != nil
     }

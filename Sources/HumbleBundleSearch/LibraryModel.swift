@@ -261,29 +261,62 @@ final class LibraryModel {
             // HBS_DB: abre uma COPIA (smoke/ensaio) — a GUI nunca toca o
             // banco real nesses modos
             let env = ProcessInfo.processInfo.environment["HBS_DB"]
-            guard let url = env.map(URL.init(fileURLWithPath:))
-                    ?? (try? LibraryDatabase.defaultURL()),
-                  let db = try? LibraryDatabase(path: url.path) else { return }
-            self.db = db
+            // falha ao abrir NAO pode virar biblioteca vazia calada — o
+            // usuario acharia que perdeu tudo. Diz o que houve e onde estao
+            // as copias; nada e alterado.
+            let opened: LibraryDatabase
+            let path: String
+            do {
+                path = try env ?? LibraryDatabase.defaultURL().path
+                opened = try LibraryDatabase(path: path)
+            } catch {
+                Log.write("ui", "abrir a biblioteca falhou: \(error)")
+                alertTitle = "Não foi possível abrir a biblioteca"
+                alertMessage = "\(error.localizedDescription)\n\nNada foi alterado. "
+                    + "As cópias de segurança ficam em Application Support/"
+                    + "HumbleBundleSearch/backups (Ajustes → Cópias de segurança)."
+                return
+            }
+            self.db = opened
             // capas, respostas das fontes, bloqueios e jobs moram neste banco
-            SharedDatabase.attach(db)
+            SharedDatabase.attach(opened)
             // copia do dia (7 guardadas) — em segundo plano, nao trava a UI
-            let dir = LibraryDatabase.backupDir(for: url.path)
-            Task.detached { try? await db.dailyBackup(dir: dir) }
+            let dir = LibraryDatabase.backupDir(for: path)
+            Task.detached {
+                do { try await opened.dailyBackup(dir: dir) }
+                catch { Log.write("backup", "copia diaria falhou: \(error)") }
+            }
         }
-        purchases = (try? await db?.purchaseRows(sort: purchaseSort)) ?? []
-        works = (try? await db?.workRows()) ?? []
-        formats = (try? await db?.distinctFormats()) ?? []
-        publishers = (try? await db?.distinctPublishers()) ?? []
-        years = (try? await db?.distinctYears()) ?? []
-        pubYears = (try? await db?.distinctPubYears()) ?? []
-        stores = (try? await db?.distinctStores()) ?? []
-        stats = try? await db?.stats()
+        guard let db else { return }
+        // leitura que falha mostra o erro (uma vez), nao uma lista vazia
+        var failures: [String] = []
+        func read<T>(_ what: String, _ fallback: T, _ f: () async throws -> T) async -> T {
+            do { return try await f() } catch {
+                Log.write("ui", "ler \(what) falhou: \(error)")
+                failures.append("\(what): \(error.localizedDescription)")
+                return fallback
+            }
+        }
+        purchases = await read("compras", purchases) { try await db.purchaseRows(sort: purchaseSort) }
+        works = await read("obras", works) { try await db.workRows() }
+        formats = await read("formatos", formats) { try await db.distinctFormats() }
+        publishers = await read("editoras", publishers) { try await db.distinctPublishers() }
+        years = await read("anos", years) { try await db.distinctYears() }
+        pubYears = await read("anos de publicação", pubYears) { try await db.distinctPubYears() }
+        stores = await read("lojas", stores) { try await db.distinctStores() }
+        stats = await read("estatísticas", stats) { try await db.stats() }
         // sem debounce: load() também roda no fim de task cancelada
         // (enrich cancelado) — dormir aqui abortava o refresh todo
         await reloadItems(debounced: false)
-        syncRuns = (try? await db?.syncRuns()) ?? []
-        if let s = try? await db?.lastSync() { lastSync = s.finishedAt }
+        syncRuns = await read("histórico de sync", syncRuns) { try await db.syncRuns() }
+        if let s = await read("último sync", nil, { try await db.lastSync() }) {
+            lastSync = s.finishedAt
+        }
+        if !failures.isEmpty {
+            alertTitle = "Parte da biblioteca não pôde ser lida"
+            alertMessage = failures.joined(separator: "\n")
+                + "\n\nOs dados continuam no banco; detalhes no log."
+        }
         // enrich em processo separado sobreviveu ao relaunch — adota
         // banner + Cancelar do job que outra sessao deixou rodando
         if enrichMonitor == nil, let st = EnrichJob.read(),
@@ -800,7 +833,8 @@ final class LibraryModel {
             enrichProgress = nil
             // mesmo cancelado: itens ja gravados PRECISAM entrar no FTS e
             // na lista — o que se pula e so o prefetch de capas (rede)
-            try? await db?.rebuildFTS()
+            do { try await db?.rebuildFTS() }
+            catch { Log.write("ui", "reindexar busca falhou: \(error)") }
             if !Task.isCancelled { _ = await db?.prefetchCovers() }
             await load()
             alertTitle = "Enriquecimento"
@@ -828,7 +862,8 @@ final class LibraryModel {
 
     /// Versões de capa registradas na edição — seletor do sheet.
     func coverVersions(_ editionId: Int64) async -> [EditionCover] {
-        (try? await db?.editionCovers(editionId)) ?? []
+        do { return try await db?.editionCovers(editionId) ?? [] }
+        catch { Log.write("ui", "ler capas da edição falhou: \(error)"); return [] }
     }
 
     /// Escolhe uma versão registrada como a capa exibida.
@@ -961,6 +996,7 @@ final class LibraryModel {
     /// Séries da obra com volume — o form de série precisa do volume
     /// guardado, senão salvar apaga o que já existia.
     func workSeries(_ workId: Int64) async -> [(name: String, volume: String?)] {
-        (try? await db?.workSeries(workId)) ?? []
+        do { return try await db?.workSeries(workId) ?? [] }
+        catch { Log.write("ui", "ler séries da obra falhou: \(error)"); return [] }
     }
 }
