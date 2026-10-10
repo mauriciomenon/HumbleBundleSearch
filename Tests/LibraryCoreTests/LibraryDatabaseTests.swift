@@ -1997,3 +1997,16 @@ import Testing
     try await lib.db.write { try LibraryDatabase.noteHit($0, subject: "edition", id: 3, step: .publisher) }
     #expect(try await due(3, .publisher))
 }
+
+/// Apple sem editora: titulo principal igual (fora a edicao) — os 3 erros
+/// do ensaio de 2026-10-10 ficam de fora, os acertos continuam.
+@Test func appleMainTitleMustBeEqual() {
+    #expect(!AppleBooks.sameMainTitle("The Android Malware Book", "Android Malware"))
+    #expect(!AppleBooks.sameMainTitle("Microsoft Sentinel", "Microsoft Sentinel in Action"))
+    #expect(AppleBooks.sameMainTitle("Web Application Security, 2nd Edition", "Web Application Security"))
+    #expect(AppleBooks.sameMainTitle("Linux Basics for Hackers: Getting Started with Networking",
+                                     "Linux Basics for Hackers"))
+    #expect(AppleBooks.sameMainTitle("HTML and CSS Visual QuickStart Guide, 9/e",
+                                     "HTML and CSS: Visual QuickStart Guide") == false) // ":" muda o principal
+    #expect(AppleBooks.sameMainTitle("Linux Pocket Guide, 4th Edition", "Linux Pocket Guide"))
+}

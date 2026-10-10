@@ -124,9 +124,11 @@ public enum AppleBooks {
             // fontes devolvem o titulo sem subtitulo e o titleMatches e
             // estrito com sufixo longo — compara tambem so o titulo
             let parts = name.split(separator: ":", maxSplits: 1)
-            let main = parts.first.map(String.init) ?? name
-            guard LibraryDatabase.titleMatches(title, name)
-                    || LibraryDatabase.titleMatches(title, main) else { continue }
+            // Apple nao devolve editora: so o titulo protege. "Contem /
+            // esta contido" errou 3 em 84 ("The Android Malware Book" x
+            // "Android Malware", "Microsoft Sentinel" x "... in Action").
+            // Aqui o titulo principal tem que ser IGUAL (fora a edicao).
+            guard sameMainTitle(title, name) else { continue }
             var d = EditionDraft()
             d.source = "apple_books"
             d.sourceId = (r["trackId"] as? Int).map(String.init)
@@ -147,6 +149,25 @@ public enum AppleBooks {
             out.append(d)
         }
         return out
+    }
+
+    /// Titulo principal (antes do ":") igual, ignorando so o marcador de
+    /// edicao: "Web Application Security, 2nd Edition" = "Web Application
+    /// Security"; "Linux Basics for Hackers: Getting Started…" = "Linux
+    /// Basics for Hackers"; "Microsoft Sentinel" ≠ "Microsoft Sentinel in
+    /// Action".
+    static func sameMainTitle(_ a: String, _ b: String) -> Bool {
+        func core(_ s: String) -> String {
+            var m = s.split(separator: ":", maxSplits: 1).first.map(String.init) ?? s
+            m = m.replacingOccurrences(
+                of: #"[,(\-–]?\s*(\d+(st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(edition|ed\.?)\)?"#,
+                with: "", options: [.regularExpression, .caseInsensitive])
+            m = m.replacingOccurrences(of: #",?\s*\d+/e\b"#, with: "",
+                                       options: [.regularExpression, .caseInsensitive])
+            return LibraryDatabase.normalizeTitle(m)
+        }
+        let x = core(a), y = core(b)
+        return !x.isEmpty && x == y
     }
 
     /// "Laura Bell, Michael Brunton-Spall & Jim Bird" → 3 autores.
