@@ -255,7 +255,11 @@ final class LibraryModel {
 
     func load() async {
         if db == nil {
-            guard let url = try? LibraryDatabase.defaultURL(),
+            // HBS_DB: abre uma COPIA (smoke/ensaio) — a GUI nunca toca o
+            // banco real nesses modos
+            let env = ProcessInfo.processInfo.environment["HBS_DB"]
+            guard let url = env.map(URL.init(fileURLWithPath:))
+                    ?? (try? LibraryDatabase.defaultURL()),
                   let db = try? LibraryDatabase(path: url.path) else { return }
             self.db = db
             CoverStore.attach(db) // capas moram neste banco

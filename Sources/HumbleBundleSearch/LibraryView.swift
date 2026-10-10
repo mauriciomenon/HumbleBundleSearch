@@ -211,6 +211,13 @@ struct LibraryView: View {
                 selectedItems = []; selectedWorks = []
             }
         }
+        .task {
+            // HBS_SMOKE=1: percorre todas as telas na janela REAL (toolbar,
+            // busca, split) e sai com 0 — crash = falha. Testes de unidade
+            // nao cobrem a UI; o crash do NSToolbar passou por eles
+            guard ProcessInfo.processInfo.environment["HBS_SMOKE"] == "1" else { return }
+            await runSmoke()
+        }
         .task(id: model.filterKey) {
             await model.reloadItems()
         }
@@ -394,6 +401,41 @@ struct LibraryView: View {
         }
         }
     }
+    /// Roteiro do smoke: cada secao, um bundle, busca, detalhe de livro e
+    /// de obra, salto + Voltar. Cada passo espera a tela assentar.
+    private func runSmoke() async {
+        func step(_ name: String, _ change: () -> Void) async {
+            print("smoke: \(name)")
+            change()
+            try? await Task.sleep(for: .milliseconds(1200))
+        }
+        try? await Task.sleep(for: .seconds(2)) // load() terminar
+        await step("todos") { model.selection = .all }
+        await step("obras") { model.selection = .works }
+        await step("estatisticas") { model.selection = .stats }
+        await step("comparar") { model.selection = .compare }
+        if let p = model.purchases.first {
+            await step("bundle") { model.selection = .purchase(p.id) }
+        }
+        await step("obras de novo") { model.selection = .works }
+        await step("busca") { model.searchText = "linux" }
+        await step("busca limpa") { model.searchText = "" }
+        await step("todos de novo") { model.selection = .all }
+        if let id = model.items.first?.id {
+            await step("detalhe livro") { selectedItems = [id] }
+        }
+        if let w = model.works.first {
+            await step("salto pra obra") {
+                pushBack(); model.selection = .works; selectedWorks = [w.id]
+            }
+            await step("voltar") { goBack() }
+        }
+        await step("filtro") { model.formatFilter = model.formats.first }
+        await step("filtro limpo") { model.clearFilters() }
+        print("smoke: ok")
+        exit(0)
+    }
+
     private func pushBack() {
         model.pushBack(items: selectedItems, works: selectedWorks)
     }
