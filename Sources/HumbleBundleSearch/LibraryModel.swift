@@ -6,6 +6,7 @@ enum SidebarSel: Hashable {
     case works
     case stats
     case compare
+    case search
     case purchase(Int64)
 
     var key: String {
@@ -14,6 +15,7 @@ enum SidebarSel: Hashable {
         case .works: "works"
         case .stats: "stats"
         case .compare: "compare"
+        case .search: "search"
         case .purchase(let id): "p\(id)"
         }
     }
@@ -36,6 +38,13 @@ final class LibraryModel {
     /// de um livro aberto de la recria a view e devolve lista aberta,
     /// "exibir mais" e rolagem como estavam.
     var statsUI = StatsUI()
+    /// Pesquisa avancada: consulta gravada em UserDefaults (sobrevive a
+    /// fechar o app), livros carregados uma vez por abertura da tela.
+    var searchQuery: SearchQuery = LibraryModel.loadSearchQuery() {
+        didSet { Self.saveSearchQuery(searchQuery) }
+    }
+    var searchBooks: [SearchBook] = []
+    var searchOffset: CGFloat = 0
     var formats: [String] = []
     var publishers: [String] = []
     var years: [String] = []
@@ -184,6 +193,40 @@ final class LibraryModel {
         if backStack.count > 30 { backStack.removeFirst() }
     }
 
+    private static let searchKey = "search.query"
+
+    static func loadSearchQuery() -> SearchQuery {
+        guard let data = UserDefaults.standard.data(forKey: searchKey) else {
+            return SearchQuery()
+        }
+        do {
+            return try JSONDecoder().decode(SearchQuery.self, from: data)
+        } catch {
+            // formato antigo/corrompido: comeca do zero, mas registra
+            Log.write("ui", "pesquisa salva ilegivel, descartada: \(error)")
+            return SearchQuery()
+        }
+    }
+
+    static func saveSearchQuery(_ q: SearchQuery) {
+        do {
+            UserDefaults.standard.set(try JSONEncoder().encode(q), forKey: searchKey)
+        } catch {
+            Log.write("ui", "pesquisa nao gravada: \(error)")
+        }
+    }
+
+    /// Livros da pesquisa — relidos a cada abertura da tela (enriquecimento
+    /// pode ter mudado autor/editora desde a ultima vez).
+    func loadSearchBooks() async {
+        do {
+            searchBooks = try await db?.searchBooks() ?? []
+        } catch {
+            Log.write("ui", "pesquisa: leitura falhou: \(error)")
+            alertMessage = "Não foi possível ler a biblioteca para a pesquisa: \(error.localizedDescription)"
+        }
+    }
+
     /// Abre/fecha a lista de uma lacuna da saude, ou cresce ate `limit`.
     func showHealth(_ gap: HealthGap?, limit: Int = StatsUI.page) {
         statsUI.openGap = gap
@@ -219,6 +262,7 @@ final class LibraryModel {
         case .works: "Obras"
         case .stats: "Estatísticas"
         case .compare: "Comparar bundle"
+        case .search: "Pesquisa"
         case .purchase(let id):
             purchases.first { $0.id == id }?.title ?? "bundle"
         }
@@ -364,7 +408,7 @@ final class LibraryModel {
                 works = rows
             case .stats:
                 stats = try await db?.stats()
-            case .compare:
+            case .compare, .search:
                 break
             case .purchase:
                 // bundle selecionado mostra a lista INTEIRA do bundle —

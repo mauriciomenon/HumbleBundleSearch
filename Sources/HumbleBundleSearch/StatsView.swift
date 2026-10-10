@@ -384,8 +384,6 @@ struct StatsView: View {
     @Bindable var model: LibraryModel
     var onFilter: ((StatFilter) -> Void)? = nil
     var onOpenItem: ((Int64) -> Void)? = nil
-    @State private var pos = ScrollPosition()
-    @State private var restored = false
 
     var body: some View {
         ScrollView {
@@ -399,27 +397,43 @@ struct StatsView: View {
             }
         }
         // volta do livro aberto pela saude (ou do filtro de uma barra)
-        // pra mesma altura da tela: grava o deslocamento a cada rolagem e
-        // reaplica quando a tela reaparece. A view nova nasce em 0 e
-        // gravava esse 0 por cima do salvo; e o conteudo chega depois
-        // (stats async), entao so restaura quando ja tem altura pra isso
-        .scrollPosition($pos)
-        .onScrollGeometryChange(for: ScrollGeo.self) {
-            ScrollGeo(y: $0.contentOffset.y,
-                      maxY: $0.contentSize.height - $0.containerSize.height)
-        } action: { _, g in
-            if restored {
-                model.statsUI.offset = g.y
-            } else if g.maxY >= model.statsUI.offset {
-                pos.scrollTo(y: model.statsUI.offset)
-                restored = true
-            }
-        }
+        .restoringScroll($model.statsUI.offset)
     }
-
-    private struct ScrollGeo: Equatable { var y, maxY: CGFloat }
 }
 
+/// Grava o deslocamento vertical a cada rolagem e o reaplica quando a
+/// tela reaparece (o "Voltar" recria a view). A view nova nasce em 0 e
+/// gravava esse 0 por cima do salvo; e o conteudo chega depois (leitura
+/// async), entao so restaura quando ja ha altura pra isso.
+struct RestoringScroll: ViewModifier {
+    @Binding var offset: CGFloat
+    @State private var pos = ScrollPosition()
+    @State private var restored = false
+
+    private struct Geo: Equatable { var y, maxY: CGFloat }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($pos)
+            .onScrollGeometryChange(for: Geo.self) {
+                Geo(y: $0.contentOffset.y,
+                    maxY: $0.contentSize.height - $0.containerSize.height)
+            } action: { _, g in
+                if restored {
+                    offset = g.y
+                } else if g.maxY >= offset {
+                    pos.scrollTo(y: offset)
+                    restored = true
+                }
+            }
+    }
+}
+
+extension View {
+    func restoringScroll(_ offset: Binding<CGFloat>) -> some View {
+        modifier(RestoringScroll(offset: offset))
+    }
+}
 /// "Saude da biblioteca": livros por lacuna; clicar na lacuna lista os
 /// livros (12 por vez) e cada um abre com "Voltar" pra ca. Lacuna zero
 /// some. Mais o resultado do ultimo enriquecimento (inclusive desfeito).

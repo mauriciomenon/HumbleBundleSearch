@@ -136,6 +136,14 @@ struct LibraryView: View {
                               model.selection = .all
                               selectedItems = [id]
                           })
+            } else if model.selection == .search {
+                SearchView(model: model) { id in
+                    // livro da pesquisa: abre com "Voltar" pra pesquisa
+                    pushBack()
+                    model.clearFilters()
+                    model.selection = .all
+                    selectedItems = [id]
+                }
             } else if model.selection == .compare {
                 CompareView(model: model) { wid in
                     pushBack()
@@ -421,6 +429,7 @@ struct LibraryView: View {
         await step("obras") { model.selection = .works }
         await step("estatisticas") { model.selection = .stats }
         await step("comparar") { model.selection = .compare }
+        await step("pesquisa") { model.selection = .search }
         if let p = model.purchases.first {
             await step("bundle") { model.selection = .purchase(p.id) }
         }
@@ -538,6 +547,8 @@ struct LibraryView: View {
                 sideLabel("Obras (dedup)", "square.on.square")
                     .badge(model.stats?.totalWorks ?? model.works.count)
                     .tag(SidebarSel.works)
+                sideLabel("Pesquisa", "magnifyingglass")
+                    .tag(SidebarSel.search)
                 sideLabel("Estatísticas", "chart.bar.fill")
                     .tag(SidebarSel.stats)
                 sideLabel("Comparar bundle", "checkmark.rectangle.stack.fill")
