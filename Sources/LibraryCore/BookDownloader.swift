@@ -11,6 +11,9 @@ import GRDB
 public struct DownloadSettings: Codable, Sendable, Equatable {
     public var root: String
     public var formats: Set<String>
+    /// So estes livros (ids de items); nil = todos. Opcional: preferencia
+    /// gravada antes deste campo continua decodificando.
+    public var onlyItems: Set<Int64>?
 
     public static let defaultRoot = FileManager.default
         .urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -19,8 +22,9 @@ public struct DownloadSettings: Codable, Sendable, Equatable {
     /// Tudo que o Humble oferece fora livro: codigo, extras, instalador.
     public static let otherFormats: Set<String> = ["zip", "supplement", "download", "installer"]
 
-    public init(root: String = defaultRoot, formats: Set<String> = bookFormats) {
-        self.root = root; self.formats = formats
+    public init(root: String = defaultRoot, formats: Set<String> = bookFormats,
+                onlyItems: Set<Int64>? = nil) {
+        self.root = root; self.formats = formats; self.onlyItems = onlyItems
     }
 
     static let staging = ".baixando"
@@ -75,9 +79,15 @@ public typealias OrderRefresh = @Sendable (String) async throws -> Void
 
 extension LibraryDatabase {
     /// Arquivos dos formatos pedidos, por bundle e titulo.
-    public func downloadPlan(formats: Set<String>) throws -> [PlannedFile] {
+    public func downloadPlan(formats: Set<String>, items: Set<Int64>? = nil) throws -> [PlannedFile] {
         let fmts = formats.map { $0.lowercased() }
-        guard !fmts.isEmpty else { return [] }
+        guard !fmts.isEmpty, items?.isEmpty != true else { return [] }
+        var args = fmts.map { $0 as DatabaseValueConvertible }
+        var onlyItems = ""
+        if let items {
+            onlyItems = "AND i.id IN (\(items.map { _ in "?" }.joined(separator: ",")))"
+            args += items.map { $0 as DatabaseValueConvertible }
+        }
         return try db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT dl.id, p.remote_key, dl.format, dl.url, dl.md5,
@@ -89,8 +99,9 @@ extension LibraryDatabase {
                 LEFT JOIN editions e ON e.id = i.edition_id
                 LEFT JOIN works w ON w.id = e.work_id
                 WHERE lower(dl.format) IN (\(fmts.map { _ in "?" }.joined(separator: ",")))
+                \(onlyItems)
                 ORDER BY p.purchased_at, title, dl.format
-                """, arguments: StatementArguments(fmts))
+                """, arguments: StatementArguments(args))
             .map {
                 PlannedFile(downloadId: $0["id"], gamekey: $0["remote_key"],
                             title: $0["title"], format: $0["format"], url: $0["url"],
@@ -102,9 +113,9 @@ extension LibraryDatabase {
 
     /// Antes de baixar: arquivos no total, ja em disco, e bytes que faltam
     /// (sem contar de novo o mesmo arquivo em dois bundles).
-    public func downloadSummary(formats: Set<String>) throws
+    public func downloadSummary(formats: Set<String>, items: Set<Int64>? = nil) throws
         -> (files: Int, have: Int, bytesMissing: Int64) {
-        let plan = try downloadPlan(formats: formats)
+        let plan = try downloadPlan(formats: formats, items: items)
         let have = plan.filter { Self.onDisk($0.localPath) }
         let md5s = Set(have.compactMap { $0.md5?.lowercased() })
         let missing = plan.filter { !Self.onDisk($0.localPath) }
@@ -143,7 +154,7 @@ extension LibraryDatabase {
             try fm.removeItem(at: staging.appendingPathComponent(name))
         }
 
-        let plan = try downloadPlan(formats: settings.formats)
+        let plan = try downloadPlan(formats: settings.formats, items: settings.onlyItems)
         let missing = plan.filter { !Self.onDisk($0.localPath) }
         // md5 → arquivo ja em disco (de qualquer formato/bundle)
         var byMD5: [String: String] = [:]

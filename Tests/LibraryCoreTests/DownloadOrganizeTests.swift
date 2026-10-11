@@ -149,6 +149,35 @@ private actor Gauge {
     #expect(peak > 1 && peak <= 3)
 }
 
+/// So os livros escolhidos; preferencia antiga (sem o campo) segue valendo.
+@Test func downloadOnlyChosenBooks() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var ids: [Int64] = []
+    for i in 0..<3 {
+        let id = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Book \(i)", machineName: "b\(i)"))
+        ids.append(id)
+        let name = "book\(i).pdf"
+        _ = try await lib.upsertDownload(Download(itemId: id, format: "pdf", sizeBytes: 9,
+            url: "https://cdn.humble.com/\(name)?t=st=1~exp=4000000000~hmac=z", md5: md5(name)))
+    }
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let chosen = DownloadSettings(root: root.path, formats: ["pdf"], onlyItems: [ids[0], ids[2]])
+    #expect(try await lib.downloadSummary(formats: ["pdf"], items: chosen.onlyItems).files == 2)
+    let r = try await lib.downloadBooks(chosen, fetch: fakeFetch(), refresh: { _ in })
+    #expect(r.downloaded == 2)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+            == [".baixando", "book0.pdf", "book2.pdf"])
+    // conjunto vazio = nada (nao "todos")
+    #expect(try await lib.downloadPlan(formats: ["pdf"], items: []).isEmpty)
+
+    let old = #"{"root":"/x","formats":["pdf"]}"#
+    let decoded = try JSONDecoder().decode(DownloadSettings.self, from: Data(old.utf8))
+    #expect(decoded.onlyItems == nil && decoded.root == "/x")
+}
+
 /// Link recusado (403) sem `exp` vencido: renova o pedido uma vez e baixa.
 @Test func downloadRetriesAfterForbidden() async throws {
     let (lib, ids) = try await seeded()

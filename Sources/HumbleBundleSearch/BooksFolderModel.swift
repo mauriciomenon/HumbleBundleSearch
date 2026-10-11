@@ -28,7 +28,8 @@ final class BooksFolderModel {
     func refresh(_ db: LibraryDatabase?) async {
         guard let db else { return }
         do {
-            summary = try await db.downloadSummary(formats: settings.formats)
+            summary = try await db.downloadSummary(formats: settings.formats,
+                                                   items: settings.onlyItems)
             publishers = try await db.organizePublishers(root: settings.root)
             lastBatch = try await db.lastOrganizeBatch()
         } catch {

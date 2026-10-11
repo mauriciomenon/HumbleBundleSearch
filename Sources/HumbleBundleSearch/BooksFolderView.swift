@@ -34,6 +34,7 @@ private func bytes(_ n: Int64) -> String {
 private struct DownloadSection: View {
     let model: LibraryModel
     @Bindable var folder: BooksFolderModel
+    @State private var choosing = false
 
     private static let formatChoices: [(String, String)] = [
         ("pdf", "PDF"), ("epub", "EPUB"), ("mobi", "MOBI"),
@@ -70,6 +71,29 @@ private struct DownloadSection: View {
                 }
             }
             .disabled(folder.running)
+
+            HStack(spacing: 10) {
+                Text("Livros:").foregroundStyle(.secondary)
+                Picker("", selection: Binding(
+                    get: { folder.settings.onlyItems != nil },
+                    set: { only in
+                        folder.settings.onlyItems = only ? (folder.settings.onlyItems ?? []) : nil
+                        if only { choosing = true }
+                    })) {
+                    Text("Todos").tag(false)
+                    Text("Só os escolhidos").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                if folder.settings.onlyItems != nil {
+                    Button("Escolher…") { choosing = true }
+                }
+            }
+            .disabled(folder.running)
+            .sheet(isPresented: $choosing) {
+                BookChooser(db: model.db, chosen: Binding(
+                    get: { folder.settings.onlyItems ?? [] },
+                    set: { folder.settings.onlyItems = $0 }))
+            }
 
             if let s = folder.summary {
                 Text("\(s.files) arquivos · \(s.have) já na pasta · "
@@ -283,5 +307,74 @@ private struct PreviewRow: View {
     private func commit() {
         move = BookOrganizer.renamed(move, to: text)
         text = URL(fileURLWithPath: move.to).lastPathComponent
+    }
+}
+
+/// Escolha dos livros a baixar: busca simples por titulo/autor/editora,
+/// uma linha por obra (marcar a obra marca todas as copias).
+private struct BookChooser: View {
+    let db: LibraryDatabase?
+    @Binding var chosen: Set<Int64>
+    @Environment(\.dismiss) private var dismiss
+    @State private var works: [(book: SearchBook, ids: [Int64])] = []
+    @State private var filter = ""
+    @State private var error: String?
+
+    private var visible: [(book: SearchBook, ids: [Int64])] {
+        let q = filter.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return works }
+        return works.filter { w in
+            ([w.book.title, w.book.publisher ?? ""] + w.book.authors)
+                .contains { $0.localizedCaseInsensitiveContains(q) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                TextField("Filtrar por título, autor ou editora", text: $filter)
+                    .textFieldStyle(.roundedBorder)
+                Button("Marcar visíveis") { for w in visible { chosen.formUnion(w.ids) } }
+                Button("Desmarcar visíveis") { for w in visible { chosen.subtract(w.ids) } }
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            List(visible, id: \.book.id) { w in
+                Toggle(isOn: Binding(
+                    get: { !chosen.isDisjoint(with: w.ids) },
+                    set: { on in if on { chosen.formUnion(w.ids) } else { chosen.subtract(w.ids) } })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(w.book.title).lineLimit(1)
+                        Text([w.book.authors.isEmpty ? "sem autor" : w.book.authors.joined(separator: "; "),
+                              w.book.publisher ?? "sem editora"].joined(separator: " · "))
+                            .font(uiStyle(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            HStack {
+                Text("\(works.filter { !chosen.isDisjoint(with: $0.ids) }.count) livros escolhidos")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("OK") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        .frame(minWidth: 640, minHeight: 520)
+        .task {
+            do {
+                let all = try await db?.searchBooks() ?? []
+                var order: [Int64] = []
+                var by: [Int64: (book: SearchBook, ids: [Int64])] = [:]
+                for b in all {
+                    let key = b.workId ?? -b.id // sem obra: o proprio item
+                    if by[key] == nil { order.append(key); by[key] = (b, []) }
+                    by[key]!.ids.append(b.id)
+                }
+                works = order.compactMap { by[$0] }
+            } catch {
+                self.error = "Não foi possível ler os livros: \(error.localizedDescription)"
+            }
+        }
     }
 }
