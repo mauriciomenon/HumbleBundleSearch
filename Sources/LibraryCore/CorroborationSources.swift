@@ -149,11 +149,16 @@ public enum BrasilAPI {
         d.source = "brasilapi:" + ((o["provider"] as? String) ?? "?")
         d.title = o["title"] as? String
         d.subtitle = o["subtitle"] as? String
+        // o CBL junta "titulo: subtitulo" num campo so
+        if d.subtitle == nil, let t = d.title, t.contains(": ") {
+            (d.title, d.subtitle) = AmazonBooks.splitTitle(t)
+        }
         d.authors = (o["authors"] as? [String]) ?? []
         d.publisher = o["publisher"] as? String
         d.description = (o["synopsis"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         d.pubDate = (o["year"] as? Int).map(String.init)
-        d.pages = o["page_count"] as? Int
+        // 0 = "nao sei" no CBL, nao um livro de zero paginas
+        d.pages = (o["page_count"] as? Int).flatMap { $0 > 0 ? $0 : nil }
         d.place = o["location"] as? String
         d.isbn13 = o["isbn"] as? String
         d.cover = o["cover_url"] as? String

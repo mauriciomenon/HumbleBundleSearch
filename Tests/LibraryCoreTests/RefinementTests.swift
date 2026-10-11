@@ -66,6 +66,19 @@ private func c(_ s: String, _ v: String) -> Refinement.Candidate { .init(source:
     #expect(d?.publisher == "Companhia das Letras")
     #expect(d?.pubDate == "2009")
     #expect(d?.pages == 416)
+    // CBL: subtitulo junto do titulo e 0 = paginas desconhecidas
+    let cbl = #"{"title":"Entendendo algoritmos: um guia ilustrado","authors":[],"publisher":"Novatec Editora","page_count":0,"provider":"cbl"}"#
+    let e = BrasilAPI.parse(Data(cbl.utf8))
+    #expect(e?.title == "Entendendo algoritmos")
+    #expect(e?.subtitle == "um guia ilustrado")
+    #expect(e?.pages == nil)
+    // livro brasileiro: OL devolve o original ingles; Amazon + CBL concordam
+    let pub = Refinement.choose(.publisher, [c("openlibrary", "O'Reilly"), c("amazon", "Novatec"),
+                                             c("brasilapi:cbl", "Novatec Editora")])
+    #expect(pub?.value.hasPrefix("Novatec") == true)
+    let t = Refinement.choose(.title, [c("openlibrary", "Fluent Python"), c("amazon", "Python Fluente"),
+                                       c("brasilapi:cbl", "Python fluente")])
+    #expect(t?.value.lowercased() == "python fluente")
 }
 
 /// Fluxo inteiro sem rede: livro com titulo de trabalho do OpenLibrary e

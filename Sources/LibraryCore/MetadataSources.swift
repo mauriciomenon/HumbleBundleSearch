@@ -24,8 +24,12 @@ public enum MetadataSources {
 
     /// Busca por ISBN: Google → OpenLibrary (o Apple nao indexa ISBN de
     /// ebook — a busca por titulo cobre o resto).
+    /// CBL (BrasilAPI) antes do OpenLibrary: para ISBN brasileiro o OL
+    /// devolve o ORIGINAL em ingles ("Python Fluente" Novatec → "Fluent
+    /// Python" O'Reilly). Para ISBN de fora o CBL nem faz requisicao.
     public static let isbnChain: [(name: String, fetch: Source)] = [
         ("google", { try await GoogleBooks.fetch(isbn: $0) }),
+        ("brasilapi", { try await BrasilAPI.fetch(isbn: $0) }),
         ("openlibrary", { try await OpenLibrary.searchISBN($0) }),
     ]
 
