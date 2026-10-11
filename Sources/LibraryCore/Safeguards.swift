@@ -36,11 +36,35 @@ extension LibraryDatabase {
     /// Volta o banco ao conteudo de `url` (copia por cima, mesma API).
     /// A copia pode ser de um esquema anterior (pre-migracao-*): migra de
     /// novo, senao triggers de proveniencia e consultas novas quebram.
+    public enum RestoreError: LocalizedError {
+        case emptyCopy(String)
+        public var errorDescription: String? {
+            switch self { case .emptyCopy(let n): return "A cópia \(n) está vazia ou não é uma biblioteca — nada restaurado." }
+        }
+    }
+
     public func restore(from url: URL) throws {
-        let src = try DatabaseQueue(path: url.path)
+        // so leitura: arquivo que sumiu (a rotacao apagou depois de a tela
+        // listar) falha aqui — leitura-escrita CRIAVA um banco vazio e o
+        // copiava por cima da biblioteca
+        var cfg = Configuration(); cfg.readonly = true
+        let src = try DatabaseQueue(path: url.path, configuration: cfg)
         defer { try? src.close() }
+        let items = try src.read { d in
+            try d.tableExists("items") ? Int.fetchOne(d, sql: "SELECT count(*) FROM items") ?? 0 : 0
+        }
+        guard items > 0 else { throw RestoreError.emptyCopy(url.lastPathComponent) }
+        // triggers temp de proveniencia gravam em main.field_sources: numa
+        // copia de esquema antigo essa tabela nao existe e a migracao
+        // falhava DEPOIS de a biblioteca ja ter sido sobrescrita
+        try db.write { d in
+            for t in try String.fetchAll(d, sql: """
+                SELECT name FROM temp.sqlite_master WHERE type='trigger' AND name LIKE 'prov\\_%' ESCAPE '\\'
+                """) { try d.execute(sql: "DROP TRIGGER temp.\"\(t)\"") }
+        }
         try src.backup(to: db)
         try Schema.migrator.migrate(db)
+        try db.write { try Self.installProvenanceTriggers($0) }
     }
 
     /// O que piorou desde o snapshot. Enriquecer so deve ACRESCENTAR:
@@ -79,7 +103,7 @@ extension LibraryDatabase {
         }
     }
 
-    private static func damageQueries(_ d: Database, onlyTouched: Bool) throws -> Damage {
+    private static func damageQueries(_ d: Database, onlyTouched: Bool, scopeItems: Set<Int64>? = nil) throws -> Damage {
             if onlyTouched {
                 try d.execute(sql: """
                     DROP TABLE IF EXISTS temp.touched_items;
@@ -99,6 +123,24 @@ extension LibraryDatabase {
                     UNION SELECT i.id FROM main.items i JOIN main.editions e ON e.id=i.edition_id
                           WHERE e.work_id IN (SELECT rid FROM wk);
                     """)
+                if let scope = scopeItems {
+                    // guarda do app (mesma conexao da tela): so os livros
+                    // deste enriquecimento e os que dividem edicao/obra com
+                    // eles; o que o usuario apagou/editou em OUTRO livro
+                    // enquanto isso nao e dano
+                    let ids = scope.map(String.init).joined(separator: ",")
+                    try d.execute(sql: """
+                        DELETE FROM temp.touched_items WHERE id NOT IN (
+                          WITH ed AS (SELECT edition_id AS id FROM snap.items WHERE id IN (\(ids))
+                                      UNION SELECT edition_id FROM main.items WHERE id IN (\(ids))),
+                               wk AS (SELECT work_id AS id FROM snap.editions WHERE id IN (SELECT id FROM ed)
+                                      UNION SELECT work_id FROM main.editions WHERE id IN (SELECT id FROM ed))
+                          SELECT i.id FROM snap.items i LEFT JOIN snap.editions e ON e.id=i.edition_id
+                           WHERE i.id IN (\(ids)) OR i.edition_id IN (SELECT id FROM ed) OR e.work_id IN (SELECT id FROM wk)
+                          UNION SELECT i.id FROM main.items i LEFT JOIN main.editions e ON e.id=i.edition_id
+                           WHERE i.id IN (\(ids)) OR i.edition_id IN (SELECT id FROM ed) OR e.work_id IN (SELECT id FROM wk))
+                        """)
+                }
             }
             // escopo na PROPRIA tabela base (alias ia): anexado ao WHERE, o
             // AND ligava so ao ultimo ramo de um OR e o filtro sumia
@@ -209,11 +251,35 @@ extension LibraryDatabase {
     /// valor anterior de cada linha que ESTE processo muda (undo log); o
     /// dano e medido so nesses livros e, se houver, so essas mudancas sao
     /// desfeitas. Erro no meio tambem passa pela conferencia.
+    public nonisolated static func runSnapshotPrefix(pid: Int32) -> String { "pre-enrich-run-\(pid)-" }
+
+    /// Processo vai sair a forca (SIGTERM + 2 min) no meio do guarda: o
+    /// undo log (temp) morre junto, entao nada foi conferido — o snapshot
+    /// DESTE processo vira NAO-CONFERIDO (a unica volta possivel).
+    public nonisolated static func keepUncheckedSnapshots(in dir: URL) {
+        let fm = FileManager.default
+        let prefix = runSnapshotPrefix(pid: getpid())
+        for n in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where n.hasPrefix(prefix) && n.hasSuffix(".sqlite") {
+            let kept = dir.appendingPathComponent(
+                "pre-enrich-NAO-CONFERIDO-\(Int(Date().timeIntervalSince1970))-\(getpid()).sqlite")
+            do {
+                try fm.moveItem(at: dir.appendingPathComponent(n), to: kept)
+                Log.write("guard", "saida forcada: enriquecimento NAO conferido; copia de antes em \(kept.path)")
+            } catch {
+                Log.write("guard", "saida forcada: snapshot \(n) nao guardado: \(error)")
+            }
+        }
+    }
+
     public func guarded<T: Sendable>(
         snapshotDir: URL,
+        scopeItems: Set<Int64>? = nil,
         _ work: @Sendable () async throws -> T
     ) async throws -> (result: T?, damage: Damage) {
-        let snap = snapshotDir.appendingPathComponent("pre-enrich.sqlite")
+        // um arquivo por rodada: o enriquecer de 1 livro no app e o --daily
+        // ao mesmo tempo sobrescreviam/apagavam o snapshot um do outro
+        let snap = snapshotDir.appendingPathComponent(
+            "\(Self.runSnapshotPrefix(pid: getpid()))\(UUID().uuidString).sqlite")
         try snapshot(to: snap)
         try startUndoLog()
         var keepSnapshot = false
@@ -231,7 +297,7 @@ extension LibraryDatabase {
         do { outcome = .success(try await work()) } catch { outcome = .failure(error) }
         let dmg: Damage
         do {
-            let (d, reverted) = try checkAndRevert(snapshot: snap)
+            let (d, reverted) = try checkAndRevert(snapshot: snap, scopeItems: scopeItems)
             dmg = d
             if !d.isClean {
                 try rebuildFTS()
@@ -260,14 +326,14 @@ extension LibraryDatabase {
 
     /// Dano e desfeita na MESMA transacao (IMMEDIATE): o app nao grava
     /// entre medir e desfazer.
-    func checkAndRevert(snapshot: URL) throws -> (Damage, (undone: Int, kept: [String])) {
+    func checkAndRevert(snapshot: URL, scopeItems: Set<Int64>? = nil) throws -> (Damage, (undone: Int, kept: [String])) {
         try db.writeWithoutTransaction { d in
             try d.execute(sql: "ATTACH DATABASE ? AS snap", arguments: [snapshot.path])
             defer { try? d.execute(sql: "DETACH DATABASE snap") }
             var dmg = Damage()
             var rev: (undone: Int, kept: [String]) = (0, [])
             try d.inTransaction(.immediate) {
-                dmg = try Self.damageQueries(d, onlyTouched: true)
+                dmg = try Self.damageQueries(d, onlyTouched: true, scopeItems: scopeItems)
                 // desfaz SO o que liga aos livros danificados: um livro ruim
                 // nao joga fora a noite inteira de enriquecimento (e nao repete
                 // o mesmo desfazer toda noite)
@@ -485,6 +551,12 @@ extension LibraryDatabase {
         }
         var drop = daily.filter { !keep.contains($0) }
         drop += names.filter { $0.hasPrefix("pre-enrich-NAO-CONFERIDO-") }.sorted().dropLast(3)
+        // snapshot de rodada que morreu sem o defer (kill -9): some apos 2 dias
+        drop += names.filter { n in
+            n.hasPrefix("pre-enrich-run-") && ((try? fm.attributesOfItem(
+                atPath: dir.appendingPathComponent(n).path)[.modificationDate] as? Date)
+                .map { $0 < Date().addingTimeInterval(-2 * 86_400) } ?? false)
+        }
         for old in drop {
             do { try fm.removeItem(at: dir.appendingPathComponent(old)) } catch {
                 Log.write("backup", "copia antiga nao removida \(old): \(error)")

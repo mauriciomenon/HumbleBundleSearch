@@ -61,19 +61,25 @@ struct CompareView: View {
                 }
 
                 if let rows = model.reportRows {
-                    let sameEd = rows.filter { $0.ownedCopies > 0 && !$0.editionMismatch }.count
+                    // "Possui (edição não informada)" nao e "mesma edição"
+                    let owned = rows.filter { $0.ownedCopies > 0 && !$0.editionMismatch }
+                    let unknownEd = owned.filter { $0.edition == nil }.count
+                    let sameEd = owned.count - unknownEd
                     let diffEd = rows.filter { $0.editionMismatch }.count
                     let similar = rows.filter { $0.ownedCopies == 0 && $0.similarTitle != nil }.count
                     HStack(spacing: 8) {
                         StatusChip(text: "MESMA EDIÇÃO \(sameEd)",
                                    style: .filled)
+                        if unknownEd > 0 {
+                            StatusChip(text: "POSSUI \(unknownEd)", style: .filled)
+                        }
                         if diffEd > 0 {
                             StatusChip(text: "EDIÇÃO DIFERENTE \(diffEd)",
                                        style: .outline)
                         }
                         StatusChip(text: "PARECIDO \(similar)",
                                    style: .outline)
-                        StatusChip(text: "NOVO \(rows.count - sameEd - diffEd - similar)",
+                        StatusChip(text: "NOVO \(rows.count - owned.count - diffEd - similar)",
                                    style: .plain)
                         Spacer()
                         Picker("Ordenar", selection: $reportSort) {

@@ -162,11 +162,12 @@ public struct SearchGroup: Codable, Sendable, Equatable, Identifiable {
         links = l
     }
 
-    /// Condicoes contadas em todos os niveis (chip do Filtrar).
+    /// Condicoes ATIVAS (com valor) em todos os niveis (chip do Filtrar):
+    /// linha vazia nao filtra, entao nao conta.
     public var ruleCount: Int {
         items.reduce(0) {
             switch $1 {
-            case .rule: $0 + 1
+            case .rule(let r): $0 + (r.isActive ? 1 : 0)
             case .group(let g): $0 + g.ruleCount
             }
         }
@@ -305,6 +306,7 @@ public enum AdvancedSearch {
     static func compile(_ g: SearchGroup) throws -> ((SearchBook) -> Bool)? {
         var tests: [(SearchBook) -> Bool] = []
         var ops: [SearchLogic] = []
+        var lastActive = -1
         for (i, item) in g.items.enumerated() {
             let t: ((SearchBook) -> Bool)?
             switch item {
@@ -312,9 +314,15 @@ public enum AdvancedSearch {
             case .group(let sub): t = try compile(sub)
             }
             guard let t else { continue }
-            // item inativo no meio: vale a ligacao logo antes do ativo
-            if !tests.isEmpty { ops.append(g.link(i - 1)) }
+            // item(ns) inativo(s) no meio: das ligacoes puladas vale a de
+            // MENOR precedencia — "A OR (B vazio) AND C" e "A OR C" como a
+            // tela mostra A OR (B AND C); antes valia o AND e virava A AND C
+            if lastActive >= 0 {
+                let span = (lastActive..<i).map(g.link)
+                ops.append(span.first { $0 == .or || $0 == .nor } ?? span.last!)
+            }
             tests.append(t)
+            lastActive = i
         }
         guard !tests.isEmpty else { return nil }
         if tests.count == 1 {

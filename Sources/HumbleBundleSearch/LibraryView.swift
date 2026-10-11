@@ -554,7 +554,7 @@ struct LibraryView: View {
                     .tag(SidebarSel.all)
                 sideLabel("Livros (Obras)", "square.on.square")
                     .help("Livros comprados mais de uma vez aparecem uma única vez")
-                    .badge(model.stats?.totalWorks ?? model.works.count)
+                    .badge(model.stats?.worksListed ?? model.works.count)
                     .tag(SidebarSel.works)
                 sideLabel("Pesquisa", "magnifyingglass")
                     .tag(SidebarSel.search)

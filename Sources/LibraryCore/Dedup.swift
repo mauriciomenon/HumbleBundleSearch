@@ -182,13 +182,29 @@ extension LibraryDatabase {
             """, arguments: [from, from, from, from, into])
     }
 
+    /// O que as fontes disseram da obra que vai sumir passa pra que fica
+    /// (o destino vence em conflito); senao o voto se perdia e a marca de
+    /// "corroborado ha menos de 90 dias" impedia buscar de novo.
+    static func moveWorkCandidates(_ d: Database, from: Int64, into: Int64) throws {
+        try d.execute(sql: """
+            INSERT OR IGNORE INTO field_candidates(subject, subject_id, field, source, value, at)
+            SELECT subject, ?, field, source, value, at FROM field_candidates
+            WHERE subject = 'work' AND subject_id = ?
+            """, arguments: [into, from])
+        try d.execute(sql: "DELETE FROM field_candidates WHERE subject = 'work' AND subject_id = ?",
+                      arguments: [from])
+    }
+
     /// Absorve `from` em `into`: edições, autores e séries migram; work origem some.
     /// Campos que só a origem tinha (descrição, subtítulo, idioma, extras)
     /// migram ANTES do delete — mesclar não pode perder metadados.
     public func mergeWork(from: Int64, into: Int64) throws {
         try db.write { d in
-            try Self.setSource(d, "mescla manual")
+            // copia de campos (sinopse/autores de uma fonte qualquer), nao
+            // digitacao: "manual" valia 100 e congelava o valor pra sempre
+            try Self.setSource(d, "mescla (cópia)")
             try Self.fillMissingWorkFields(d, from: from, into: into)
+            try Self.moveWorkCandidates(d, from: from, into: into)
             try d.execute(sql: "UPDATE editions SET work_id=? WHERE work_id=?",
                           arguments: [into, from])
             try d.execute(sql: """
@@ -212,7 +228,7 @@ extension LibraryDatabase {
     /// a cópia aponta pra primeira edição do destino. Órfãos são podados.
     public func moveItemToWork(_ itemId: Int64, workId: Int64) throws {
         try db.write { d in
-            try Self.setSource(d, "mescla manual")
+            try Self.setSource(d, "mescla (cópia)")
             let eid = try Int64.fetchOne(d, sql:
                 "SELECT edition_id FROM items WHERE id=?", arguments: [itemId])
             // try (nao try?): contagem que falhava virava 0 e a edicao
@@ -233,6 +249,7 @@ extension LibraryDatabase {
                 if let source, source != workId, try Int.fetchOne(d, sql:
                     "SELECT count(*) FROM editions WHERE work_id=?", arguments: [source]) == 0 {
                     try Self.fillMissingWorkFields(d, from: source, into: workId)
+                    try Self.moveWorkCandidates(d, from: source, into: workId)
                     try d.execute(sql: """
                         INSERT OR IGNORE INTO work_authors(work_id,author_id,role,position)
                         SELECT ?, author_id, role, position FROM work_authors

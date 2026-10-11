@@ -146,7 +146,9 @@ struct ActiveFiltersBar: View {
         .sheet(isPresented: $editing) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Condições avançadas na lista").font(uiStyle(.headline))
-                RuleEditor(query: $draft, books: model.searchBooks, distinct: false)
+                RuleEditor(query: $draft,
+                           books: model.searchBooks.filter { model.listBeforeConditions.contains($0.id) },
+                           distinct: false)
                 HStack {
                     if model.listConditions != nil {
                         Button("Remover", role: .destructive) {
@@ -156,7 +158,10 @@ struct ActiveFiltersBar: View {
                     Spacer()
                     Button("Cancelar", role: .cancel) { editing = false }
                     Button("Aplicar") {
-                        model.listConditions = draft; editing = false
+                        // so linhas vazias: nao ha filtro (o chip mostrava
+                        // "Condições (1)" sem filtrar nada)
+                        model.listConditions = draft.root.ruleCount > 0 ? draft : nil
+                        editing = false
                     }
                     .keyboardShortcut(.defaultAction)
                 }

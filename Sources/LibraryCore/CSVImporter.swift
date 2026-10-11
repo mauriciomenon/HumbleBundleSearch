@@ -8,6 +8,13 @@ import GRDB
 /// isbn10, isbn13, publisher, pubdate, pages, author, language
 /// (colunas bibliográficas criam work/edition direto → dedup de graça).
 extension LibraryDatabase {
+    /// Valor em centavos; inf/nan/1e400 (Double aceita) fariam o Int(...)
+    /// derrubar o app — viram nil.
+    static func cents(_ d: Double?) -> Int? {
+        guard let d, d.isFinite, abs(d) < 1e13 else { return nil }
+        return Int((d * 100).rounded())
+    }
+
     @discardableResult
     public func importCSV(_ data: Data, source: String = "csv") throws -> ImportResult {
         guard var text = String(data: data, encoding: .utf8) else {
@@ -30,7 +37,9 @@ extension LibraryDatabase {
         let col = Dictionary(uniqueKeysWithValues: header.enumerated().map { ($1, $0) })
         func v(_ row: [String], _ name: String) -> String? {
             guard let i = col[name], i < row.count else { return nil }
-            let s = row[i].trimmingCharacters(in: .whitespaces)
+            var s = row[i].trimmingCharacters(in: .whitespaces)
+            // desfaz o escape de formula do export ("'+1 Guide" → "+1 Guide")
+            if s.hasPrefix("'"), let n = s.dropFirst().first, "=+-@\t".contains(n) { s.removeFirst() }
             return s.isEmpty ? nil : s
         }
 
@@ -67,9 +76,7 @@ extension LibraryDatabase {
                     // export escapa formula com ' — "-9.90" vira "'-9.90"
                     // e o Double falhava (total sumia no reimport)
                     totalCents: v(row, "total").flatMap {
-                        let t = $0.hasPrefix("'") ? String($0.dropFirst()) : $0
-                        return Double(t.replacingOccurrences(of: ",", with: "."))
-                            .map { Int(($0 * 100).rounded()) } },
+                        Self.cents(Double($0.replacingOccurrences(of: ",", with: "."))) },
                     currency: v(row, "currency")))
                 purchaseIds[remoteKey] = purchaseId
                 result.ordersSeen += 1

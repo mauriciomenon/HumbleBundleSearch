@@ -53,7 +53,7 @@ struct SearchView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .restoringScroll($model.searchOffset)
-        .task { await model.loadSearchBooks() }
+        .task(id: model.dataVersion) { await model.loadSearchBooks() }
     }
 }
 
@@ -302,6 +302,8 @@ private struct GroupEditor: View {
             .strokeBorder(Palette.accent.opacity(0.22), lineWidth: 1))
     }
 
+    private func index(of id: SearchItem.ID) -> Int? { group.items.firstIndex { $0.id == id } }
+
     @ViewBuilder
     private func itemView(_ i: Int, _ item: SearchItem) -> some View {
         switch item {
@@ -312,9 +314,12 @@ private struct GroupEditor: View {
                     .frame(width: 28, height: 24)
                     .background(Palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
                     .foregroundStyle(Palette.accent)
+                // pelo id, nao pelo indice: o campo de texto confirma o valor
+                // DEPOIS do clique em remover — o indice velho estourava ou
+                // gravava na linha vizinha
                 RuleRow(rule: Binding(
-                    get: { if case .rule(let r) = group.items[i] { r } else { SearchRule() } },
-                    set: { group.items[i] = .rule($0) }),
+                    get: { if let j = index(of: item.id), case .rule(let r) = group.items[j] { r } else { r } },
+                    set: { if let j = index(of: item.id) { group.items[j] = .rule($0) } }),
                     canRemove: group.items.count > 1 || onRemove != nil) {
                     group.remove(id: item.id)
                 }
@@ -322,8 +327,8 @@ private struct GroupEditor: View {
             }
         case .group:
             AnyView(GroupEditor(group: Binding(
-                get: { if case .group(let g) = group.items[i] { g } else { SearchGroup() } },
-                set: { group.items[i] = .group($0) }),
+                get: { if let j = index(of: item.id), case .group(let g) = group.items[j] { g } else { SearchGroup() } },
+                set: { if let j = index(of: item.id) { group.items[j] = .group($0) } }),
                 books: books, distinct: distinct, letters: letters, depth: depth + 1,
                 onRemove: { group.remove(id: item.id) }))
                 .padding(.leading, 38)

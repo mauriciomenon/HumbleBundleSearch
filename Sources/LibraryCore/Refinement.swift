@@ -105,9 +105,15 @@ public enum Refinement {
     /// Autores: lista JSON ["A","B"] → sobrenomes normalizados.
     static func authorKeys(_ json: String) -> Set<String> {
         Set(authorList(json).compactMap { name in
-            name.split(separator: " ").last.map { LibraryDatabase.normalizeTitle(String($0)) }
-        }.filter { !$0.isEmpty })
+            // "Jr."/"Filho"/"Neto" nao e sobrenome: "John Smith Jr." e
+            // "Bob Jones Jr." viravam o mesmo autor "jr"
+            name.split(separator: " ").map { LibraryDatabase.normalizeTitle(String($0)) }
+                .filter { !$0.isEmpty }.last { !nameSuffixes.contains($0) }
+        })
     }
+
+    static let nameSuffixes: Set<String> = ["jr", "sr", "filho", "neto", "junior", "sobrinho",
+                                            "ii", "iii", "iv"]
 
     static func authorList(_ json: String) -> [String] {
         (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
@@ -297,6 +303,10 @@ extension LibraryDatabase {
         let curSrc = try String.fetchOne(d, sql: """
             SELECT source FROM field_sources WHERE subject = ? AND subject_id = ? AND field = ?
             """, arguments: [f.subject, id, f.rawValue]) ?? "desconhecida"
+        // valor visivel digitado pelo usuario fica — mesmo se o candidato
+        // "manual" ainda e o antigo (edicao feita durante o refineAll, entre
+        // semear e refinar) ou se as fontes discordam dele
+        if Refinement.weight(curSrc) >= 100 { return false }
         let canRewrite = Refinement.weight(shownBy) >= 100
             || (Refinement.isCatalog(shownBy) && (curSrc.hasPrefix("refinado")
                 ? false : Refinement.displayRank(shownBy, f) < Refinement.displayRank(curSrc, f)))
@@ -387,11 +397,11 @@ extension LibraryDatabase {
             if Task.isCancelled { break }
             let i13 = LibraryDatabase.normalizeISBN(isbn).flatMap {
                 $0.count == 13 ? $0 : LibraryDatabase.isbn13Of10($0) } ?? isbn
-            var answered = false
+            var answered = 0
             for s in sources {
                 do {
-                    guard let draft = try await s.fetch(i13) else { answered = true; continue }
-                    answered = true
+                    guard let draft = try await s.fetch(i13) else { answered += 1; continue }
+                    answered += 1
                     // fonte que devolveu OUTRO ISBN nao fala deste livro
                     guard draft.matches(i13) else { continue }
                     try recordCandidates(editionId: eid, workId: wid, from: draft,
@@ -401,16 +411,19 @@ extension LibraryDatabase {
                 }
             }
             // ninguem respondeu (offline): nao marca — tenta na proxima
-            guard answered else { continue }
+            guard answered > 0 else { continue }
             try seedLocalCandidates(editionIds: [eid])
             try refine(editionId: eid)
+            // so uma fonte respondeu (as outras barradas/fora do ar): volta
+            // em 7 dias, nao em 90 — senao o livro fica "conferido" so pelo OL
+            let wait = answered >= 2 || answered == sources.count ? "+90 days" : "+7 days"
             try await db.write { d in
                 try d.execute(sql: """
                     INSERT INTO lookups(subject, subject_id, step, attempts, last_at, next_at)
-                    VALUES('edition', ?, ?, 1, datetime('now'), datetime('now', '+90 days'))
+                    VALUES('edition', ?, ?, 1, datetime('now'), datetime('now', ?))
                     ON CONFLICT(subject, subject_id, step) DO UPDATE SET
                         last_at = excluded.last_at, next_at = excluded.next_at
-                    """, arguments: [eid, LookupStep.corroborate.rawValue])
+                    """, arguments: [eid, LookupStep.corroborate.rawValue, wait])
             }
             done += 1
         }

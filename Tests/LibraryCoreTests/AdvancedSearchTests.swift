@@ -148,3 +148,18 @@ private func ids(_ q: SearchQuery) throws -> [Int64] {
     #expect(b.pubYear == "2019" && b.purchaseYear == "2024")
     #expect(b.bundle == "Bundle X")
 }
+
+/// Condicao vazia no meio nao muda a precedencia: "A OR (B vazio) AND C"
+/// vale "A OR C" (a tela mostra A OR (B AND C)); antes virava A AND C.
+@Test func emptyMiddleConditionKeepsPrecedence() throws {
+    var g = SearchGroup(logic: .and, items: [
+        .rule(SearchRule(field: .format, op: .equals, value: "mobi")),
+        .rule(SearchRule(field: .title, op: .contains, value: "")),
+        .rule(SearchRule(field: .publisher, op: .equals, value: "manning")),
+    ])
+    g.setLink(0, .or); g.setLink(1, .and)
+    #expect(try ids(SearchQuery(root: g)) == [3, 4])
+    // chip conta so as condicoes com valor
+    #expect(g.ruleCount == 2)
+    #expect(SearchGroup(logic: .and, items: [.rule(SearchRule())]).ruleCount == 0)
+}

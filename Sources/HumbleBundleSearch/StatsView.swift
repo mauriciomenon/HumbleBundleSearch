@@ -271,7 +271,7 @@ struct StatsContent: View {
             }
 
             chartsRow(
-                SectionCard(title: "Compras por ano — clique filtra",
+                SectionCard(title: "Livros comprados por ano — clique filtra",
                             icon: "calendar") {
                     YearBars(points: stats.purchasesPerYear,
                              color: Palette.accent) {
@@ -403,6 +403,10 @@ struct StatsView: View {
         }
         // volta do livro aberto pela saude (ou do filtro de uma barra)
         .restoringScroll($model.statsUI.offset)
+        // livro corrigido (editora preenchida…) sai da lista aberta da saude
+        .task(id: model.dataVersion) {
+            if let g = model.statsUI.openGap { model.showHealth(g, limit: model.statsUI.gapShown) }
+        }
     }
 }
 

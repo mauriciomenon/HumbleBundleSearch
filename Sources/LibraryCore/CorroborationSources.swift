@@ -22,9 +22,11 @@ public enum AmazonBooks {
         if let i10 = LibraryDatabase.isbn10Of13(i13),
            let d = try await product(host: host, asin: i10), d.matches(i13) { return d }
         // ebook ou ISBN sem pagina propria: busca e confere o primeiro
+        // primeiro resultado da busca pode ser patrocinado/"relacionado":
+        // so vale se a pagina traz o MESMO ISBN (sem ISBN = nao confere)
         guard let search = try await page("https://\(host)/s?k=\(i13)&i=stripbooks", host: host),
               let asin = firstASIN(search),
-              let d = try await product(host: host, asin: asin), d.matches(i13) else { return nil }
+              let d = try await product(host: host, asin: asin), d.isbn13Normalized == i13 else { return nil }
         return d
     }
 
@@ -80,7 +82,8 @@ public enum AmazonBooks {
         d.isbn10 = cards["isbn10"].flatMap(LibraryDatabase.normalizeISBN)
         d.publisher = cards["publisher"]
         d.pages = (cards["fiona_pages"] ?? cards["number_of_pages"] ?? cards["pages"])
-            .flatMap { first(#"(\d+)"#, in: $0) }.flatMap { Int($0) }
+            // "1,024 pages" / "1.024 páginas": separador de milhar
+            .flatMap { first(#"(\d[\d.,]*)"#, in: $0) }.flatMap { Int($0.filter(\.isNumber)) }
         d.language = cards["language"]
         d.pubDate = cards["publication_date"].flatMap { first(#"(\d{4})"#, in: $0) }
         // autores: so os com papel "Autor"/"Author" (tradutor nao e autor)
@@ -129,12 +132,17 @@ public enum AmazonBooks {
 /// Mercado Editorial — a fonte para livros brasileiros que Google/OpenLibrary
 /// mal conhecem. So para ISBN 978-85 / 978-65.
 public enum BrasilAPI {
+    /// ISBN nao brasileiro: a fonte nem e consultada. Erro (nao nil) para
+    /// nao contar como "respondeu" — offline, o nil daqui marcava o livro
+    /// como conferido/sem resultado por 30–90 dias sem rede nenhuma.
+    public struct NotApplicable: Error {}
+
     public static func fetch(isbn: String) async throws -> EditionDraft? {
         guard let i13 = LibraryDatabase.normalizeISBN(isbn).flatMap({
             $0.count == 13 ? $0 : LibraryDatabase.isbn13Of10($0) }),
               i13.hasPrefix("97885") || i13.hasPrefix("97865"),
               let url = URL(string: "https://brasilapi.com.br/api/isbn/v1/\(i13)?providers=cbl,mercado-editorial")
-        else { return nil }
+        else { throw NotApplicable() }
         do {
             let (data, _) = try await RateGate.shared.data(from: url)
             return parse(data)

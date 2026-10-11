@@ -1,0 +1,182 @@
+import Foundation
+import Testing
+import GRDB
+@testable import LibraryCore
+
+private func tempDir() throws -> URL {
+    let u = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-audit-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+    return u
+}
+
+/// Dois setSource na mesma transacao: ao confirmar, a conexao volta a
+/// fonte de ANTES (antes ficava presa na primeira desta transacao).
+@Test func nestedSetSourceRestoresOuterSource() async throws {
+    let lib = try LibraryDatabase()
+    try await lib.db.write { try LibraryDatabase.putSource($0, "fora") }
+    try await lib.db.write { d in
+        try LibraryDatabase.setSource(d, "refinado: amazon")
+        try LibraryDatabase.setSource(d, "manual")
+    }
+    #expect(try await lib.db.read { try LibraryDatabase.currentSource($0) } == "fora")
+}
+
+/// Valor visivel digitado pelo usuario nao e trocado pelas fontes, mesmo
+/// sem candidato "manual" semeado (edicao durante o refineAll).
+@Test func refineNeverOverwritesManualValue() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Livro", machineName: "l")
+    it.id = try await lib.upsertItem(it)
+    var d = EditionDraft(); d.title = "Livro"; d.isbn13 = "9781805125068"; d.source = "openlibrary"
+    try await lib.apply(d, to: it)
+    let eid = try #require(try await lib.editionInfo(itemId: it.id!)?.id)
+    try await lib.updateEdition(eid, publisher: "Minha Editora", pubDate: "", isbn13: "", isbn10: "",
+                                pages: nil, place: "", language: "", kind: "digital")
+    try await lib.db.write { d in
+        for src in ["amazon", "google_books"] {
+            try LibraryDatabase.putCandidate(d, .publisher, id: eid, source: src, value: "Outra")
+        }
+    }
+    _ = try await lib.refine(editionId: eid)
+    #expect(try await lib.editionInfo(itemId: it.id!)?.publisher == "Minha Editora")
+}
+
+@Test func corroborationSourceParsingFixes() async throws {
+    // ISBN nao brasileiro: nao consulta e NAO conta como resposta
+    await #expect(throws: BrasilAPI.NotApplicable.self) {
+        _ = try await BrasilAPI.fetch(isbn: "9781593278557")
+    }
+    // separador de milhar nas paginas
+    let html = """
+        <span id="productTitle">Big Book</span>
+        <div id="rpi-attribute-book_details-fiona_pages" class="x"><div class="a-section rpi-attribute-value"> <span>1,024 pages</span></div></div>
+        """
+    #expect(AmazonBooks.parseProduct(html)?.pages == 1024)
+    // sufixo nao e sobrenome
+    #expect(Refinement.authorKeys(#"["John Smith Jr."]"#) == ["smith"])
+    #expect(Refinement.authorKeys(#"["John Smith Jr."]"#) != Refinement.authorKeys(#"["Bob Jones Jr."]"#))
+}
+
+@Test func csvImportSurvivesInfinityAndUnescapesFormulas() async throws {
+    #expect(LibraryDatabase.cents(.infinity) == nil)
+    #expect(LibraryDatabase.cents(.nan) == nil)
+    #expect(LibraryDatabase.cents(19.99) == 1999)
+    let lib = try LibraryDatabase()
+    let csv = "title,remote_name,total\n'+1 Guide,'+1 Guide,inf\n"
+    try await lib.importCSV(Data(csv.utf8))
+    let name = try await lib.db.read { try String.fetchOne($0, sql: "SELECT remote_name FROM items") }
+    #expect(name == "+1 Guide")
+}
+
+/// Nome limitado em BYTES (APFS: 255); "extensao" enorme nao e extensao.
+@Test func sanitizeCapsUTF8Bytes() {
+    let cjk = String(repeating: "書", count: 200) + ".pdf"   // 600+ bytes
+    let s = LibraryDatabase.sanitize(cjk)
+    #expect(s.utf8.count <= 240 && s.hasSuffix(".pdf"))
+    let dotted = "Vol. " + String(repeating: "x", count: 300)
+    #expect(LibraryDatabase.sanitize(dotted).utf8.count <= 240)
+    #expect(LibraryDatabase.sanitize("Curto.pdf") == "Curto.pdf")
+}
+
+/// Arquivo ja no lugar certo fica; outro com o mesmo nome desejado ganha
+/// "(2)" — antes o plano dava o nome dele ao outro e o Aplicar travava.
+@Test func organizePlanDoesNotConflictWithStayingFile() throws {
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fm = FileManager.default
+    try fm.createDirectory(at: root.appendingPathComponent("Pub"), withIntermediateDirectories: true)
+    let x = root.appendingPathComponent("Pub/Foo.pdf").path
+    let y = root.appendingPathComponent("Foo.pdf").path
+    fm.createFile(atPath: x, contents: Data("x".utf8))
+    fm.createFile(atPath: y, contents: Data("y".utf8))
+    func src(_ path: String, _ id: Int64) -> OrganizeSource {
+        OrganizeSource(path: path, downloadIds: [id], title: "Foo", authors: ["Ann"], publisher: "Pub",
+                       year: "2020", isbn: "9781492077213", format: "pdf", bundle: "B",
+                       originalName: "Foo.pdf", remoteName: "Foo")
+    }
+    let plan = BookOrganizer.plan([src(x, 1), src(y, 2)], root: root,
+                                  options: OrganizeOptions(pattern: "{titulo}", byPublisher: true, keepName: []))
+    #expect(BookOrganizer.validate(plan, root: root.path).isEmpty)
+    #expect(plan.filter { $0.from != $0.to }.map(\.to) == [root.appendingPathComponent("Pub/Foo (2).pdf").path])
+}
+
+/// ISBN com hifen na busca vira o token unico do indice; ISBN-10 tambem e
+/// indexado quando ha 13.
+@Test func searchByHyphenatedISBNAndISBN10() async throws {
+    #expect(LibraryDatabase.ftsQuery("978-1-59327-584-6") == #""9781593275846"*"#)
+    #expect(LibraryDatabase.ftsQuery("well-known") == #""well-known"*"#)
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Livro", machineName: "l")
+    it.id = try await lib.upsertItem(it)
+    var d = EditionDraft(); d.title = "Livro"; d.isbn13 = "9781593275846"; d.isbn10 = "1593275846"
+    try await lib.apply(d, to: it)
+    try await lib.rebuildFTS()
+    let hits = try await lib.db.read { d in
+        try ["978-1-59327-584-6", "1593275846"].map {
+            try Int.fetchOne(d, sql: "SELECT count(*) FROM books_fts WHERE books_fts MATCH ?",
+                             arguments: [LibraryDatabase.ftsQuery($0)!]) ?? 0
+        }
+    }
+    #expect(hits == [1, 1])
+}
+
+/// Saida forcada no meio do guarda: o snapshot DESTE processo vira
+/// NAO-CONFERIDO; o de outro processo nao e tocado.
+@Test func forcedExitKeepsOwnSnapshotOnly() throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let mine = LibraryDatabase.runSnapshotPrefix(pid: getpid()) + "a.sqlite"
+    let other = LibraryDatabase.runSnapshotPrefix(pid: 1) + "b.sqlite"
+    for n in [mine, other] { FileManager.default.createFile(atPath: dir.appendingPathComponent(n).path, contents: Data()) }
+    LibraryDatabase.keepUncheckedSnapshots(in: dir)
+    let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+    #expect(names.contains(other) && !names.contains(mine))
+    #expect(names.contains { $0.hasPrefix("pre-enrich-NAO-CONFERIDO-") })
+}
+
+/// Restaurar de arquivo que sumiu (ou vazio) falha sem tocar na biblioteca.
+@Test func restoreRefusesMissingOrEmptyCopy() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lib = try LibraryDatabase(path: dir.appendingPathComponent("lib.sqlite").path)
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Livro", machineName: "l"))
+    let missing = dir.appendingPathComponent("library-2026-01-01.sqlite")
+    await #expect(throws: (any Error).self) { try await lib.restore(from: missing) }
+    #expect(!FileManager.default.fileExists(atPath: missing.path))
+    let empty = dir.appendingPathComponent("vazio.sqlite")
+    try DatabaseQueue(path: empty.path).close()
+    await #expect(throws: (any Error).self) { try await lib.restore(from: empty) }
+    #expect(try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM items") } == 1)
+}
+
+/// Guarda do app (escopo = o livro enriquecido): o usuario apagar OUTRO
+/// livro enquanto isso nao e dano e nao e desfeito.
+@Test func scopedGuardIgnoresUserChangesToOtherBooks() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lib = try LibraryDatabase(path: dir.appendingPathComponent("lib.sqlite").path)
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var ids: [Int64] = []
+    for (n, isbn) in [("Um", "9781593278557"), ("Dois", "9781492077213")] {
+        var it = Item(purchaseId: p, remoteName: n, machineName: n.lowercased())
+        it.id = try await lib.upsertItem(it)
+        var d = EditionDraft(); d.title = n; d.isbn13 = isbn
+        try await lib.apply(d, to: it)
+        ids.append(it.id!)
+    }
+    let other = ids[1]
+    let r = try await lib.guarded(snapshotDir: dir, scopeItems: [ids[0]]) {
+        try await lib.db.write { try $0.execute(sql: "DELETE FROM items WHERE id = ?", arguments: [other]) }
+        return 1
+    }
+    #expect(r.damage.isClean)
+    #expect(try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM items") } == 1)
+}

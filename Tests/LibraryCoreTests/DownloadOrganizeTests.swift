@@ -518,3 +518,32 @@ private actor Gauge {
     #expect(items == 1)
     #expect(purchases == 1)
 }
+
+/// Renovar o pedido falhou (HTTP 500, sem sessao): vira falha daquele
+/// pedido, o resto baixa — antes o erro parava o download inteiro.
+@Test func refreshFailureDoesNotAbortDownloads() async throws {
+    let (lib, _) = try await seeded(urlExp: 1000) // vencido → tenta renovar
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    struct Boom: Error {}
+    let r = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf"]),
+                                        fetch: fakeFetch(), refresh: { _ in throw Boom() })
+    #expect(r.downloaded == 1)
+    let r2 = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["epub"]),
+                                         fetch: fakeFetch(), refresh: { _ in throw DownloadError.noSession })
+    #expect(r2.downloaded == 1)
+    #expect(r2.failures.contains { $0.contains("sessão") })
+}
+
+/// Link que nao e https (CSV com file:///…) nao e buscado.
+@Test func downloadRefusesNonHTTPSLinks() async throws {
+    let (lib, _) = try await seeded()
+    try await lib.db.write { try $0.execute(sql: "UPDATE downloads SET url = 'file:///etc/hosts', md5 = NULL") }
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let calls = Log2()
+    let r = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf"]),
+                                        fetch: fakeFetch(calls), refresh: { _ in })
+    #expect(r.downloaded == 0 && calls.all.isEmpty)
+    #expect(r.failures.allSatisfy { $0.contains("https") })
+}

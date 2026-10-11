@@ -1567,7 +1567,13 @@ extension LibraryDatabase {
                                     language: d.language,
                                     description: d.description,
                                     authors: d.authors)
-        for (i, name) in d.authors.enumerated() {
+        // obra que ja tem autores nao ganha os desta fonte por cima (A,B +
+        // A,C virava A,B,C; tradutores do CBL acumulavam) — quem troca a
+        // lista e o refinamento, por votacao
+        let hasAuthors = try db.read { try Int.fetchOne($0, sql: """
+            SELECT count(*) FROM work_authors WHERE work_id = ? AND role = 'author'
+            """, arguments: [workId]) ?? 0 } > 0
+        for (i, name) in d.authors.enumerated() where !hasAuthors {
             try linkWorkAuthor(workId: workId, authorId: upsertAuthor(name: name), position: i)
         }
         let src = d.source.isEmpty ? "manual" : d.source

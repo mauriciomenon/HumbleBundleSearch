@@ -36,6 +36,10 @@ extension LibraryDatabase {
         try d.execute(sql: """
             CREATE TEMP TABLE IF NOT EXISTS write_source(id INTEGER PRIMARY KEY CHECK(id=1), source TEXT)
             """)
+        // fonte de ANTES da transacao (a do primeiro setSource dela)
+        try d.execute(sql: """
+            CREATE TEMP TABLE IF NOT EXISTS write_source_prev(id INTEGER PRIMARY KEY CHECK(id=1), source TEXT)
+            """)
         let src = "COALESCE((SELECT source FROM temp.write_source WHERE id=1),'desconhecida')"
         for (i, f) in trackedFields.enumerated() {
             let oldExpr = qualified(f.expr, "OLD")
@@ -94,11 +98,25 @@ extension LibraryDatabase {
     /// Fonte das gravacoes DESTA transacao. Ao confirmar, volta a fonte
     /// que valia antes (aninhamento: mergeEditionData dentro de apply). Em
     /// rollback a propria transacao desfaz — tabela temp e transacional.
+    /// Varios setSource na mesma transacao (refine muda titulo E editora):
+    /// so o primeiro guarda o `prev`. Antes cada um registrava o seu e o
+    /// GRDB roda os callbacks em ordem — o ultimo deixava a conexao presa
+    /// numa fonte desta transacao (ex.: "manual") pras gravacoes seguintes.
     static func setSource(_ d: Database, _ source: String?) throws {
-        let prev = try currentSource(d)
+        let first = try Int.fetchOne(d, sql: "SELECT count(*) FROM temp.write_source_prev") == 0
+        if first {
+            try d.execute(sql: "INSERT INTO temp.write_source_prev(id, source) VALUES(1, ?)",
+                          arguments: [currentSource(d)])
+        }
         try putSource(d, (source ?? "").isEmpty ? "desconhecida" : source)
+        guard first else { return }
         d.afterNextTransaction(onCommit: { d in
-            do { try putSource(d, prev) } catch {
+            do {
+                guard let row = try Row.fetchOne(d, sql: "SELECT source FROM temp.write_source_prev WHERE id=1")
+                else { return }
+                try d.execute(sql: "DELETE FROM temp.write_source_prev")
+                try putSource(d, row["source"] as String?)
+            } catch {
                 Log.write("db", "restaurar fonte atual falhou: \(error)")
             }
         })

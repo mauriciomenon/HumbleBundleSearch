@@ -284,7 +284,7 @@ extension LibraryDatabase {
                 remoteKey: key,
                 title: order.product?.humanName ?? order.product?.machineName ?? key,
                 purchasedAt: order.created,
-                totalCents: order.amountSpent.map { Int(($0 * 100).rounded()) },
+                totalCents: Self.cents(order.amountSpent),
                 currency: order.currency,
                 remotePayload: rawString))
 

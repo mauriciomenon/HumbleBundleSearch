@@ -35,7 +35,10 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   fonte de catálogo do grupo; edição manual sempre vence; diferença só
   cosmética (caixa alta, "5/e") não reescreve. Rodada diária: 40 livros
   conferidos + refino de todos. CLI: `--probe-isbn <isbn>` (o que cada fonte
-  diz), `--corroborate N`, `--refine`, `--repair` (só lista; `--apply` desliga)
+  diz), `--corroborate N`, `--refine`, `--repair` e `--reenrich` (só listam;
+  `--apply` altera). Os que alteram pegam o mesmo lock do enriquecimento e
+  fazem a cópia do dia antes. Livro conferido por uma fonte só volta em 7
+  dias (não 90); valor digitado à mão nunca é trocado pelo refinamento
 - **Busca FTS5** + filtros (formato, editora, ano, autor, loja) +
   **fuzzy** (fzf-lite) + ordenação persistente (título, autor, editora,
   ano de publicação, compra recente, cópias)

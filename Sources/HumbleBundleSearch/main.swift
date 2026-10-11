@@ -20,6 +20,21 @@ private final class ExitBox: @unchecked Sendable {
 /// Lote escolhido no app (pendentes/selecionados): o livro inteiro de cada
 /// um, no processo separado e DENTRO do guarda — antes rodava no app sem
 /// conferencia nenhuma (o caminho do incidente dos 96 ISBNs).
+/// Comando que muda dados em lote (--refine, --corroborate, --repair
+/// --apply, --reenrich --apply): o mesmo lock do enriquecimento (nao roda
+/// junto com o --daily) e a copia do dia antes. nil = lock ocupado.
+private func lockedWithBackup<T>(_ db: LibraryDatabase,
+                                 _ work: () async throws -> T) async throws -> T? {
+    guard let lockFd = EnrichJob.acquireLock() else {
+        print("já há um enriquecimento em andamento — tente depois")
+        return nil
+    }
+    defer { close(lockFd) }
+    let dir = db.path.map(LibraryDatabase.backupDir(for:)) ?? FileManager.default.temporaryDirectory
+    try await db.dailyBackup(dir: dir) // sem copia, nao mexe
+    return try await work()
+}
+
 private func runEnrichItemsJob(_ db: LibraryDatabase, _ ids: [Int64]) async throws -> Bool {
     guard let lockFd = EnrichJob.acquireLock() else { return false }
     defer { close(lockFd); EnrichJob.clear() }
@@ -123,7 +138,13 @@ private func runCLI(_ label: String,
     term.setEventHandler {
         Log.write(label, "SIGTERM: cancelando e conferindo o que ja foi gravado")
         task.cancel()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { exit(1) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
+            if let path = try? ProcessInfo.processInfo.environment["HBS_DB"]
+                ?? LibraryDatabase.defaultURL().path {
+                LibraryDatabase.keepUncheckedSnapshots(in: LibraryDatabase.backupDir(for: path))
+            }
+            exit(1)
+        }
     }
     term.resume()
     while !box.done {
@@ -227,28 +248,36 @@ struct HumbleBundleSearchApp: App {
         }
         // refinamento sem rede: candidatos locais (loja + valor atual) e escolha
         if CommandLine.arguments.contains("--refine") {
-            runCLI("refine") { db, _ in
-                let n = try await db.refineAll()
+            runCLI("refine") { db, box in
+                guard let n = try await lockedWithBackup(db, { try await db.refineAll() })
+                else { box.code = 2; return }
                 print("refine: \(n) edições com campo trocado")
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--corroborate") {
             let n = CommandLine.arguments.indices.contains(i + 1) ? Int(CommandLine.arguments[i + 1]) ?? 40 : 40
-            runCLI("corroborate") { db, _ in
-                let done = try await db.corroborate(limit: n)
+            runCLI("corroborate") { db, box in
+                guard let done = try await lockedWithBackup(db, { try await db.corroborate(limit: n) })
+                else { box.code = 2; return }
                 print("corroborate: \(done) edições conferidas em todas as fontes")
             }
         }
         if CommandLine.arguments.contains("--repair") {
             // so lista; desliga de verdade apenas com --apply (e dentro do guarda)
             let apply = CommandLine.arguments.contains("--apply")
-            runCLI("repair") { db, _ in
-                let dir = db.path.map(LibraryDatabase.backupDir(for:))
-                    ?? FileManager.default.temporaryDirectory
-                let bad = apply
-                    ? (try await db.guarded(snapshotDir: dir) {
-                        try await db.quarantineMismatchedEditions(apply: true) }).result ?? []
-                    : try await db.quarantineMismatchedEditions()
+            runCLI("repair") { db, box in
+                // --apply: lock + copia do dia, SEM o guarda de dano — desligar
+                // a edicao errada E "edicao perdida" pra ele, que desfazia
+                // tudo e imprimia 0 (nunca aplicava nada)
+                let bad: [(id: Int64, item: String, work: String)]
+                if apply {
+                    guard let r = try await lockedWithBackup(db, {
+                        try await db.quarantineMismatchedEditions(apply: true) })
+                    else { box.code = 2; return }
+                    bad = r
+                } else {
+                    bad = try await db.quarantineMismatchedEditions()
+                }
                 for b in bad {
                     print("repair: '\(b.item.prefix(60))' <- era '\(b.work.prefix(60))'")
                 }
@@ -328,10 +357,11 @@ struct HumbleBundleSearchApp: App {
             }
         }
         // re-enriquece itens ligados a OUTRO livro pelo enrich antigo
-        // (C++ → obra de C#); --dry-run só lista
+        // (C++ → obra de C#); só lista — religa/desvincula com --apply
         if CommandLine.arguments.contains("--reenrich") {
-            let dry = CommandLine.arguments.contains("--dry-run")
-            runCLI("reenrich") { db, _ in
+            let dry = !CommandLine.arguments.contains("--apply")
+            runCLI("reenrich") { db, box in
+                func run() async throws {
                 let bad = try await db.itemsNeedingReenrich()
                 print("reenrich: \(bad.count) itens ligados a outro livro")
                 for it in bad {
@@ -357,7 +387,12 @@ struct HumbleBundleSearchApp: App {
                     try await db.rebuildFTS()
                     print("reenrich: \(bad.count - still.count) religados ao livro certo, "
                           + "\(still.count) viraram esqueleto")
+                } else {
+                    print("reenrich: nada alterado (--reenrich --apply para religar)")
                 }
+                }
+                if dry { try await run() }
+                else if try await lockedWithBackup(db, run) == nil { box.code = 2 }
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--export"),

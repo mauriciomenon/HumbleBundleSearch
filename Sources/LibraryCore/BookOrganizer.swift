@@ -161,10 +161,7 @@ public enum BookOrganizer {
     static func plan(_ sources: [OrganizeSource], root: URL,
                      options: OrganizeOptions) -> [FileMove] {
         let fm = FileManager.default
-        var taken = Set<String>()   // destinos ja reservados (minusculo: APFS nao diferencia caixa)
-        let leaving = Set(sources.map(\.path))
-        var moves: [FileMove] = []
-        for s in sources.sorted(by: { $0.path < $1.path }) {
+        func target(_ s: OrganizeSource) -> (dir: URL, file: String, block: String?) {
             let folder = options.byPublisher ? publisherFolder(s.publisher) : nil
             let byChoice = options.keepName.contains(folder ?? "")
                 || options.keepName.contains(canonicalPublisher(s.publisher ?? ""))
@@ -176,9 +173,20 @@ public enum BookOrganizer {
                 ? LibraryDatabase.sanitize(s.originalName ?? URL(fileURLWithPath: s.path).lastPathComponent)
                 : name(for: s, pattern: options.pattern)
             let dir = folder.map { root.appendingPathComponent($0, isDirectory: true) } ?? root
+            return (dir, file, block)
+        }
+        // quem ja esta no lugar certo FICA: reserva o nome antes de tudo e
+        // nao conta como "saindo" — senao outro arquivo (que vem antes na
+        // ordem) pegava esse nome e o plano conflitava com ele mesmo
+        let staying = Set(sources.filter { s in
+            let t = target(s); return t.dir.appendingPathComponent(t.file).path == s.path }.map(\.path))
+        var taken = Set(staying.map { $0.lowercased() }) // minusculo: APFS nao diferencia caixa
+        let leaving = Set(sources.map(\.path)).subtracting(staying)
+        var moves: [FileMove] = []
+        for s in sources.sorted(by: { $0.path < $1.path }) {
+            let (dir, file, block) = target(s)
             var dest = dir.appendingPathComponent(file)
             if dest.path == s.path {
-                taken.insert(dest.path.lowercased())
                 // fica onde esta, mas o motivo aparece na previa
                 if let block { moves.append(FileMove(from: s.path, to: s.path,
                                                      downloadIds: s.downloadIds, kept: block)) }
@@ -285,10 +293,22 @@ extension LibraryDatabase {
             let from = URL(fileURLWithPath: m.from)
             let tmp = from.deletingLastPathComponent()
                 .appendingPathComponent(".org-\(UUID().uuidString)")
+            // banco aponta pro nome temporario ANTES de mover (como o
+            // desfazer): app fechado/queda entre as fases deixava o livro num
+            // nome oculto que o banco nao conhecia — sumia e era baixado de novo
+            do {
+                try db.write { try Self.pointDownloads($0, m.downloadIds, to: tmp.path) }
+            } catch {
+                failures.append("\(from.lastPathComponent): \(error.localizedDescription)")
+                continue
+            }
             do {
                 try fm.moveItem(at: from, to: tmp)
                 staged.append((m, tmp))
             } catch {
+                do { try db.write { try Self.pointDownloads($0, m.downloadIds, to: m.from) } } catch let e {
+                    Log.write("organize", "caminho nao revertido (\(m.from)): \(e)")
+                }
                 failures.append("\(from.lastPathComponent): \(error.localizedDescription)")
             }
         }
@@ -346,6 +366,10 @@ extension LibraryDatabase {
         let name = URL(fileURLWithPath: m.to).lastPathComponent
         do {
             try FileManager.default.moveItem(at: tmp, to: URL(fileURLWithPath: m.from))
+            // a fase 1 deixou o banco no nome temporario
+            do { try db.write { try Self.pointDownloads($0, m.downloadIds, to: m.from) } } catch let e {
+                Log.write("organize", "local_path nao voltou pra origem (\(m.from)): \(e)")
+            }
             return "\(name): \(error.localizedDescription)"
         } catch let back {
             do { try db.write { try Self.pointDownloads($0, m.downloadIds, to: tmp.path) } } catch {

@@ -216,12 +216,17 @@ extension LibraryDatabase {
         // em paralelo nao disputam o refresh do mesmo pedido)
         var refreshed = Set<String>()
         var queue = primaries
+        // renovacao que falha (sem sessao, pedido de CSV, HTTP 500) vale so
+        // pro pedido: os arquivos dele caem em "sem link"/"recusado" e os
+        // outros pedidos seguem (antes um erro parava o download inteiro)
+        var noSession = false
         for key in Set(queue.filter { $0.url.map { Self.isExpired($0) } ?? true }.map(\.gamekey)) {
-            if Task.isCancelled { break }
+            if Task.isCancelled || noSession { break }
             tick("Renovando links do pedido…")
-            try await refreshOrder(key)
             refreshed.insert(key)
+            noSession = await Self.renew(key, with: refreshOrder)
         }
+        if noSession { r.failures.append(DownloadError.noSession.errorDescription ?? "sem sessão") }
         queue = try queue.map { f in var f = f; f.url = try urlOf(f.downloadId); return f }
 
         // ate 2 rodadas: a 2a so com os que voltaram 403/410 e cujo pedido
@@ -241,8 +246,10 @@ extension LibraryDatabase {
                         // nome final escolhido aqui, um por vez (o ator
                         // serializa): dois downloads nunca pegam o mesmo nome
                         let dest = Self.freeName(in: root, Self.fileName(for: f, url: part.url))
+                        var moved = false
                         do {
                             try FileManager.default.moveItem(at: part.file, to: dest)
+                            moved = true
                             try FileManager.default.setAttributes([.posixPermissions: 0o644],
                                                                   ofItemAtPath: dest.path)
                             try setDownloaded(f.downloadId, dest.path)
@@ -253,7 +260,9 @@ extension LibraryDatabase {
                             // um erro (ex.: banco ocupado) nao derruba os outros
                             // downloads, e arquivo que o banco nao conhece nao
                             // fica na pasta (a proxima rodada criaria "x (2)")
-                            try? FileManager.default.removeItem(at: dest)
+                            // so apaga `dest` se foi este download que o pôs
+                            // la (move que falhou: o arquivo ali e de outro)
+                            if moved { try? FileManager.default.removeItem(at: dest) }
                             try? FileManager.default.removeItem(at: part.file)
                             let msg = "\(f.title) (\(f.format)): \(error.localizedDescription)"
                             r.failures.append(msg)
@@ -279,9 +288,12 @@ extension LibraryDatabase {
                     if Task.isCancelled { r.cancelled = true; group.cancelAll() } else { launch() }
                 }
             }
-            for key in Set(retry.map(\.gamekey)) where !r.cancelled {
-                try await refreshOrder(key)
+            for key in Set(retry.map(\.gamekey)) where !r.cancelled && !noSession {
                 refreshed.insert(key)
+                if await Self.renew(key, with: refreshOrder) {
+                    noSession = true
+                    r.failures.append(DownloadError.noSession.errorDescription ?? "sem sessão")
+                }
             }
             queue = try retry.map { f in var f = f; f.url = try urlOf(f.downloadId); return f }
         }
@@ -305,6 +317,17 @@ extension LibraryDatabase {
         return r
     }
 
+    /// Renova um pedido; erro vale so pra ele. `true` = sem sessao do
+    /// Humble (nao adianta tentar os outros pedidos).
+    static func renew(_ key: String, with refresh: OrderRefresh) async -> Bool {
+        do { try await refresh(key); return false }
+        catch DownloadError.noSession { return true }
+        catch {
+            Log.write("download", "nao renovou o pedido \(key): \(error.localizedDescription)")
+            return false
+        }
+    }
+
     /// Downloads simultaneos. ponytail: fixo; o CDN do Humble aguenta 3
     /// sem 429, configuravel se alguem precisar menos.
     static let parallelDownloads = 3
@@ -323,12 +346,18 @@ extension LibraryDatabase {
                               fetch: FileFetch) async -> FetchOutcome {
         let fm = FileManager.default
         guard let s = f.url, let url = URL(string: s) else { return .failed("sem link") }
+        // so https: um CSV com url=file:///… copiaria arquivo local pra
+        // pasta de livros como se fosse download
+        guard url.scheme?.lowercased() == "https" else { return .failed("link não é https") }
         let tmp: URL, resp: URLResponse
         do { (tmp, resp) = try await fetch(url) }
         catch is CancellationError { return .cancelled }
         catch let e as URLError where e.code == .cancelled { return .cancelled }
         catch { return .failed(error.localizedDescription) }
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+        guard let code = (resp as? HTTPURLResponse)?.statusCode else {
+            try? fm.removeItem(at: tmp)
+            return .failed("resposta sem HTTP")
+        }
         if [403, 404, 410].contains(code) { try? fm.removeItem(at: tmp); return .expired }
         guard (200..<300).contains(code) else {
             try? fm.removeItem(at: tmp)
@@ -417,9 +446,15 @@ extension LibraryDatabase {
                                        options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         while t.hasPrefix(".") { t.removeFirst() }
-        if t.count > 200 {
-            let ext = (t as NSString).pathExtension
-            let base = String((t as NSString).deletingPathExtension.prefix(190))
+        // limite do APFS e 255 BYTES (UTF-8), nao caracteres: 200 letras
+        // acentuadas/CJK passavam e o move falhava (ENAMETOOLONG) toda vez.
+        // Extensao "longa" (titulo com "." no meio) nao e extensao.
+        if t.utf8.count > 240 {
+            var ext = (t as NSString).pathExtension
+            var base = ext.count <= 10 ? (t as NSString).deletingPathExtension : t
+            if ext.count > 10 { ext = "" }
+            let room = 240 - (ext.isEmpty ? 0 : ext.utf8.count + 1)
+            while base.utf8.count > room { base.removeLast() }
             t = ext.isEmpty ? base : "\(base).\(ext)"
         }
         return t.isEmpty ? "sem nome" : t

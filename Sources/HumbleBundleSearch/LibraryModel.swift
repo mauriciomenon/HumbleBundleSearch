@@ -60,6 +60,9 @@ final class LibraryModel {
     var listConditions: SearchQuery?
     /// Regex invalida etc. — mostrado no chip em vez de filtrar errado.
     var listConditionsError: String?
+    /// Livros da lista (busca + filtros) ANTES das condicoes: o editor
+    /// conta sobre eles, como a lista mostra — nao sobre a biblioteca toda.
+    var listBeforeConditions: Set<Int64> = []
     let booksFolder = BooksFolderModel()
     var formats: [String] = []
     var publishers: [String] = []
@@ -288,6 +291,7 @@ final class LibraryModel {
     /// Condicao invalida nao filtra: o erro aparece no chip.
     func applyConditions(_ rows: [ItemRow]) async throws -> [ItemRow] {
         listConditionsError = nil
+        listBeforeConditions = Set(rows.map(\.id))
         guard let q = listConditions else { return rows }
         let books = try await db?.searchBooks() ?? []
         do {
@@ -955,7 +959,7 @@ final class LibraryModel {
                 // so o que este enriquecimento gravou volta
                 let dir = db.path.map(LibraryDatabase.backupDir(for:))
                     ?? FileManager.default.temporaryDirectory
-                let (out, damage) = try await db.guarded(snapshotDir: dir) {
+                let (out, damage) = try await db.guarded(snapshotDir: dir, scopeItems: [id]) {
                     try await db.enrichBook(id) ?? []
                 }
                 guard let changed = out else {

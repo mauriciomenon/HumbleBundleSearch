@@ -1918,7 +1918,8 @@ import GRDB
     #expect(good.damage.isClean)
     #expect(try await lib.workRows().first?.authors == "A. Writer")
     // snapshot temporario some
-    #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("pre-enrich.sqlite").path))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        .filter { $0.hasPrefix("pre-enrich-run-") }.isEmpty)
 }
 
 /// O app escreve no mesmo arquivo enquanto o enriquecimento roda: o guarda

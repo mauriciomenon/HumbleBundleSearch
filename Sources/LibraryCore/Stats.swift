@@ -18,6 +18,8 @@ public struct LibraryStats: Sendable {
     public var totalPurchases = 0
     public var totalItems = 0
     public var totalWorks = 0
+    /// Selo da barra lateral "Livros (Obras)": mesma contagem da lista.
+    public var worksListed = 0
     public var totalDownloads = 0
     public var totalBytes: Int64 = 0
     /// Saude da biblioteca: livros por lacuna (ver `HealthGap`).
@@ -86,9 +88,12 @@ extension LibraryDatabase {
     public func stats() throws -> LibraryStats {
         try db.read { d in
             var s = LibraryStats()
+            // livros (itens) por ano de compra: o clique abre a lista de
+            // livros daquele ano — contar compras (12) abria 300 linhas
             s.purchasesPerYear = try StatPoint.fetchAll(d, sql: """
-                SELECT substr(purchased_at,1,4) AS label, COUNT(*) AS value
-                FROM purchases WHERE purchased_at IS NOT NULL
+                SELECT substr(p.purchased_at,1,4) AS label, COUNT(i.id) AS value
+                FROM purchases p JOIN items i ON i.purchase_id = p.id
+                WHERE p.purchased_at IS NOT NULL
                 GROUP BY label ORDER BY label
                 """)
             // gasto por ano POR moeda — somar BRL+USD como se fosse USD
@@ -160,6 +165,10 @@ extension LibraryDatabase {
             s.totalWorks = try Int.fetchOne(d, sql: """
                 SELECT COUNT(DISTINCT COALESCE(e.work_id, -i.id))
                 FROM items i LEFT JOIN editions e ON e.id = i.edition_id
+                """) ?? 0
+            // o que a lista "Livros (Obras)" mostra: so obras com edicao e copia
+            s.worksListed = try Int.fetchOne(d, sql: """
+                SELECT COUNT(DISTINCT e.work_id) FROM items i JOIN editions e ON e.id = i.edition_id
                 """) ?? 0
             s.totalDownloads = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM downloads") ?? 0
             s.totalBytes = try Int64.fetchOne(d,

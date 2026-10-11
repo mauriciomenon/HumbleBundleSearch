@@ -675,6 +675,14 @@ public actor LibraryDatabase {
     static func ftsQuery(_ text: String) -> String? {
         let terms = text.split(whereSeparator: \.isWhitespace)
             .map { $0.replacingOccurrences(of: "\"", with: "") }
+            .map { t in
+                // ISBN com hifen ("978-1-59327-584-6"): o indice guarda so
+                // os digitos num token; o tokenizador partia em 978, 1, …
+                let bare = t.replacingOccurrences(of: "-", with: "")
+                return t.contains("-") && [10, 13].contains(bare.count)
+                    && bare.dropLast().allSatisfy(\.isNumber)
+                    && (bare.last!.isNumber || bare.last == "X" || bare.last == "x") ? bare : t
+            }
             .filter { !$0.isEmpty }
         guard !terms.isEmpty else { return nil }
         return terms.map { "\"\($0)\"*" }.joined(separator: " ")
@@ -693,7 +701,8 @@ public actor LibraryDatabase {
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = e.work_id),
                        COALESCE(e.publisher, json_extract(i.extras,'$.payee')),
-                       COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')),
+                       -- os dois: buscar pelo ISBN-10 acha livro que tambem tem o 13
+                       NULLIF(TRIM(COALESCE(e.isbn13,'') || ' ' || COALESCE(e.isbn10,'')), ''),
                        (SELECT GROUP_CONCAT(s.name, '; ') FROM work_series ws
                           JOIN series s ON s.id = ws.series_id
                           WHERE ws.work_id = e.work_id)
