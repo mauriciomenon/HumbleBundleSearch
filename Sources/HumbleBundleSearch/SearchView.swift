@@ -14,6 +14,8 @@ struct SearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 SectionCard(title: "Pesquisa avançada", icon: "magnifyingglass") {
+                    SavedSearchesMenu(model: model)
+                } content: {
                     RuleEditor(query: $model.searchQuery)
                 }
                 switch outcome {
@@ -34,7 +36,49 @@ struct SearchView: View {
     }
 }
 
-private struct RuleEditor: View {
+/// Pesquisas salvas: carregar, salvar a atual com nome, apagar.
+private struct SavedSearchesMenu: View {
+    @Bindable var model: LibraryModel
+    @State private var naming = false
+    @State private var name = ""
+
+    var body: some View {
+        Menu {
+            let names = model.savedSearches.keys.sorted {
+                $0.localizedStandardCompare($1) == .orderedAscending
+            }
+            ForEach(names, id: \.self) { n in
+                Button(n) { if let q = model.savedSearches[n] { model.searchQuery = q } }
+            }
+            if !names.isEmpty { Divider() }
+            Button("Salvar pesquisa atual…") { name = ""; naming = true }
+            if !names.isEmpty {
+                Menu("Apagar") {
+                    ForEach(names, id: \.self) { n in
+                        Button(n, role: .destructive) { model.savedSearches[n] = nil }
+                    }
+                }
+            }
+        } label: {
+            Label("Salvas", systemImage: "bookmark")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .alert("Salvar pesquisa", isPresented: $naming) {
+            TextField("Nome", text: $name)
+            Button("Salvar") {
+                let n = name.trimmingCharacters(in: .whitespaces)
+                if !n.isEmpty { model.savedSearches[n] = model.searchQuery }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Mesmo nome substitui a pesquisa salva antes.")
+        }
+    }
+}
+
+/// Editor de condicoes — usado na Pesquisa e no "Filtrar" da lista.
+struct RuleEditor: View {
     @Binding var query: SearchQuery
 
     var body: some View {

@@ -53,6 +53,17 @@ private func ids(_ q: SearchQuery) throws -> [Int64] {
     #expect(try ids(SearchQuery(rules: [SearchRule(field: .title, op: .contains, value: "")])) == [1, 2, 3, 4])
 }
 
+/// Pesquisas salvas vao pra UserDefaults como JSON — ida e volta exata.
+@Test func savedSearchesRoundTrip() throws {
+    let saved = ["O'Reilly sem autor": SearchQuery(rules: [
+        SearchRule(field: .author, op: .isEmpty),
+        SearchRule(field: .publisher, op: .regex, value: "reilly", caseSensitive: true),
+    ], matchAll: false)]
+    let back = try JSONDecoder().decode([String: SearchQuery].self,
+                                        from: JSONEncoder().encode(saved))
+    #expect(back == saved)
+}
+
 @Test func searchRejectsBadInput() {
     #expect(throws: SearchError.badRegex("(")) {
         try ids(SearchQuery(rules: [SearchRule(field: .title, op: .regex, value: "(")]))

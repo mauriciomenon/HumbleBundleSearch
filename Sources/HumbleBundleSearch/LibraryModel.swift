@@ -43,6 +43,10 @@ final class LibraryModel {
     var searchQuery: SearchQuery = LibraryModel.loadSearchQuery() {
         didSet { Self.saveSearchQuery(searchQuery) }
     }
+    /// Pesquisas salvas com nome (nome → consulta), tambem em UserDefaults.
+    var savedSearches: [String: SearchQuery] = LibraryModel.loadSaved() {
+        didSet { Self.saveSaved(savedSearches) }
+    }
     var searchBooks: [SearchBook] = []
     var searchOffset: CGFloat = 0
     let booksFolder = BooksFolderModel()
@@ -214,6 +218,22 @@ final class LibraryModel {
             UserDefaults.standard.set(try JSONEncoder().encode(q), forKey: searchKey)
         } catch {
             Log.write("ui", "pesquisa nao gravada: \(error)")
+        }
+    }
+
+    private static let savedKey = "search.saved"
+
+    static func loadSaved() -> [String: SearchQuery] {
+        guard let data = UserDefaults.standard.data(forKey: savedKey) else { return [:] }
+        do { return try JSONDecoder().decode([String: SearchQuery].self, from: data) } catch {
+            Log.write("ui", "pesquisas salvas ilegiveis: \(error)")
+            return [:]
+        }
+    }
+
+    static func saveSaved(_ s: [String: SearchQuery]) {
+        do { UserDefaults.standard.set(try JSONEncoder().encode(s), forKey: savedKey) } catch {
+            Log.write("ui", "pesquisas salvas nao gravadas: \(error)")
         }
     }
 
