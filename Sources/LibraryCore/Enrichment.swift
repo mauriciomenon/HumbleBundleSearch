@@ -564,6 +564,38 @@ extension LibraryDatabase {
     /// inflam a similaridade.)
     static func sigTokens(_ s: String) -> Set<String> { Set(sigSequence(s)) }
 
+    /// O resultado e "query" + separador + subtitulo? (titulo principal do
+    /// resultado, ate o primeiro separador, tem as mesmas palavras da query)
+    /// Marca de edicao do titulo ("2nd Edition", "Third Edition", "3e") como
+    /// numero; nil sem marca. Titulos com marcas diferentes sao edicoes
+    /// diferentes.
+    static func editionTag(_ s: String) -> Int? {
+        let words = ["first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6,
+                     "seventh": 7, "eighth": 8]
+        let low = s.lowercased()
+        if let r = low.range(of: #"\b(\d+)(st|nd|rd|th)?\s*(edition|ed\.?)\b|\b(\d+)e\b"#,
+                             options: .regularExpression) {
+            return Int(low[r].prefix { $0.isNumber })
+        }
+        for (w, n) in words where low.range(of: "\\b\(w) edition\\b", options: .regularExpression) != nil {
+            return n
+        }
+        return nil
+    }
+
+    static func subtitleFollows(_ query: String, _ result: String) -> Bool {
+        var head = result
+        for sep in [":", " - ", " – ", " — ", "(", ","] {
+            if let r = head.range(of: sep) { head = String(head[..<r.lowerBound]) }
+        }
+        // o resto marca EDICAO ("Think Java, 2nd Edition" x a 1a): outra
+        // edicao, nao subtitulo
+        let tail = result.dropFirst(head.count)
+        if tail.range(of: #"(?i)\b(\d+(st|nd|rd|th)|\d+e|first|second|third|fourth|fifth|sixth|edition|ed\.)\b"#,
+                      options: .regularExpression) != nil { return false }
+        return sigSequence(head) == sigSequence(query)
+    }
+
     /// Palavras significativas EM ORDEM — a ordem decide "mesma raiz"
     /// (prefixo), o conjunto sozinho não ("Web Application Security" está
     /// contido em "Grokking Web Application Security", outro livro).
@@ -608,6 +640,12 @@ extension LibraryDatabase {
         // é outro livro: "Web Application Security" x "Grokking Web
         // Application Security"; "Python Machine Learning" x "Practical
         // Machine Learning with R and Python". Antes subset bastava.
+        // um e o titulo principal do outro (antes de ":", ",", " - ", "("):
+        // mesmo livro, por maior que seja o subtitulo ("Hacking" x "Hacking,
+        // 2nd edition"; "Hands-On Concurrency with Rust" x "…: Confidently
+        // build memory-safe…") — antes o subtitulo longo estourava o cap
+        if q.count >= 1, editionTag(query) == editionTag(result),
+           subtitleFollows(query, result) || subtitleFollows(result, query) { return true }
         let qs = sigSequence(query), cs = sigSequence(result)
         let seqPrefix = cs.starts(with: qs) || qs.starts(with: cs)
         let sameRoot = cand.hasPrefix(wanted) || wanted.hasPrefix(cand) || seqPrefix
@@ -624,7 +662,10 @@ extension LibraryDatabase {
         //  - query curta enterrada no resultado ("a functional approach" em
         //    "Biology, A Functional Approach"): quase nunca é o mesmo livro
         let cap: Int
-        if cand.hasPrefix(wanted) { cap = 2 }
+        // palavra a mais no TITULO PRINCIPAL e outro livro ("Clean Code" x
+        // "Clean Code in Python"); depois de ":", " - ", "(" ou "," e
+        // subtitulo ("Clean Code: A Handbook…")
+        if cand.hasPrefix(wanted) { cap = subtitleFollows(query, result) ? 2 : 0 }
         else if wanted.hasPrefix(cand) { cap = 6 }
         else if q.count <= 2 { cap = 0 }
         else { cap = 6 }

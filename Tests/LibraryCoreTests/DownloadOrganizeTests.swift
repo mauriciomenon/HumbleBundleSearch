@@ -470,3 +470,14 @@ private actor Gauge {
     #expect(FileManager.default.fileExists(atPath: moved), "o arquivo foi movido no meio do download")
     #expect(linked == moved)
 }
+
+/// Subprodutos sem machine_name no mesmo pedido nao se sobrescrevem.
+@Test func importWithoutMachineNameKeepsBothItems() async throws {
+    let lib = try LibraryDatabase()
+    let order: [String: Any] = [
+        "gamekey": "g2", "product": ["human_name": "Bundle"],
+        "subproducts": [["human_name": "Book One"], ["human_name": "Book Two"]]]
+    try await lib.importOrders([order], source: "test")
+    let names = try await lib.db.read { try String.fetchAll($0, sql: "SELECT remote_name FROM items ORDER BY 1") }
+    #expect(names == ["Book One", "Book Two"])
+}

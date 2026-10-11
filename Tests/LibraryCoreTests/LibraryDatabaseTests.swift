@@ -1376,6 +1376,15 @@ import GRDB
     // livro — pendente seguro, recupera por ISBN da URL quando houver
     #expect(!m("Think Java, 2nd Edition",
                "Think Java: How to Think Like a Computer Scientist"))
+    // palavra a mais no titulo PRINCIPAL e outro livro; depois do separador
+    // e subtitulo, por maior que seja
+    #expect(!m("Clean Code", "Clean Code in Python"))
+    #expect(!m("Learning Python", "Learning Python Design Patterns"))
+    #expect(m("Clean Code", "Clean Code: A Handbook of Agile Software Craftsmanship"))
+    #expect(m("Hands-On Concurrency with Rust",
+              "Hands-On Concurrency with Rust: Confidently build memory-safe, parallel, and efficient software in Rust"))
+    #expect(m("Blockchain Security from the Bottom Up: Securing and Preventing Attacks on Cryptocurrencies, Decentralized Applications, NFTs, and Smart Contracts",
+              "Blockchain Security from the Bottom Up"))
     #expect(m("Software Transparency: Supply Chain Security in an Era of a Decade",
               "Software Transparency"))
 }
@@ -2296,4 +2305,24 @@ import GRDB
     let a = try #require(try await lib.editionInfo(itemId: azure))
     #expect(a.id != printE)
     #expect(a.isbn13 == nil)
+}
+
+/// Mover a unica copia de uma obra nao perde o que so ela tinha.
+@Test func moveOnlyCopyKeepsSourceWorkMetadata() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var a = Item(purchaseId: p, remoteName: "Python Cookbook", machineName: "a")
+    a.id = try await lib.upsertItem(a)
+    var d = EditionDraft(); d.title = "Python Cookbook"; d.authors = ["David Beazley"]
+    d.description = "receitas"; d.isbn13 = "9781449340377"
+    try await lib.apply(d, to: a)
+    let target = try await lib.upsertWork(title: "Python Cookbook, 3E", subtitle: nil, language: nil, description: nil)
+    _ = try await lib.insertEdition(Edition(workId: target, publisher: nil, pubDate: nil, isbn10: nil,
+        isbn13: nil, pages: nil, place: nil, kind: "digital", language: nil, extras: nil))
+    try await lib.moveItemToWork(a.id!, workId: target)
+    let info = try #require(try await lib.editionInfo(itemId: a.id!))
+    #expect(info.authors == "David Beazley")
+    let desc = try await lib.db.read { try String.fetchOne($0, sql: "SELECT description FROM works WHERE id=?", arguments: [target]) }
+    #expect(desc == "receitas")
 }

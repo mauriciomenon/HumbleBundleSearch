@@ -114,12 +114,25 @@ public enum HumbleSync {
                   let safe = key.addingPercentEncoding(
                       withAllowedCharacters: .alphanumerics)
             else { continue }
-            let (odata, oresp) = try await authedGet(
-                "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true",
-                cookie: cookie)
-            guard oresp.statusCode == 200,
-                  var obj = try JSONSerialization.jsonObject(with: odata) as? [String: Any]
-            else { failed += 1; continue }
+            // um pedido que falha (rede, JSON) conta como falha DELE: antes o
+            // erro abortava a sync inteira e descartava os ja baixados — e se
+            // aquele pedido falhasse sempre, nenhuma sync terminava
+            var obj: [String: Any]
+            do {
+                let (odata, oresp) = try await authedGet(
+                    "https://www.humblebundle.com/api/v1/order/\(safe)?all_tpkds=true",
+                    cookie: cookie)
+                guard oresp.statusCode == 200,
+                      let o = try JSONSerialization.jsonObject(with: odata) as? [String: Any]
+                else { failed += 1; continue }
+                obj = o
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                Log.write("sync", "pedido \(key) falhou: \(error)")
+                failed += 1
+                continue
+            }
             obj["gamekey"] = key // order detail nem sempre traz o gamekey
             orders.append(obj)
             try await Task.sleep(for: .milliseconds(250)) // educado com a API
@@ -276,9 +289,12 @@ extension LibraryDatabase {
                 remotePayload: rawString))
 
             for sub in order.subproducts ?? [] {
-                let machine = sub.machineName ?? ""
-                let name = sub.humanName ?? machine
+                let name = sub.humanName ?? sub.machineName ?? ""
                 guard !name.isEmpty else { continue }
+                // sem machine_name, dois subprodutos do mesmo pedido viravam a
+                // mesma chave "" e um apagava o outro: o nome serve de chave
+                let machine = (sub.machineName?.isEmpty == false ? sub.machineName : nil)
+                    ?? "nome:" + name
                 var extras: [String: String] = [:]
                 if let payee = LibraryDatabase.resolvePayee(
                     sub.payee?.humanName, url: sub.url,

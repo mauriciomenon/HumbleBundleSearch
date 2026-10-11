@@ -286,7 +286,7 @@ public actor LibraryDatabase {
                     title=excluded.title, purchased_at=excluded.purchased_at,
                     total_cents=excluded.total_cents, currency=excluded.currency,
                     remote_payload=excluded.remote_payload, synced_at=excluded.synced_at,
-                    extras=excluded.extras
+                    extras=COALESCE(excluded.extras, purchases.extras)
                 """, arguments: [p.storeId, p.remoteKey, p.title, p.purchasedAt,
                                p.totalCents, p.currency, p.remotePayload, p.extras])
             return try Int64.fetchOne(d, sql: """

@@ -160,24 +160,29 @@ extension LibraryDatabase {
         }
     }
 
+    /// Campos da obra que so `from` tem passam para `into` (nao sobrescreve).
+    static func fillMissingWorkFields(_ d: Database, from: Int64, into: Int64) throws {
+        try d.execute(sql: """
+            UPDATE works SET
+              subtitle = COALESCE(NULLIF(subtitle,''),
+                    (SELECT subtitle FROM works WHERE id=?)),
+              language = COALESCE(NULLIF(language,''),
+                    (SELECT language FROM works WHERE id=?)),
+              description = COALESCE(NULLIF(description,''),
+                    (SELECT description FROM works WHERE id=?)),
+              extras = COALESCE(extras,
+                    (SELECT extras FROM works WHERE id=?))
+            WHERE id = ?
+            """, arguments: [from, from, from, from, into])
+    }
+
     /// Absorve `from` em `into`: edições, autores e séries migram; work origem some.
     /// Campos que só a origem tinha (descrição, subtítulo, idioma, extras)
     /// migram ANTES do delete — mesclar não pode perder metadados.
     public func mergeWork(from: Int64, into: Int64) throws {
         try db.write { d in
             try Self.setSource(d, "mescla manual")
-            try d.execute(sql: """
-                UPDATE works SET
-                  subtitle = COALESCE(NULLIF(subtitle,''),
-                        (SELECT subtitle FROM works WHERE id=?)),
-                  language = COALESCE(NULLIF(language,''),
-                        (SELECT language FROM works WHERE id=?)),
-                  description = COALESCE(NULLIF(description,''),
-                        (SELECT description FROM works WHERE id=?)),
-                  extras = COALESCE(extras,
-                        (SELECT extras FROM works WHERE id=?))
-                WHERE id = ?
-                """, arguments: [from, from, from, from, into])
+            try Self.fillMissingWorkFields(d, from: from, into: into)
             try d.execute(sql: "UPDATE editions SET work_id=? WHERE work_id=?",
                           arguments: [into, from])
             try d.execute(sql: """
@@ -212,8 +217,27 @@ extension LibraryDatabase {
                     arguments: [$0])
             } ?? 0
             if let eid, users <= 1 {
+                let source = try Int64.fetchOne(d, sql: "SELECT work_id FROM editions WHERE id=?",
+                                                arguments: [eid])
                 try d.execute(sql: "UPDATE editions SET work_id=? WHERE id=?",
                               arguments: [workId, eid])
+                // a obra de origem ficou sem edicao e a poda vai apaga-la:
+                // o que so ela tinha (sinopse, subtitulo, autores, serie)
+                // passa antes para o destino — so onde o destino nao tem
+                if let source, source != workId, try Int.fetchOne(d, sql:
+                    "SELECT count(*) FROM editions WHERE work_id=?", arguments: [source]) == 0 {
+                    try Self.fillMissingWorkFields(d, from: source, into: workId)
+                    try d.execute(sql: """
+                        INSERT OR IGNORE INTO work_authors(work_id,author_id,role,position)
+                        SELECT ?, author_id, role, position FROM work_authors
+                        WHERE work_id=? AND NOT EXISTS (SELECT 1 FROM work_authors WHERE work_id=?)
+                        """, arguments: [workId, source, workId])
+                    try d.execute(sql: """
+                        INSERT OR IGNORE INTO work_series(work_id,series_id,volume)
+                        SELECT ?, series_id, volume FROM work_series
+                        WHERE work_id=? AND NOT EXISTS (SELECT 1 FROM work_series WHERE work_id=?)
+                        """, arguments: [workId, source, workId])
+                }
             } else {
                 guard let target = try Int64.fetchOne(d, sql: """
                         SELECT id FROM editions WHERE work_id=? ORDER BY id LIMIT 1
