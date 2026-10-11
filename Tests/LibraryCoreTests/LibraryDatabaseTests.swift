@@ -2048,7 +2048,12 @@ import GRDB
     await #expect(throws: MetadataSources.Unreachable.self) {
         _ = try await MetadataSources.first([("a", down), ("b", down)], "x") { _ in true }
     }
-    #expect(try await MetadataSources.first([("a", down), ("b", empty)], "x") { _ in true } == nil)
+    // uma caiu + outra vazia: NAO e "nao achei" (a que caiu nunca procurou) —
+    // antes isso gravava 30 dias de espera e 341 livros ficaram sem tentativa
+    await #expect(throws: MetadataSources.Unreachable.self) {
+        _ = try await MetadataSources.first([("a", down), ("b", empty)], "x") { _ in true }
+    }
+    #expect(try await MetadataSources.first([("a", empty), ("b", empty)], "x") { _ in true } == nil)
     #expect(try await MetadataSources.first([("a", gone)], "x") { _ in true } == nil)
 
     let lib = try LibraryDatabase()

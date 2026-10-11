@@ -39,8 +39,22 @@ public enum AmazonBooks {
         }
     }
 
+    /// Paginas de produto por execucao: o diario confere 40 livros (≈ 40–80
+    /// paginas); um `--corroborate 600` manual nao deve virar uma hora de
+    /// trafego seguido da mesma origem. Passou do teto, a Amazon fica de
+    /// fora ate a proxima execucao (as outras fontes seguem).
+    actor Budget {
+        static let shared = Budget()
+        private var used = 0
+        static let limit = 80
+        func take() -> Bool { used += 1; return used <= Self.limit }
+    }
+
     static func page(_ s: String, host: String) async throws -> String? {
         guard let url = URL(string: s) else { return nil }
+        guard await Budget.shared.take() else {
+            throw RateGate.Blocked(host: host, until: Date().addingTimeInterval(3600))
+        }
         var r = URLRequest(url: url, timeoutInterval: 20)
         r.setValue(agent, forHTTPHeaderField: "User-Agent")
         r.setValue(host.hasSuffix(".br") ? "pt-BR,pt;q=0.9" : "en-US,en;q=0.9",

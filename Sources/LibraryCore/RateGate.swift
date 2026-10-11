@@ -94,8 +94,9 @@ public actor RateGate {
         case "www.googleapis.com": return 1.0
         case "itunes.apple.com": return 3.0     // ~20 req/min publico
         case let h where h.hasSuffix("imgix.net"): return 0.2 // CDN da Humble
-        // pagina de produto: devagar, senao vem captcha
-        case "www.amazon.com", "www.amazon.com.br": return 5.0
+        // pagina de produto: devagar, senao vem captcha (a 5 s, 549 livros
+        // viraram mais de 1 h de trafego continuo e a Amazon barrou)
+        case "www.amazon.com", "www.amazon.com.br": return 15.0
         case "brasilapi.com.br": return 1.5
         default: return 2.0                          // páginas de editora
         }

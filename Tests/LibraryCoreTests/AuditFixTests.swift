@@ -124,6 +124,114 @@ private func tempDir() throws -> URL {
     #expect(try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM lookups WHERE step='corroborate'") } == 0)
 }
 
+/// Origem dos dados: todos os campos aparecem (vazios sem valor), a origem
+/// vem em texto legivel e as outras fontes que discordam sao listadas.
+@Test func provenanceShowsEveryFieldWithCurrentValueAndOthers() async throws {
+    #expect(LibraryDatabase.sourceLabel("anterior (openlibrary)") == "OpenLibrary · data não registrada")
+    #expect(LibraryDatabase.sourceLabel("refinado: amazon+google_books") == "Amazon + Google Books — concordam")
+    #expect(LibraryDatabase.sourceLabel("refinado: amazon") == "Amazon — conferido")
+    #expect(LibraryDatabase.sourceLabel("manual") == "Editado por você")
+    #expect(LibraryDatabase.sourceLabel("desconhecida") == "origem não registrada")
+
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Livro", machineName: "l")
+    it.id = try await lib.upsertItem(it)
+    // sem edicao nenhuma: os 12 campos aparecem, todos sem dados
+    let empty = try await lib.provenance(itemId: it.id!)
+    #expect(empty.count == 12 && empty.allSatisfy { $0.value == nil && $0.source == nil })
+    #expect(empty.map(\.field).starts(with: ["Título", "Subtítulo", "Autores", "Editora"]))
+
+    var d = EditionDraft(); d.title = "Livro"; d.isbn13 = "9781805125068"; d.pages = 480
+    d.source = "openlibrary"
+    try await lib.apply(d, to: it)
+    let eid = try #require(try await lib.editionInfo(itemId: it.id!)?.id)
+    try await lib.db.write { d in
+        try LibraryDatabase.putCandidate(d, .pages, id: eid, source: "amazon", value: "352")
+        try LibraryDatabase.putCandidate(d, .pages, id: eid, source: "google_books", value: "482") // dentro da margem
+    }
+    let rows = try await lib.provenance(itemId: it.id!)
+    let pages = try #require(rows.first { $0.field == "Páginas" })
+    #expect(pages.value == "480")
+    #expect(pages.source == "openlibrary")
+    #expect(pages.others.map(\.source) == ["Amazon"], "\(pages.others)") // 482 ~ 480: concorda, nao aparece
+    #expect(rows.first { $0.field == "Autores" }?.value == nil) // continua visivel, sem dado
+    #expect(rows.first { $0.field == "ISBN-13" }?.value == "9781805125068")
+}
+
+/// "Nao achei" so vale quando nenhuma fonte falhou: Google sem cota + OL vazio
+/// nao grava espera de 30 dias (Unreachable); fonte que nao se aplica nao conta
+/// como falha; fonte que acha o livro ganha mesmo com outra falhando.
+@Test func notFoundIsNotCachedWhenASourceFailed() async throws {
+    struct Down: Error {}
+    let empty: MetadataSources.Source = { _ in nil }
+    let down: MetadataSources.Source = { _ in throw Down() }
+    let na: MetadataSources.Source = { _ in throw BrasilAPI.NotApplicable() }
+    let book: MetadataSources.Source = { _ in var d = EditionDraft(); d.title = "X"; return d }
+    await #expect(throws: MetadataSources.Unreachable.self) {
+        _ = try await MetadataSources.first([("google", down), ("ol", empty)], "q") { _ in true }
+    }
+    // todas responderam vazio (uma nao se aplica): "nao achei" de verdade
+    let none = try await MetadataSources.first([("cbl", na), ("ol", empty)], "q") { _ in true }
+    #expect(none == nil)
+    let found = try await MetadataSources.first([("google", down), ("ol", book)], "q") { _ in true }
+    #expect(found?.title == "X")
+}
+
+/// O OpenLibrary dizer "nao conheco" (passada de lugar/sumario) nao pode
+/// esconder o livro da passada de sinopse, que depende do Google.
+@Test func olOnlyMissDoesNotHideBookFromDescriptionPass() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Livro", machineName: "l")
+    it.id = try await lib.upsertItem(it)
+    _ = try await lib.upsertDownload(Download(itemId: it.id!, format: "pdf"))
+    var d = EditionDraft(); d.title = "Livro"; d.isbn13 = "9781805125068"; d.source = "openlibrary"
+    try await lib.apply(d, to: it)
+    // 1) passada so-OL: o OL nao conhece a edicao → espera SO do passo meta_ol
+    _ = try await lib.enrichOpenLibrary(limit: 10, fetch: { _ in nil })
+    let steps = try await lib.db.read { try String.fetchAll($0, sql: "SELECT step FROM lookups ORDER BY step") }
+    #expect(!steps.contains("meta"), "\(steps)")
+    // 2) passada de sinopse: o Google (agora) responde e a sinopse entra
+    let n = try await lib.enrichDescriptions(limit: 10, isbnFetch: { _ in
+        var x = EditionDraft(); x.description = "Sinopse do Google"; x.source = "google_books"; return x
+    }, olFetch: { _ in nil })
+    #expect(n == 1)
+    #expect(try await lib.editionInfo(itemId: it.id!)?.description == "Sinopse do Google")
+}
+
+/// Google falhando na passada de sinopse nao grava a espera `meta`, mesmo com
+/// o OpenLibrary respondendo vazio.
+@Test func descriptionPassSkipsWaitWhenGoogleFailed() async throws {
+    struct Down: Error {}
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Livro", machineName: "l")
+    it.id = try await lib.upsertItem(it)
+    _ = try await lib.upsertDownload(Download(itemId: it.id!, format: "pdf"))
+    var d = EditionDraft(); d.title = "Livro"; d.isbn13 = "9781805125068"; d.source = "openlibrary"
+    try await lib.apply(d, to: it)
+    _ = try await lib.enrichDescriptions(limit: 10, isbnFetch: { _ in throw Down() }, olFetch: { _ in nil })
+    #expect(try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM lookups WHERE step='meta'") } == 0)
+}
+
+/// v18 limpa as esperas falsas; as de editora/capa ficam.
+@Test func migrationV18ClearsFalseMissWaits() async throws {
+    let lib = try LibraryDatabase()
+    try await lib.db.write { d in
+        for step in ["meta", "work_fill", "skeleton_upgrade", "publisher", "cover"] {
+            try d.execute(sql: "INSERT INTO lookups(subject, subject_id, step, attempts, last_at, next_at) VALUES('item', 1, ?, 1, datetime('now'), datetime('now','+30 days'))", arguments: [step])
+        }
+        try d.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v18-clear-false-miss-waits'")
+    }
+    try Schema.migrator.migrate(lib.db)
+    let left = try await lib.db.read { try String.fetchAll($0, sql: "SELECT step FROM lookups ORDER BY step") }
+    #expect(left == ["cover", "publisher"], "\(left)")
+}
+
 /// "1920" (erro de digitacao copiado entre fontes) nao vence a Amazon (2020);
 /// sem alternativa plausivel o ano e mantido.
 @Test func implausibleYearDoesNotVote() {

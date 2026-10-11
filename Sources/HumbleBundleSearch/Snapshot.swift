@@ -50,10 +50,20 @@ enum Snapshot {
             let downloads = (try? await db.downloads(itemId: row.id)) ?? []
             let sibs = ((try? await db.copiesOfWork(edition?.workId ?? 0)) ?? [])
                 .filter { $0.id != row.id }
+            let prov = (try? await db.provenance(itemId: row.id)) ?? []
             save(ItemDetailContent(row: row, downloads: downloads, edition: edition,
-                                   siblings: sibs)
+                                   siblings: sibs, provenance: prov)
                     .padding().frame(width: 620),
                  "\(dir)/detail.png")
+        }
+
+        // livro sem metadados nenhum: os campos continuam na tela, sem dado
+        if let bare = model.items.first(where: { $0.needsEnrich }) ?? model.items.last {
+            let edition = try? await db.editionInfo(itemId: bare.id)
+            let prov = (try? await db.provenance(itemId: bare.id)) ?? []
+            save(ItemDetailContent(row: bare, downloads: [], edition: edition, provenance: prov)
+                    .padding().frame(width: 620),
+                 "\(dir)/detail-bare.png")
         }
 
         if let s = model.stats {
@@ -72,7 +82,8 @@ enum Snapshot {
         if let row = detailRow {
             let edition = try? await db.editionInfo(itemId: row.id)
             let downloads = (try? await db.downloads(itemId: row.id)) ?? []
-            save(ItemDetailContent(row: row, downloads: downloads, edition: edition)
+            let prov = (try? await db.provenance(itemId: row.id)) ?? []
+            save(ItemDetailContent(row: row, downloads: downloads, edition: edition, provenance: prov)
                     .padding().frame(width: 620)
                     .environment(\.colorScheme, .dark)
                     .background(Color(nsColor: .windowBackgroundColor)),

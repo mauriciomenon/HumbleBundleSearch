@@ -2057,8 +2057,11 @@ extension LibraryDatabase {
         // "a fonte RESPONDEU" (achou ou não) ≠ "falhou/bloqueada": só a
         // primeira conta como tentativa — ver noteMiss(.meta) no fim
         var responded = prefetched != nil
+        // uma fonte que FALHOU (Google sem cota/sem chave) impede o "ja
+        // tentei": o OpenLibrary dizer "sem sinopse" nao e o Google ter procurado
+        var failed = false
         if d == nil, needDesc {
-            do { d = try await isbnFetch(isbn); responded = true } catch {}
+            do { d = try await isbnFetch(isbn); responded = true } catch { failed = true }
         }
         if let d {
             mDesc = d.description
@@ -2071,7 +2074,7 @@ extension LibraryDatabase {
         // (/isbn/{isbn}.json) cobre; e é a MESMA chamada que traz lugar/toc
         var olAnswer: OpenLibraryData??  // nil = não perguntou/falhou
         if (needDesc && ((mDesc?.isEmpty ?? true) || mCats.isEmpty)) || needOL {
-            do { olAnswer = .some(try await olFetch(isbn)); responded = true } catch {}
+            do { olAnswer = .some(try await olFetch(isbn)); responded = true } catch { failed = true }
         }
         if let o = olAnswer ?? nil {
             ol = o
@@ -2158,9 +2161,19 @@ extension LibraryDatabase {
         // marcava — edição que o OL não conhece era consultada de novo em
         // TODA rodada diária, para sempre: 841 chamadas ao OL por rodada.
         // metaPass pula pelo registro de buscas (espera crescente).
-        if responded {
+        // a cadeia segue quando o Google esta bloqueado e o OpenLibrary devolve
+        // um rascunho SEM sinopse: isbnFetch nao lanca, mas o Google (a fonte da
+        // sinopse) nunca procurou — nao e "procurei e nao achei"
+        if needDesc, (desc ?? "").isEmpty,
+           await RateGate.shared.isBlocked("www.googleapis.com") {
+            failed = true
+        }
+        if responded && !failed {
+            // a espera vale para o que foi PERGUNTADO: sinopse (Google) ou so o
+            // registro de edicao do OL — um nao esconde o livro do outro
+            let step: LookupStep = needDesc ? .meta : .metaOL
             try await db.write { db in
-                try Self.noteMiss(db, subject: "edition", id: id, step: .meta)
+                try Self.noteMiss(db, subject: "edition", id: id, step: step)
             }
         }
         return (wroteDesc, olData != nil)
@@ -2192,12 +2205,17 @@ extension LibraryDatabase {
         }
         let needDescCond = Self.needDescCond
         let needOLCond = Self.needOLCond
+        // esperas SEPARADAS: o OpenLibrary dizer "nao conheco" (lugar/sumario)
+        // nao pode esconder o livro da passada de sinopse, que depende do Google
+        let dueDesc = Self.dueSQL(subject: "edition", id: "e.id", step: .meta)
+        let dueOL = Self.dueSQL(subject: "edition", id: "e.id", step: .metaOL)
+        let wantDesc = "((\(needDescCond)) AND \(dueDesc))"
+        let wantOL = "((\(needOLCond)) AND \(dueOL))"
         let whereExtra: String
         switch mode {
-        case .descriptions: whereExtra = needDescCond
-        case .openLibrary: whereExtra = needOLCond
-        case .combined:
-            whereExtra = "(\(needDescCond))\nOR (\(needOLCond))"
+        case .descriptions: whereExtra = wantDesc
+        case .openLibrary: whereExtra = wantOL
+        case .combined: whereExtra = "\(wantDesc) OR \(wantOL)"
         }
         var descN = 0, olN = 0
         var cursor: Int64 = 0
@@ -2207,14 +2225,13 @@ extension LibraryDatabase {
                 try Row.fetchAll(d, sql: """
                     SELECT e.id, e.work_id,
                            COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) AS isbn,
-                           (\(needDescCond)) AS need_desc,
-                           (\(needOLCond)) AS need_ol
+                           \(wantDesc) AS need_desc,
+                           \(wantOL) AS need_ol
                     FROM editions e
                     JOIN works w ON w.id = e.work_id
                     WHERE e.id > ?
                       AND COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) IS NOT NULL
                       AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 0
-                      AND \(Self.dueSQL(subject: "edition", id: "e.id", step: .meta))
                       AND (\(whereExtra))
                     ORDER BY e.id LIMIT ?
                     """, arguments: [after, limit])

@@ -241,8 +241,8 @@ struct LibraryView: View {
             // o agente diário grava no banco por fora — sem poll, o app
             // aberto exibia "sync parado"/pendências de ontem pra sempre
             while !Task.isCancelled {
+                await model.refreshSyncStatus() // ja na abertura (aviso da chave do Google)
                 try? await Task.sleep(for: .seconds(300))
-                await model.refreshSyncStatus()
             }
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -631,6 +631,20 @@ struct LibraryView: View {
             nonce: colResetID))
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
+                // causa dos "N pendentes que nunca melhoram": sem chave o Google
+                // Books nao responde (acesso anonimo desativado) e e ele que traz
+                // sinopse dos Packt etc. — dizer isso, nao so contar pendentes
+                if model.googleKeyMissing && model.pendingCount > 0 {
+                    Label("\(model.pendingCount) livros pendentes — Google Books sem chave",
+                          systemImage: "key.fill")
+                        .font(uiStyle(.caption2, weight: .semibold))
+                        .foregroundStyle(.orange)
+                    Text("O Google desativou o acesso anônimo; sem a chave grátis o "
+                         + "enriquecimento não acha sinopses.")
+                        .font(uiStyle(.caption2)).foregroundStyle(.secondary)
+                    SettingsLink { Text("Colar a chave em Ajustes").font(uiStyle(.caption2)) }
+                        .buttonStyle(.link)
+                }
                 if model.sessionExpired {
                     Label("Sessão do Humble expirada",
                           systemImage: "exclamationmark.triangle.fill")
@@ -1157,6 +1171,36 @@ struct ItemRowView: View {
     }
 }
 
+/// Uma linha da "Origem dos dados": campo, valor atual (ou "sem dados"), a
+/// origem em texto legível com a data, e o que outras fontes disseram.
+struct ProvenanceRow: View {
+    let p: FieldProvenance
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(p.field).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
+                Text(p.value ?? "sem dados")
+                    .foregroundStyle(p.value == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                    .lineLimit(3).textSelection(.enabled)
+            }
+            if let src = p.source {
+                // data só quando a fonte registrou; "anterior" tem a data do backfill
+                let when = src.lowercased().hasPrefix("anterior (") ? "" : p.at.map { " · \($0.prefix(10))" } ?? ""
+                Text(LibraryDatabase.sourceLabel(src) + when)
+                    .foregroundStyle(src == "desconhecida" ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .padding(.leading, 94)
+            }
+            if !p.others.isEmpty {
+                Text("Outras fontes: " + p.others.map { "\($0.source) \($0.value)" }.joined(separator: " · "))
+                    .foregroundStyle(.tertiary).lineLimit(2)
+                    .padding(.leading, 94)
+            }
+        }
+        .font(uiStyle(.caption))
+    }
+}
+
 /// Conteúdo do detalhe (sem ScrollView — permite snapshot headless via ImageRenderer).
 struct ItemDetailContent: View {
     let row: ItemRow
@@ -1177,8 +1221,8 @@ struct ItemDetailContent: View {
     /// False até o primeiro fetch terminar — senão "Metadados pendentes"
     /// pisca no hero durante o carregamento de um livro completo.
     var loaded = true
-    /// De onde veio cada campo (field_sources).
-    var sources: [FieldSource] = []
+    /// Valor atual de cada campo + de onde veio + o que as outras fontes disseram.
+    var provenance: [FieldProvenance] = []
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -1195,10 +1239,11 @@ struct ItemDetailContent: View {
                         if let s = edition?.subtitle {
                             Text(s).font(uiStyle(.subheadline)).foregroundStyle(.secondary)
                         }
-                        if let a = edition?.authors {
-                            Text(a).font(rounded(.callout, weight: .medium))
-                                .foregroundStyle(.primary.opacity(0.75))
-                        }
+                        // a linha do autor existe sempre (sem dado: "sem autor")
+                        Text(edition?.authors ?? "sem autor")
+                            .font(rounded(.callout, weight: .medium))
+                            .foregroundStyle(edition?.authors == nil
+                                             ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary.opacity(0.75)))
                         FlowLayout(spacing: 6) {
                             ForEach(row.formats?.split(separator: ",")
                                 .map { String($0) } ?? [], id: \.self) {
@@ -1260,30 +1305,25 @@ struct ItemDetailContent: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden)
                     .fixedSize()
                 } content: {
+                    // todos os campos sempre aparecem; sem dado mostram "—"
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                               spacing: 12) {
-                        if let e = edition {
-                            if let p = e.publisher {
-                                MetaField(label: "Editora", value: canonicalPublisher(p))
-                            }
-                            if let d = e.pubDate { MetaField(label: "Publicação", value: d) }
-                            if let i = e.isbn13 { MetaField(label: "ISBN-13", value: i) }
-                            if let i = e.isbn10 { MetaField(label: "ISBN-10", value: i) }
-                            if let p = e.pages { MetaField(label: "Páginas", value: "\(p)") }
-                            if let p = e.place { MetaField(label: "Local", value: p) }
-                            if let k = e.kind {
-                                MetaField(label: "Tipo",
-                                          value: k == "print" ? "Físico" : "Digital")
-                            }
-                            if let l = e.language { MetaField(label: "Idioma", value: l) }
-                            if let s = e.series {
-                                MetaField(label: "Série", value: s)
-                            }
-                        }
-                        if let payee = extrasValue(row.extras, "payee"),
-                           edition?.publisher == nil {
-                            MetaField(label: "Editora", value: payee)
-                        }
+                        let e = edition
+                        MetaField(label: "Autores", value: e?.authors)
+                        MetaField(label: "Subtítulo", value: e?.subtitle)
+                        // sem editora na edição, a da loja (payee) ocupa o lugar
+                        MetaField(label: "Editora",
+                                  value: e?.publisher.map(canonicalPublisher)
+                                    ?? extrasValue(row.extras, "payee"))
+                        MetaField(label: "Publicação", value: e?.pubDate)
+                        MetaField(label: "ISBN-13", value: e?.isbn13)
+                        MetaField(label: "ISBN-10", value: e?.isbn10)
+                        MetaField(label: "Páginas", value: e?.pages.map(String.init))
+                        MetaField(label: "Idioma", value: e?.language)
+                        MetaField(label: "Tipo",
+                                  value: e?.kind.map { $0 == "print" ? "Físico" : "Digital" })
+                        MetaField(label: "Local", value: e?.place)
+                        MetaField(label: "Série", value: e?.series)
                     }
                     if edition == nil {
                         Text("Sem metadados — rode Enriquecer")
@@ -1342,23 +1382,6 @@ struct ItemDetailContent: View {
                     }
                 }
 
-                if !sources.isEmpty {
-                    SectionCard(title: "Origem dos dados", icon: "point.3.connected.trianglepath.dotted") {
-                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
-                            ForEach(sources, id: \.field) { s in
-                                GridRow {
-                                    Text(s.field).foregroundStyle(.secondary)
-                                    Text(s.source)
-                                        .foregroundStyle(s.source == "desconhecida"
-                                                         ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
-                                    Text(String(s.at.prefix(10))).foregroundStyle(.tertiary)
-                                }
-                            }
-                        }
-                        .font(uiStyle(.caption))
-                    }
-                }
-
                 SectionCard(title: "Compra", icon: "bag") {
                     // Bundle fora da grade: títulos longos usavam só
                     // metade do card e quebravam com espaço sobrando
@@ -1382,6 +1405,15 @@ struct ItemDetailContent: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Palette.accent)
                         .padding(.top, 4)
+                    }
+                }
+
+                // logo abaixo da compra: de onde veio cada dado que está na ficha
+                if !provenance.isEmpty {
+                    SectionCard(title: "Origem dos dados", icon: "point.3.connected.trianglepath.dotted") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(provenance) { p in ProvenanceRow(p: p) }
+                        }
                     }
                 }
 
@@ -1492,7 +1524,7 @@ struct ItemDetailView: View {
     @State private var downloads: [Download] = []
     @State private var edition: EditionInfo?
     @State private var siblings: [CopyRow] = []
-    @State private var sources: [FieldSource] = []
+    @State private var provenance: [FieldProvenance] = []
     @State private var loaded = false
     @State private var editEdition = false
     @State private var coverVersions: [EditionCover] = []
@@ -1544,7 +1576,7 @@ struct ItemDetailView: View {
                                       downloads = await model.read("arquivos do livro") { try await model.db?.downloads(itemId: row.id) } ?? []
                                   }
                               },
-                              loaded: loaded, sources: sources)
+                              loaded: loaded, provenance: provenance)
                 .padding()
         }
         .sheet(isPresented: $editEdition) {
@@ -1609,7 +1641,7 @@ struct ItemDetailView: View {
             } else {
                 siblings = []
             }
-            sources = await model.read("origem dos dados") { try await db?.fieldSources(itemId: row.id) } ?? []
+            provenance = await model.read("origem dos dados") { try await db?.provenance(itemId: row.id) } ?? []
             loaded = true
         }
     }

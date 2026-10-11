@@ -265,12 +265,16 @@ struct CoverBadge: View {
 /// Campo de metadado: rótulo pequeno + valor.
 struct MetaField: View {
     let label: String
-    let value: String
+    /// nil/vazio: o campo continua na ficha, só que sem dado ("—").
+    let value: String?
     var body: some View {
+        let has = value?.isEmpty == false
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(uiStyle(.caption2, weight: .medium))
                 .foregroundStyle(.secondary).textCase(.uppercase)
-            Text(value).font(uiStyle(.callout)).textSelection(.enabled)
+            Text(has ? value! : "—").font(uiStyle(.callout))
+                .foregroundStyle(has ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

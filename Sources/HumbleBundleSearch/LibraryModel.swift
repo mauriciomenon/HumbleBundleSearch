@@ -163,6 +163,10 @@ final class LibraryModel {
     var selection: SidebarSel = .all
 
     var pendingCount = 0
+    /// Sem chave do Google Books o enriquecimento nao tem fonte de sinopse.
+    /// Atualizado junto com a contagem de pendentes (nao a cada redesenho:
+    /// ler o Keychain na view e caro).
+    var googleKeyMissing = false
     var enrichProgress: String?
 
     var reportURL = ""
@@ -264,6 +268,9 @@ final class LibraryModel {
             }
         }
         searchQuery = await read("search.query", SearchQuery.self, SearchQuery())
+        // so linhas vazias (sobras de teste/edicao): volta ao modelo inicial
+        // em vez de guardar e reabrir A, B, C em branco para sempre
+        if searchQuery.root.ruleCount == 0 { searchQuery = SearchQuery() }
         savedSearches = await read("search.saved", [String: SearchQuery].self, [:])
         directQuery = await read("search.direct", String.self, "")
         booksFolder.settings = await read("books.download", DownloadSettings.self, DownloadSettings())
@@ -424,6 +431,7 @@ final class LibraryModel {
         syncRuns = await read("histórico de sync") { try await db?.syncRuns() } ?? syncRuns
         if let s = await read("último sync", { try await db?.lastSync() }) { lastSync = s.finishedAt }
         pendingCount = await read("pendentes") { try await db?.pendingCount() } ?? pendingCount
+        googleKeyMissing = GoogleBooks.apiKey == nil
     }
 
     func load() async {

@@ -85,6 +85,7 @@ public enum MetadataSources {
     static func first(_ chain: [(name: String, fetch: Source)], _ query: String,
                       accept: (EditionDraft) -> Bool) async throws -> EditionDraft? {
         var answered = false
+        var failed = false
         for source in chain {
             if Task.isCancelled { return nil }
             do {
@@ -93,11 +94,17 @@ public enum MetadataSources {
                 if let d, accept(d) { return d }
             } catch let e as RateGate.HTTPStatus where e.code == 404 || e.code == 410 {
                 answered = true // "nao existe" e resposta
+            } catch is BrasilAPI.NotApplicable {
+                continue // ISBN nao brasileiro: a fonte nao se aplica, nao falhou
             } catch {
+                failed = true
                 continue // bloqueio, rede, quota: proxima fonte
             }
         }
-        if !answered { throw Unreachable() }
+        // "nao achei" so vale quando NENHUMA fonte falhou: Google sem cota +
+        // OpenLibrary sem o livro gravava 30 dias de espera para um livro que
+        // o Google nunca chegou a procurar (341 pendentes sem nunca serem tentados)
+        if !answered || failed { throw Unreachable() }
         return nil
     }
 }

@@ -14,7 +14,8 @@ import GRDB
 public enum LookupStep: String, Sendable, CaseIterable {
     case skeletonUpgrade = "skeleton_upgrade"   // identificar livro so-titulo
     case workFill = "work_fill"                 // autor/sinopse faltando
-    case meta = "meta"                          // sinopse/sumario por ISBN
+    case meta = "meta"                          // sinopse por ISBN (precisa do Google)
+    case metaOL = "meta_ol"                     // registro de edicao do OpenLibrary (lugar/sumario)
     case publisher = "publisher"                // pagina da editora
     case corroborate = "corroborate"            // todas as fontes por ISBN (refinamento)
     case cover = "cover"                        // baixar a capa da URL gravada

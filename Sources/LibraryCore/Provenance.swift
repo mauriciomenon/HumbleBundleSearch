@@ -157,4 +157,129 @@ extension LibraryDatabase {
             .map { FieldSource(field: $0["field"], source: $0["source"], at: $0["at"]) }
         }
     }
+
+    // MARK: - origem dos dados para a tela
+
+    /// Nome legivel de uma fonte gravada ("google_books" → "Google Books").
+    static func sourceName(_ s: String) -> String {
+        switch s.lowercased() {
+        case "google_books": return "Google Books"
+        case "openlibrary": return "OpenLibrary"
+        case "amazon": return "Amazon"
+        case "apple_books": return "Apple Books"
+        case "humble", "humble_payload": return "Loja (Humble)"
+        case "brasilapi:cbl": return "CBL (ISBN Brasil)"
+        case "csv": return "CSV importado"
+        case "página da editora", "pagina da editora": return "Página da editora"
+        default:
+            if s.lowercased().hasPrefix("brasilapi") { return "BrasilAPI" }
+            if s.lowercased().hasPrefix("repair") { return "Reparo" }
+            return s
+        }
+    }
+
+    /// Texto da origem que o usuario entende, sem os rotulos internos:
+    /// "anterior (openlibrary)" = valor gravado antes de existir o registro
+    /// por fonte; "refinado: a+b" = escolhido por concordancia entre fontes.
+    public static func sourceLabel(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        let l = s.lowercased()
+        if l.hasPrefix("mescla") { return "Copiado de outra obra (mescla)" }
+        if l.contains("manual") { return "Editado por você" }
+        if l == "desconhecida" || l.isEmpty { return "origem não registrada" }
+        if l.hasPrefix("anterior (") {
+            let inner = String(s.dropFirst("anterior (".count).dropLast())
+            // a data real nao existe (o valor e anterior ao registro por fonte)
+            return "\(sourceName(inner)) · data não registrada"
+        }
+        if l.hasPrefix("refinado: ") {
+            let parts = s.dropFirst("refinado: ".count).split(separator: "+").map { part -> String in
+                let p = part.trimmingCharacters(in: .whitespaces)
+                if p.lowercased().hasPrefix("anterior (") {
+                    return sourceName(String(p.dropFirst("anterior (".count).dropLast())) + " (antigo)"
+                }
+                return sourceName(p)
+            }
+            return parts.count > 1 ? parts.joined(separator: " + ") + " — concordam"
+                                    : "\(parts.first ?? s) — conferido"
+        }
+        return sourceName(s)
+    }
+
+    /// Campos do livro, na ordem da tela: valor ATUAL (nil = sem dados), de
+    /// onde veio e o que as outras fontes disseram de diferente. Todos os
+    /// campos aparecem, mesmo vazios.
+    public func provenance(itemId: Int64) throws -> [FieldProvenance] {
+        try db.read { d in
+            let row = try Row.fetchOne(d, sql: """
+                SELECT e.id AS eid, w.id AS wid, w.title, w.subtitle, w.description,
+                       e.publisher, e.pub_date, e.pages, e.isbn13, e.isbn10, e.language, e.place,
+                       json_extract(e.extras,'$.cover') AS cover,
+                       (SELECT group_concat(name, '; ') FROM (
+                            SELECT a.name FROM work_authors wa JOIN authors a ON a.id = wa.author_id
+                            WHERE wa.work_id = w.id AND wa.role = 'author' ORDER BY wa.position)) AS authors
+                FROM items i LEFT JOIN editions e ON e.id = i.edition_id
+                LEFT JOIN works w ON w.id = e.work_id WHERE i.id = ?
+                """, arguments: [itemId])
+            let eid: Int64? = row.flatMap { $0["eid"] }, wid: Int64? = row.flatMap { $0["wid"] }
+            func s(_ k: String) -> String? {
+                let v = (row.flatMap { $0[k] as String? })?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return v?.isEmpty == false ? v : nil
+            }
+            let current: [(label: String, key: String, value: String?)] = [
+                ("Título", "título", s("title")), ("Subtítulo", "subtítulo", s("subtitle")),
+                ("Autores", "autor", s("authors")), ("Editora", "editora", s("publisher").map(canonicalPublisher)),
+                ("Publicação", "ano", s("pub_date")),
+                ("Páginas", "páginas", (row.flatMap { $0["pages"] as Int? }).map(String.init)),
+                ("ISBN-13", "isbn13", s("isbn13")), ("ISBN-10", "isbn10", s("isbn10")),
+                ("Idioma", "idioma", s("language")), ("Local", "local", s("place")),
+                ("Sinopse", "sinopse", s("description").map { $0.count > 110 ? String($0.prefix(110)) + "…" : $0 }),
+                ("Capa", "capa", s("cover").flatMap { URL(string: $0)?.host } ?? s("cover")),
+            ]
+            var src: [String: (String, String)] = [:]   // campo → (fonte, data)
+            var cands: [String: [(String, String)]] = [:]
+            for (subject, id) in [("edition", eid), ("work", wid)] {
+                guard let id else { continue }
+                for r in try Row.fetchAll(d, sql: "SELECT field, source, at FROM field_sources WHERE subject = ? AND subject_id = ?",
+                                          arguments: [subject, id]) {
+                    src[r["field"]] = (r["source"], r["at"])
+                }
+                for r in try Row.fetchAll(d, sql: "SELECT field, source, value FROM field_candidates WHERE subject = ? AND subject_id = ?",
+                                          arguments: [subject, id]) {
+                    cands[r["field"] as String, default: []].append((r["source"], r["value"]))
+                }
+            }
+            return current.map { c in
+                let f = Refinement.Field(rawValue: c.key)
+                var others: [FieldProvenance.Other] = []
+                if let f, f != .description, let cur = c.value {
+                    // valor completo p/ comparar (nao o truncado da tela)
+                    let curRaw = f == .authors ? String(decoding: (try? JSONEncoder().encode(
+                        (c.value ?? "").components(separatedBy: "; "))) ?? Data(), as: UTF8.self) : cur
+                    let fresh = Set((cands[c.key] ?? []).map { $0.0.lowercased() }.filter { !$0.hasPrefix("anterior (") })
+                    for (source, value) in cands[c.key] ?? [] where !Refinement.same(f, curRaw, value) {
+                        let l = source.lowercased()
+                        if l.hasPrefix("anterior ("), fresh.contains(String(l.dropFirst(10).dropLast())) { continue }
+                        let shown = f == .authors ? Refinement.authorList(value).joined(separator: "; ") : value
+                        others.append(.init(source: Self.sourceName(source.hasPrefix("anterior (")
+                            ? String(source.dropFirst(10).dropLast()) + " (antigo)" : source), value: shown))
+                    }
+                }
+                let origin = src[c.key]
+                return FieldProvenance(field: c.label, value: c.value, source: c.value == nil ? nil : origin?.0,
+                                       at: c.value == nil ? nil : origin?.1, others: others)
+            }
+        }
+    }
+}
+
+/// Uma linha da "Origem dos dados": campo, valor atual, de onde veio.
+public struct FieldProvenance: Sendable, Identifiable, Equatable {
+    public struct Other: Sendable, Equatable { public var source: String; public var value: String }
+    public var id: String { field }
+    public var field: String
+    public var value: String?
+    public var source: String?
+    public var at: String?
+    public var others: [Other]
 }

@@ -423,6 +423,12 @@ enum Schema {
                 DELETE FROM lookups WHERE step = 'corroborate';
                 """)
         }
+        // esperas de 30 dias gravadas por "nao achei" quando o Google nao
+        // respondia (sem chave a cota anonima e zero): livros que nunca
+        // foram procurados de verdade ficavam fora da fila (0/0, 341 pendentes)
+        m.registerMigration("v18-clear-false-miss-waits") { db in
+            try db.execute(sql: "DELETE FROM lookups WHERE step IN ('meta', 'skeleton_upgrade', 'work_fill')")
+        }
         return m
     }()
 }

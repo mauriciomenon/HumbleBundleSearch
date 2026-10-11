@@ -86,7 +86,7 @@ struct SettingsView: View {
                     .font(uiStyle(.caption)).foregroundStyle(.secondary)
             }
             Section("Google Books") {
-                SecureField("Chave de API (opcional)", text: $gbKey)
+                SecureField("Chave de API (necessária para sinopses)", text: $gbKey)
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Button("Salvar chave") {
