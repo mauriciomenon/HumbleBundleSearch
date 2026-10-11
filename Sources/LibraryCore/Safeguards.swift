@@ -34,10 +34,13 @@ extension LibraryDatabase {
     }
 
     /// Volta o banco ao conteudo de `url` (copia por cima, mesma API).
+    /// A copia pode ser de um esquema anterior (pre-migracao-*): migra de
+    /// novo, senao triggers de proveniencia e consultas novas quebram.
     public func restore(from url: URL) throws {
         let src = try DatabaseQueue(path: url.path)
         defer { try? src.close() }
         try src.backup(to: db)
+        try Schema.migrator.migrate(db)
     }
 
     /// O que piorou desde o snapshot. Enriquecer so deve ACRESCENTAR:
@@ -59,27 +62,65 @@ extension LibraryDatabase {
         }
     }
 
-    public func damage(since snapshotURL: URL) throws -> Damage {
+    /// Dano desde o snapshot. `onlyTouched`: so itens cujas linhas (item,
+    /// edicao, obra, autores) ESTA conexao alterou, segundo o undo log —
+    /// edicao/merge/exclusao feita pelo app em paralelo nao e dano do
+    /// enriquecimento. Uma transacao: o outro processo nao escreve no meio.
+    public func damage(since snapshotURL: URL, onlyTouched: Bool = false) throws -> Damage {
         try db.writeWithoutTransaction { d in
             try d.execute(sql: "ATTACH DATABASE ? AS snap", arguments: [snapshotURL.path])
             defer { try? d.execute(sql: "DETACH DATABASE snap") }
-            func n(_ sql: String) throws -> Int { try Int.fetchOne(d, sql: sql) ?? 0 }
+            var r = Damage()
+            try d.inTransaction(.deferred) {
+                r = try Self.damageQueries(d, onlyTouched: onlyTouched)
+                return .commit
+            }
+            return r
+        }
+    }
+
+    private static func damageQueries(_ d: Database, onlyTouched: Bool) throws -> Damage {
+            if onlyTouched {
+                try d.execute(sql: """
+                    DROP TABLE IF EXISTS temp.touched_items;
+                    CREATE TEMP TABLE touched_items AS
+                    WITH ed AS (SELECT rid FROM temp.undo_log WHERE tbl='editions'),
+                         wk AS (SELECT rid FROM temp.undo_log WHERE tbl='works'
+                                UNION SELECT json_extract(old,'$.work_id') FROM temp.undo_log
+                                      WHERE tbl='work_authors' AND old IS NOT NULL
+                                UNION SELECT wa.work_id FROM main.work_authors wa
+                                      WHERE wa.rowid IN (SELECT rid FROM temp.undo_log
+                                                         WHERE tbl='work_authors'))
+                    SELECT rid AS id FROM temp.undo_log WHERE tbl='items'
+                    UNION SELECT i.id FROM snap.items i WHERE i.edition_id IN (SELECT rid FROM ed)
+                    UNION SELECT i.id FROM main.items i WHERE i.edition_id IN (SELECT rid FROM ed)
+                    UNION SELECT i.id FROM snap.items i JOIN snap.editions e ON e.id=i.edition_id
+                          WHERE e.work_id IN (SELECT rid FROM wk)
+                    UNION SELECT i.id FROM main.items i JOIN main.editions e ON e.id=i.edition_id
+                          WHERE e.work_id IN (SELECT rid FROM wk);
+                    """)
+            }
+            // filtro por item do snapshot (alias ia em todas as consultas)
+            let scope = onlyTouched ? " AND ia.id IN (SELECT id FROM temp.touched_items)" : ""
+            func n(_ sql: String) throws -> Int { try Int.fetchOne(d, sql: sql + scope) ?? 0 }
             var r = Damage()
             r.isbnChanged = try n("""
                 SELECT count(*) FROM snap.items ia
                 JOIN snap.editions ea ON ea.id = ia.edition_id
                 JOIN main.items ib ON ib.id = ia.id
                 JOIN main.editions eb ON eb.id = ib.edition_id
-                WHERE COALESCE(ea.isbn13,'') <> '' AND COALESCE(eb.isbn13,'') <> ''
-                  AND eb.isbn13 <> ea.isbn13
+                WHERE (COALESCE(ea.isbn13,'') <> '' AND COALESCE(eb.isbn13,'') <> ''
+                       AND eb.isbn13 <> ea.isbn13)
+                   OR (COALESCE(ea.isbn10,'') <> '' AND COALESCE(eb.isbn10,'') <> ''
+                       AND eb.isbn10 <> ea.isbn10)
                 """)
             r.isbnLost = try n("""
                 SELECT count(*) FROM snap.items ia
                 JOIN snap.editions ea ON ea.id = ia.edition_id
                 JOIN main.items ib ON ib.id = ia.id
                 LEFT JOIN main.editions eb ON eb.id = ib.edition_id
-                WHERE COALESCE(ea.isbn13, ea.isbn10, '') <> ''
-                  AND COALESCE(eb.isbn13, eb.isbn10, '') = ''
+                WHERE (COALESCE(ea.isbn13,'') <> '' AND COALESCE(eb.isbn13,'') = '')
+                   OR (COALESCE(ea.isbn10,'') <> '' AND COALESCE(eb.isbn10,'') = '')
                 """)
             // por item: a obra pode ter sido trocada por outra (merge)
             r.authorLost = try n("""
@@ -114,39 +155,138 @@ extension LibraryDatabase {
                     JOIN snap.editions ea ON ea.id = ia.edition_id
                     JOIN main.items ib ON ib.id = ia.id
                     LEFT JOIN main.editions eb ON eb.id = ib.edition_id
-                    WHERE (COALESCE(ea.isbn13, ea.isbn10, '') <> ''
-                           AND COALESCE(eb.isbn13, eb.isbn10, '') <> COALESCE(ea.isbn13, ea.isbn10, ''))
-                       OR ib.edition_id IS NULL
+                    WHERE ((\(isbnA) <> '' AND \(isbnB) <> \(isbnA))
+                       OR ib.edition_id IS NULL)\(scope)
                     LIMIT 5
                     """)
             }
             return r
-        }
     }
 
-    /// Executa `work` (um enriquecimento) com rede de seguranca: snapshot
-    /// antes; se ao final algo bom foi perdido/trocado, o banco volta ao
-    /// snapshot inteiro e o retorno diz o que aconteceu. Nunca piora.
+    // ISBN da edicao: '' em isbn13 nao pode esconder o isbn10
+    private static let isbnA = "COALESCE(NULLIF(ea.isbn13,''), NULLIF(ea.isbn10,''), '')"
+    private static let isbnB = "COALESCE(NULLIF(eb.isbn13,''), NULLIF(eb.isbn10,''), '')"
+
+    /// Executa `work` (um enriquecimento) com rede de seguranca. O app e o
+    /// enriquecimento escrevem no MESMO arquivo ao mesmo tempo, entao o
+    /// guarda nunca copia um snapshot por cima do banco (isso apagava o
+    /// que o app gravou no meio: edicoes, merges, opcoes, arquivos
+    /// organizados). Em vez disso, triggers TEMP desta conexao registram o
+    /// valor anterior de cada linha que ESTE processo muda (undo log); o
+    /// dano e medido so nesses livros e, se houver, so essas mudancas sao
+    /// desfeitas. Erro no meio tambem passa pela conferencia.
     public func guarded<T: Sendable>(
         snapshotDir: URL,
         _ work: @Sendable () async throws -> T
     ) async throws -> (result: T?, damage: Damage) {
         let snap = snapshotDir.appendingPathComponent("pre-enrich.sqlite")
         try snapshot(to: snap)
+        try startUndoLog()
         defer {
+            do { try stopUndoLog() } catch {
+                Log.write("guard", "remover undo log falhou: \(error)")
+            }
             for side in ["", "-wal", "-shm"] {
                 try? FileManager.default.removeItem(atPath: snap.path + side)
             }
         }
-        let out = try await work()
-        let dmg = try damage(since: snap)
-        guard dmg.isClean else {
-            try restore(from: snap)
-            Log.write("guard", "enriquecimento DESFEITO — \(dmg.summary); ex.: "
+        let outcome: Result<T, Error>
+        do { outcome = .success(try await work()) } catch { outcome = .failure(error) }
+        let dmg = try damage(since: snap, onlyTouched: true)
+        if !dmg.isClean {
+            let n = try revertUndoLog()
+            try rebuildFTS()
+            Log.write("guard", "enriquecimento DESFEITO (\(n) mudanças dele) — \(dmg.summary); ex.: "
                       + dmg.examples.joined(separator: " | "))
-            return (nil, dmg)
         }
-        return (out, dmg)
+        switch outcome {
+        case .success(let out): return (dmg.isClean ? out : nil, dmg)
+        case .failure(let e): throw e
+        }
+    }
+
+    /// Tabelas de dado do livro que o enriquecimento muda. Fora: logs de
+    /// tentativa (lookups, source_records, host_blocks, job_runs) — servem
+    /// mesmo quando o resultado e desfeito — e cover_blobs (cache binario).
+    static let undoTables = ["works", "editions", "work_authors", "authors", "items",
+                             "edition_covers", "series", "work_series", "field_sources"]
+
+    // sincronos: dentro de funcao async o db.write resolveria para a
+    // versao async (e defer nao pode await)
+    func startUndoLog() throws { try db.write { try Self.installUndoLog($0) } }
+    func stopUndoLog() throws { try db.write { try Self.removeUndoLog($0) } }
+
+    static func installUndoLog(_ d: Database) throws {
+        try d.execute(sql: """
+            CREATE TEMP TABLE IF NOT EXISTS undo_log(
+                seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, op TEXT NOT NULL,
+                rid INTEGER NOT NULL, old TEXT);
+            DELETE FROM temp.undo_log;
+            """)
+        for t in undoTables {
+            let cols = try String.fetchAll(d, sql: "SELECT name FROM pragma_table_info(?)", arguments: [t])
+            let old = "json_object(" + cols.map { "'\($0)', OLD.\"\($0)\"" }.joined(separator: ", ") + ")"
+            try d.execute(sql: """
+                CREATE TEMP TRIGGER undo_\(t)_i AFTER INSERT ON main.\(t) BEGIN
+                    INSERT INTO temp.undo_log(tbl, op, rid) VALUES('\(t)', 'I', NEW.rowid); END;
+                CREATE TEMP TRIGGER undo_\(t)_u AFTER UPDATE ON main.\(t) BEGIN
+                    INSERT INTO temp.undo_log(tbl, op, rid, old) VALUES('\(t)', 'U', OLD.rowid, \(old)); END;
+                CREATE TEMP TRIGGER undo_\(t)_d AFTER DELETE ON main.\(t) BEGIN
+                    INSERT INTO temp.undo_log(tbl, op, rid, old) VALUES('\(t)', 'D', OLD.rowid, \(old)); END;
+                """)
+        }
+    }
+
+    static func removeUndoLog(_ d: Database) throws {
+        for t in undoTables {
+            try d.execute(sql: """
+                DROP TRIGGER IF EXISTS temp.undo_\(t)_i; DROP TRIGGER IF EXISTS temp.undo_\(t)_u;
+                DROP TRIGGER IF EXISTS temp.undo_\(t)_d;
+                """)
+        }
+        try d.execute(sql: "DROP TABLE IF EXISTS temp.undo_log")
+    }
+
+    /// Desfaz, do ultimo para o primeiro, so o que esta conexao gravou
+    /// desde installUndoLog. Uma transacao (tudo ou nada); FKs conferidas
+    /// no commit. Os triggers de proveniencia saem durante a volta — o
+    /// proprio log devolve as linhas antigas de field_sources.
+    func revertUndoLog() throws -> Int {
+        try db.write { d in
+            try d.execute(sql: "PRAGMA defer_foreign_keys = ON")
+            let triggers = try String.fetchAll(d, sql: """
+                SELECT name FROM temp.sqlite_master
+                WHERE type='trigger' AND (name LIKE 'undo\\_%' ESCAPE '\\' OR name LIKE 'prov\\_%' ESCAPE '\\')
+                """)
+            for t in triggers { try d.execute(sql: "DROP TRIGGER temp.\"\(t)\"") }
+            var cols: [String: [String]] = [:]
+            let rows = try Row.fetchAll(d, sql: "SELECT tbl, op, rid, old FROM temp.undo_log ORDER BY seq DESC")
+            for r in rows {
+                let t: String = r["tbl"], rid: Int64 = r["rid"], old: String? = r["old"]
+                guard Self.undoTables.contains(t) else { continue }
+                if cols[t] == nil {
+                    cols[t] = try String.fetchAll(d, sql: "SELECT name FROM pragma_table_info(?)", arguments: [t])
+                }
+                let c = cols[t]!
+                let val = { (col: String) in "json_extract(:old, '$.\"\(col)\"')" }
+                switch r["op"] as String {
+                case "I":
+                    try d.execute(sql: "DELETE FROM main.\(t) WHERE rowid = ?", arguments: [rid])
+                case "U":
+                    try d.execute(sql: "UPDATE main.\(t) SET "
+                        + c.map { "\"\($0)\" = \(val($0))" }.joined(separator: ", ")
+                        + " WHERE rowid = :rid", arguments: ["old": old, "rid": rid])
+                default: // D
+                    try d.execute(sql: "INSERT INTO main.\(t)(rowid, "
+                        + c.map { "\"\($0)\"" }.joined(separator: ", ") + ") VALUES(:rid, "
+                        + c.map(val).joined(separator: ", ") + ")", arguments: ["old": old, "rid": rid])
+                }
+            }
+            try d.execute(sql: "DELETE FROM temp.undo_log")
+            try Self.installProvenanceTriggers(d)
+            try Self.installUndoLog(d)
+            return rows.count
+        }
     }
 
     /// Copia diaria em `dir` (library-AAAA-MM-DD.sqlite), uma por dia,

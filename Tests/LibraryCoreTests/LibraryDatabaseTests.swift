@@ -1905,6 +1905,87 @@ import GRDB
     #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("pre-enrich.sqlite").path))
 }
 
+/// O app escreve no mesmo arquivo enquanto o enriquecimento roda: o guarda
+/// desfaz SO o que o enriquecimento estragou, nunca o que o app gravou —
+/// e o que o app apaga/edita nao conta como dano do enriquecimento.
+@Test func guardRevertsOnlyItsOwnChanges() async throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-guard2-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let path = dir.appendingPathComponent("lib.sqlite").path
+    let lib = try LibraryDatabase(path: path)
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var built: [Int64] = []
+    for (n, isbn) in [("Book A", "9781593278557"), ("Book B", "9781492077213"), ("Book C", "9781617294136")] {
+        var it = Item(purchaseId: p, remoteName: n, machineName: n)
+        it.id = try await lib.upsertItem(it)
+        var d = EditionDraft(); d.title = n; d.isbn13 = isbn; d.authors = ["Au " + n]
+        try await lib.apply(d, to: it)
+        built.append(it.id!)
+    }
+    let ids = built
+    // o "app": outra conexao no mesmo arquivo (outro processo, na vida real)
+    let app = try DatabaseQueue(path: path)
+    let eidA = try #require(try await lib.editionInfo(itemId: ids[0])?.id)
+
+    // 1. enriquecimento estraga o ISBN de A; app no meio muda opcao, troca a
+    //    editora de B e apaga C → so o ISBN de A volta
+    let bad = try await lib.guarded(snapshotDir: dir) {
+        try await lib.db.write { d in
+            try d.execute(sql: "UPDATE editions SET isbn13=NULL WHERE id=?", arguments: [eidA])
+            try d.execute(sql: "UPDATE editions SET pages=123 WHERE id=?", arguments: [eidA])
+        }
+        try await app.write { d in
+            try d.execute(sql: "INSERT INTO app_prefs(key,value,updated_at) VALUES('x','1',datetime('now'))")
+            try d.execute(sql: """
+                UPDATE editions SET publisher='Editada no app'
+                WHERE id=(SELECT edition_id FROM items WHERE id=?)
+                """, arguments: [ids[1]])
+            try d.execute(sql: "DELETE FROM items WHERE id=?", arguments: [ids[2]])
+        }
+        return 1
+    }
+    #expect(bad.result == nil)
+    #expect(bad.damage.isbnLost == 1)
+    #expect(bad.damage.itemsGone == 0, "exclusao feita pelo app nao e dano do enriquecimento")
+    let a = try #require(try await lib.editionInfo(itemId: ids[0]))
+    #expect(a.isbn13 == "9781593278557")
+    #expect(a.pages == nil, "mudanca do enriquecimento desfeita junto")
+    #expect(try await lib.editionInfo(itemId: ids[1])?.publisher == "Editada no app")
+    #expect(try await lib.editionInfo(itemId: ids[2]) == nil, "item apagado pelo app continua apagado")
+    #expect(try await app.read { try String.fetchOne($0, sql: "SELECT value FROM app_prefs WHERE key='x'") } == "1")
+
+    // 2. so o app mexe (apaga um livro) → nada e desfeito
+    let clean = try await lib.guarded(snapshotDir: dir) {
+        try await app.write { try $0.execute(sql: "DELETE FROM items WHERE id=?", arguments: [ids[1]]) }
+        return 2
+    }
+    #expect(clean.result == 2)
+    #expect(clean.damage.isClean)
+
+    // 3. enriquecimento lanca erro depois de estragar → confere e desfaz
+    struct Boom: Error {}
+    await #expect(throws: Boom.self) {
+        _ = try await lib.guarded(snapshotDir: dir) {
+            try await lib.db.write {
+                try $0.execute(sql: "DELETE FROM work_authors WHERE work_id=(SELECT work_id FROM editions WHERE id=?)",
+                               arguments: [eidA])
+            }
+            throw Boom()
+        }
+    }
+    #expect(try await lib.editionInfo(itemId: ids[0])?.authors == "Au Book A")
+    // triggers do log saem; proveniencia continua ligada
+    let left = try await lib.db.read {
+        try String.fetchAll($0, sql: "SELECT name FROM temp.sqlite_master WHERE type='trigger' AND name LIKE 'undo%'")
+    }
+    #expect(left.isEmpty)
+    try await lib.db.write { try $0.execute(sql: "UPDATE editions SET place='X' WHERE id=?", arguments: [eidA]) }
+    #expect(try await lib.fieldSources(itemId: ids[0]).contains { $0.field == "local" })
+}
+
 /// Copia diaria: uma por dia, mantem as 7 mais recentes.
 @Test func dailyBackupOncePerDayKeepsSeven() async throws {
     let dir = FileManager.default.temporaryDirectory

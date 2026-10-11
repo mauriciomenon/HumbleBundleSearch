@@ -39,6 +39,9 @@ final class BooksFolderModel {
     var preview: [FileMove]?
     var lastBatch: (batch: Int64, files: Int)?
     var organizeMessage: String?
+    /// Aplicar/Desfazer em andamento: clique duplo rodava duas vezes (o
+    /// segundo desfazia o lote anterior, ou destrocava uma troca).
+    private(set) var organizing = false
 
     func refresh(_ db: LibraryDatabase?) async {
         guard let db else { return }
@@ -86,7 +89,11 @@ final class BooksFolderModel {
     }
 
     func apply(_ db: LibraryDatabase?) async {
-        guard let db, let moves = preview, !moves.isEmpty else { return }
+        // download rodando ainda vincula copias pelos caminhos de antes
+        guard let db, let moves = preview, !moves.isEmpty, !organizing, task == nil else { return }
+        organizing = true
+        preview = nil // o mesmo plano nao pode ser aplicado de novo
+        defer { organizing = false }
         do {
             let r = try await db.applyOrganize(moves)
             organizeMessage = r.failures.isEmpty
@@ -101,7 +108,9 @@ final class BooksFolderModel {
     }
 
     func undo(_ db: LibraryDatabase?) async {
-        guard let db else { return }
+        guard let db, !organizing, task == nil else { return }
+        organizing = true
+        defer { organizing = false }
         do {
             let r = try await db.undoLastOrganize()
             organizeMessage = r.failures.isEmpty

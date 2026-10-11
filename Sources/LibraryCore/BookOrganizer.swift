@@ -292,48 +292,92 @@ extension LibraryDatabase {
                 failures.append("\(from.lastPathComponent): \(error.localizedDescription)")
             }
         }
+        // fase 2, por arquivo: banco PRIMEIRO (local_path + registro do
+        // lote), depois o disco; se o disco falhar, o registro e desfeito.
+        // Nenhum erro (nem SQLITE_BUSY com o enriquecimento gravando) aborta
+        // o laco — os arquivos seguintes nao ficam presos no nome oculto.
         for (m, tmp) in staged {
             let to = URL(fileURLWithPath: m.to)
+            let moveId: Int64
             do {
                 try fm.createDirectory(at: to.deletingLastPathComponent(),
                                        withIntermediateDirectories: true)
-                try fm.moveItem(at: tmp, to: to)
-            } catch {
-                // nao achou destino: volta pro lugar de origem. Se nem isso
-                // der, o arquivo esta no nome temporario oculto — o banco
-                // passa a apontar pra la e a falha diz onde, senao o livro
-                // "sumia" (oculto e com local_path velho)
-                do {
-                    try fm.moveItem(at: tmp, to: URL(fileURLWithPath: m.from))
-                    failures.append("\(to.lastPathComponent): \(error.localizedDescription)")
-                } catch let back {
-                    try db.write { d in
-                        for id in m.downloadIds {
-                            try d.execute(sql: "UPDATE downloads SET local_path=? WHERE id=?",
-                                          arguments: [tmp.path, id])
-                        }
-                    }
-                    let msg = "\(to.lastPathComponent): \(error.localizedDescription); "
-                        + "não voltou ao lugar (\(back.localizedDescription)) — está em \(tmp.path)"
-                    failures.append(msg)
-                    Log.write("organize", "ARQUIVO PRESO \(msg)")
+                moveId = try db.write { d in
+                    try Self.pointDownloads(d, m.downloadIds, to: m.to)
+                    try d.execute(sql: """
+                        INSERT INTO file_moves(batch, from_path, to_path, moved_at)
+                        VALUES(?,?,?,datetime('now'))
+                        """, arguments: [batch, m.from, m.to])
+                    return d.lastInsertedRowID
                 }
+            } catch {
+                failures.append(putBack(tmp, m, because: error))
                 continue
             }
-            try db.write { d in
-                for id in m.downloadIds {
-                    try d.execute(sql: "UPDATE downloads SET local_path=? WHERE id=?",
-                                  arguments: [m.to, id])
+            do {
+                try fm.moveItem(at: tmp, to: to)
+            } catch {
+                do {
+                    try db.write { d in
+                        try Self.pointDownloads(d, m.downloadIds, to: m.from)
+                        try d.execute(sql: "DELETE FROM file_moves WHERE id=?", arguments: [moveId])
+                    }
+                } catch let dbErr {
+                    Log.write("organize", "registro do lote nao desfeito (\(m.to)): \(dbErr)")
                 }
-                try d.execute(sql: """
-                    INSERT INTO file_moves(batch, from_path, to_path, moved_at)
-                    VALUES(?,?,?,datetime('now'))
-                    """, arguments: [batch, m.from, m.to])
+                failures.append(putBack(tmp, m, because: error))
             }
         }
         removeEmptyDirs(under: moves.map { URL(fileURLWithPath: $0.from).deletingLastPathComponent() })
         Log.write("organize", "lote \(batch): \(staged.count - failures.count) movidos, \(failures.count) falhas")
         return (batch, failures)
+    }
+
+    private static func pointDownloads(_ d: Database, _ ids: [Int64], to path: String) throws {
+        for id in ids {
+            try d.execute(sql: "UPDATE downloads SET local_path=? WHERE id=?", arguments: [path, id])
+        }
+    }
+
+    /// Arquivo no nome temporario volta para a origem. Se nem isso der, o
+    /// banco passa a apontar para o nome oculto (o livro nao "some") e a
+    /// mensagem diz onde ele esta.
+    private func putBack(_ tmp: URL, _ m: FileMove, because error: Error) -> String {
+        let name = URL(fileURLWithPath: m.to).lastPathComponent
+        do {
+            try FileManager.default.moveItem(at: tmp, to: URL(fileURLWithPath: m.from))
+            return "\(name): \(error.localizedDescription)"
+        } catch let back {
+            do { try db.write { try Self.pointDownloads($0, m.downloadIds, to: tmp.path) } } catch {
+                Log.write("organize", "local_path do arquivo preso nao gravado: \(error)")
+            }
+            let msg = "\(name): \(error.localizedDescription); não voltou ao lugar "
+                + "(\(back.localizedDescription)) — está em \(tmp.path)"
+            Log.write("organize", "ARQUIVO PRESO \(msg)")
+            return msg
+        }
+    }
+
+    private static func repoint(_ d: Database, from: String, to: String) throws {
+        try d.execute(sql: "UPDATE downloads SET local_path=? WHERE local_path=?", arguments: [to, from])
+    }
+
+    /// Desfazer que nao deu: o arquivo volta ao lugar organizado (o banco
+    /// aponta pro nome temporario ate la; se o arquivo ficar preso, continua
+    /// apontando pra onde ele realmente esta).
+    private func undoPutBack(_ tmp: URL, _ to: URL, because error: Error) -> String {
+        do {
+            try FileManager.default.moveItem(at: tmp, to: to)
+            do { try db.write { try Self.repoint($0, from: tmp.path, to: to.path) } } catch {
+                Log.write("organize", "desfazer: caminho nao revertido (\(to.path)): \(error)")
+            }
+            return "\(to.lastPathComponent): \(error.localizedDescription)"
+        } catch let back {
+            let msg = "\(to.lastPathComponent): \(error.localizedDescription); "
+                + "não voltou (\(back.localizedDescription)) — está em \(tmp.path)"
+            Log.write("organize", "ARQUIVO PRESO (desfazer) \(msg)")
+            return msg
+        }
     }
 
     /// Ultimo lote ainda nao desfeito: quantos arquivos.
@@ -359,25 +403,73 @@ extension LibraryDatabase {
         let fm = FileManager.default
         var restored = 0
         var failures: [String] = []
+        func markUndone(_ d: Database, _ id: Int64) throws {
+            try d.execute(sql: "UPDATE file_moves SET undone_at=datetime('now') WHERE id=?", arguments: [id])
+        }
+        // fase 1: tudo para nomes temporarios — o lote pode ter trocas
+        // (A→B e B→A) e cadeias (A→B, B→C); devolver direto esbarrava no
+        // arquivo que ainda nao tinha saido
+        var staged: [(id: Int64, from: URL, to: URL, tmp: URL)] = []
         for m in moves {
+            let id: Int64 = m["id"]
             let from = URL(fileURLWithPath: m["from_path"] as String)
             let to = URL(fileURLWithPath: m["to_path"] as String)
+            guard fm.fileExists(atPath: to.path) else {
+                // apagado/movido por fora: nao ha o que devolver; sai da
+                // pilha para nao travar o desfazer dos outros lotes
+                do { try db.write { try markUndone($0, id) } } catch {
+                    Log.write("organize", "marcar desfeito \(id): \(error)")
+                }
+                failures.append("\(to.lastPathComponent): não existe mais nesse lugar")
+                continue
+            }
+            let tmp = to.deletingLastPathComponent().appendingPathComponent(".undo-\(UUID().uuidString)")
+            // o banco tambem passa pelo nome temporario (unico): numa troca,
+            // casar por caminho "to" pegaria as linhas do outro arquivo
             do {
-                guard !fm.fileExists(atPath: from.path) else {
-                    throw CocoaError(.fileWriteFileExists)
-                }
-                try fm.createDirectory(at: from.deletingLastPathComponent(),
-                                       withIntermediateDirectories: true)
-                try fm.moveItem(at: to, to: from)
-                try db.write { d in
-                    try d.execute(sql: "UPDATE downloads SET local_path=? WHERE local_path=?",
-                                  arguments: [from.path, to.path])
-                    try d.execute(sql: "UPDATE file_moves SET undone_at=datetime('now') WHERE id=?",
-                                  arguments: [m["id"] as Int64])
-                }
-                restored += 1
+                try db.write { try Self.repoint($0, from: to.path, to: tmp.path) }
             } catch {
                 failures.append("\(to.lastPathComponent): \(error.localizedDescription)")
+                continue
+            }
+            do {
+                try fm.moveItem(at: to, to: tmp)
+                staged.append((id, from, to, tmp))
+            } catch {
+                do { try db.write { try Self.repoint($0, from: tmp.path, to: to.path) } } catch let e {
+                    Log.write("organize", "desfazer: caminho nao revertido (\(to.path)): \(e)")
+                }
+                failures.append("\(to.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        // fase 2: banco primeiro, depois o disco (como no aplicar)
+        for s in staged {
+            do {
+                // arquivo que NAO e do lote ocupando a origem: nunca sobrescreve
+                guard !fm.fileExists(atPath: s.from.path) else { throw CocoaError(.fileWriteFileExists) }
+                try fm.createDirectory(at: s.from.deletingLastPathComponent(),
+                                       withIntermediateDirectories: true)
+                try db.write { d in
+                    try Self.repoint(d, from: s.tmp.path, to: s.from.path)
+                    try markUndone(d, s.id)
+                }
+            } catch {
+                failures.append(undoPutBack(s.tmp, s.to, because: error))
+                continue
+            }
+            do {
+                try fm.moveItem(at: s.tmp, to: s.from)
+                restored += 1
+            } catch {
+                do {
+                    try db.write { d in
+                        try Self.repoint(d, from: s.from.path, to: s.tmp.path)
+                        try d.execute(sql: "UPDATE file_moves SET undone_at=NULL WHERE id=?", arguments: [s.id])
+                    }
+                } catch let dbErr {
+                    Log.write("organize", "desfazer: registro nao revertido (\(s.from.path)): \(dbErr)")
+                }
+                failures.append(undoPutBack(s.tmp, s.to, because: error))
             }
         }
         removeEmptyDirs(under: moves.map {

@@ -222,7 +222,7 @@ private struct OrganizeSection: View {
                     }
                 }
             }
-            .disabled(folder.running)
+            .disabled(folder.running || folder.organizing)
 
             if let msg = folder.organizeMessage {
                 Text(msg).font(uiStyle(.callout))

@@ -140,7 +140,7 @@ public enum EnrichJob {
     /// Sonda o flock: se conseguimos pegar, ninguem roda — solta na hora.
     /// ponytail: a sonda segura o lock por microssegundos; um enrich
     /// iniciando exatamente nesse instante desiste ("ja rodando").
-    static func lockHeld() -> Bool {
+    public static func lockHeld() -> Bool {
         guard let fd = acquireLock() else { return true }
         close(fd)
         return false

@@ -240,17 +240,32 @@ final class LibraryModel {
                 for k in old.keys { UserDefaults.standard.removeObject(forKey: k) }
                 Log.write("ui", "opcoes movidas do UserDefaults pro banco: \(old.keys.sorted())")
             }
-            searchQuery = try await db.pref("search.query", as: SearchQuery.self) ?? SearchQuery()
-            savedSearches = try await db.pref("search.saved", as: [String: SearchQuery].self) ?? [:]
-            directQuery = try await db.pref("search.direct", as: String.self) ?? ""
-            booksFolder.settings = try await db.pref("books.download", as: DownloadSettings.self)
-                ?? DownloadSettings()
-            booksFolder.options = try await db.pref("books.organize", as: OrganizeOptions.self)
-                ?? OrganizeOptions()
         } catch {
-            Log.write("ui", "opcoes do app ilegiveis: \(error)")
-            alertMessage = "Não foi possível ler as opções salvas (pesquisas, download): "
-                + error.localizedDescription
+            Log.write("ui", "adotar opcoes antigas falhou: \(error)")
+        }
+        // cada opcao por si: uma ilegivel nao deixa as outras no padrao (e
+        // o proximo salvamento gravaria o padrao por cima das boas)
+        var bad: [String] = []
+        func read<T: Decodable & Sendable>(_ key: String, _ t: T.Type, _ fallback: T) async -> T {
+            do { return try await db.pref(key, as: t) ?? fallback } catch {
+                bad.append(key)
+                // o valor ilegivel fica guardado em <chave>.ilegivel antes
+                // de poder ser sobrescrito
+                do { try await db.quarantinePref(key) } catch {
+                    Log.write("ui", "guardar opcao ilegivel \(key) falhou: \(error)")
+                }
+                Log.write("ui", "opcao \(key) ilegivel: \(error)")
+                return fallback
+            }
+        }
+        searchQuery = await read("search.query", SearchQuery.self, SearchQuery())
+        savedSearches = await read("search.saved", [String: SearchQuery].self, [:])
+        directQuery = await read("search.direct", String.self, "")
+        booksFolder.settings = await read("books.download", DownloadSettings.self, DownloadSettings())
+        booksFolder.options = await read("books.organize", OrganizeOptions.self, OrganizeOptions())
+        if !bad.isEmpty {
+            alertMessage = "Não foi possível ler as opções salvas (\(bad.joined(separator: ", "))). "
+                + "Elas voltaram ao padrão; o valor antigo ficou guardado no banco como <opção>.ilegivel."
         }
         prefsLoaded = true
         booksFolder.attach(db)
@@ -352,12 +367,23 @@ final class LibraryModel {
     /// o estado atual como copia "antes-de-restaurar" — desfazer o desfazer.
     func restoreBackup(_ url: URL) async {
         guard let db, let path = db.path else { return }
+        // enriquecimento rodando gravaria por cima da copia restaurada (e o
+        // guarda dele mediria a restauracao como dano): segura o lock dele
+        guard let lockFd = EnrichJob.acquireLock() else {
+            alertTitle = "Restauração adiada"
+            alertMessage = "Um enriquecimento está em andamento. Cancele ou espere terminar e restaure de novo."
+            return
+        }
+        defer { close(lockFd) }
         do {
             let undo = LibraryDatabase.backupDir(for: path)
                 .appendingPathComponent("antes-de-restaurar.sqlite")
             try await db.snapshot(to: undo)
             try await db.restore(from: url)
             Log.write("backup", "restaurado de \(url.lastPathComponent)")
+            // opcoes tambem voltaram: recarrega o cache e o que o model guarda
+            SharedDatabase.attach(db)
+            await loadPrefs(db)
             await load()
             alertTitle = "Cópia restaurada"
             alertMessage = "Biblioteca voltou a \(url.lastPathComponent). "
@@ -887,7 +913,7 @@ final class LibraryModel {
         // enrichAll e nao marcava isBusy (botao seguia clicavel).
         // Sem alerta aqui era no-op mudo — o chamador trata nil como
         // "alerta ja exibido" e nao mostraria nada.
-        guard !enrichRunning, !enrichChildRunning else {
+        guard !enrichRunning, !enrichChildRunning, !backgroundEnrichAlive() else {
             alertTitle = "Enriquecimento"
             alertMessage = "Já existe um enriquecimento em andamento."
             return nil
@@ -916,6 +942,15 @@ final class LibraryModel {
         }
     }
 
+    /// Enriquecimento vivo em OUTRO processo (agente das 09:00, filho de
+    /// sessao anterior) que este app nao monitorava: os flags locais nao o
+    /// veem. Passa a monitora-lo e barra rodar o mesmo trabalho em paralelo.
+    private func backgroundEnrichAlive() -> Bool {
+        guard let st = EnrichJob.read(), EnrichJob.alive(st.pid) else { return false }
+        if !enrichChildRunning { startEnrichMonitor() }
+        return true
+    }
+
     /// Task do enriquecimento em lote — a status bar oferece Cancelar.
     var enrichTask: Task<Void, Never>?
 
@@ -923,7 +958,7 @@ final class LibraryModel {
     /// da toolbar; o guard por enrichTask sozinho deixava batch e "re-
     /// tentar item" correrem em paralelo (dobra de chamadas na API).
     private func startEnrich(_ work: @escaping () async -> Void) {
-        guard enrichTask == nil, !enrichRunning, !enrichChildRunning
+        guard enrichTask == nil, !enrichRunning, !enrichChildRunning, !backgroundEnrichAlive()
         else { return }
         enrichRunning = true
         enrichTask = Task {

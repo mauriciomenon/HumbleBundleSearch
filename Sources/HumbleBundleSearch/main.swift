@@ -62,7 +62,7 @@ private func runCLI(_ label: String,
                     _ work: @escaping @Sendable (LibraryDatabase, ExitBox) async throws -> Void) -> Never {
     let sema = DispatchSemaphore(value: 0)
     let box = ExitBox()
-    Task.detached {
+    let task = Task.detached {
         do {
             // HBS_DB: roda o CLI numa CÓPIA do banco — valida reparo em
             // dado real sem arriscar a biblioteca
@@ -82,6 +82,18 @@ private func runCLI(_ label: String,
         box.done = true
         sema.signal()
     }
+    // Cancelar / fechar o app manda SIGTERM: sem tratar, o processo morria
+    // na hora e o guarda nunca conferia nem desfazia o que ja tinha gravado.
+    // Agora cancela a tarefa (os lacos checam Task.isCancelled) e o guarda
+    // roda; se nao terminar em 2 min, sai mesmo assim.
+    signal(SIGTERM, SIG_IGN)
+    let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    term.setEventHandler {
+        Log.write(label, "SIGTERM: cancelando e conferindo o que ja foi gravado")
+        task.cancel()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { exit(1) }
+    }
+    term.resume()
     while !box.done {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
     }
@@ -111,6 +123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// app encerra o filho — nada roda em segundo plano sem o usuario
     /// saber. Cada item ja commitado fica; o resto volta como pendente.
     func applicationWillTerminate(_ notification: Notification) {
+        // opcao mudada logo antes de sair ainda estava na fila de gravacao
+        PrefStore.shared.flush()
         guard !AutomationPrefs.enrichSurvivesQuit,
               let st = EnrichJob.read(), EnrichJob.alive(st.pid) else { return }
         kill(st.pid, SIGTERM)

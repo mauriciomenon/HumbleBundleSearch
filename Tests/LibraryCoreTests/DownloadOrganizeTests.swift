@@ -368,3 +368,66 @@ private actor Gauge {
                                            fetch: fakeFetch(), refresh: { _ in })
     #expect(back.alreadyHad == 4)
 }
+
+/// Lote com troca (A→B e B→A): aplicar e desfazer passam por nomes
+/// temporarios — antes o desfazer falhava sempre e travava a pilha. Arquivo
+/// apagado por fora sai da pilha em vez de bloquear o desfazer.
+@Test func organizeSwapUndoesAndMissingFileDoesNotBlock() async throws {
+    let (lib, _) = try await seeded()
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    _ = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf", "epub"]),
+                                    fetch: fakeFetch(), refresh: { _ in })
+    let fm = FileManager.default
+    let pdf = root.appendingPathComponent("gobook.pdf").path
+    let epub = root.appendingPathComponent("gobook.epub").path
+    let pdfData = try Data(contentsOf: URL(fileURLWithPath: pdf))
+    let ids = try await lib.organizePlan(root: root.path, options: OrganizeOptions())
+    let pdfIds = try #require(ids.first { $0.from == pdf }).downloadIds
+    let epubIds = try #require(ids.first { $0.from == epub }).downloadIds
+    let swap = [FileMove(from: pdf, to: epub, downloadIds: pdfIds),
+                FileMove(from: epub, to: pdf, downloadIds: epubIds)]
+    #expect(try await lib.applyOrganize(swap).failures.isEmpty)
+    #expect(try Data(contentsOf: URL(fileURLWithPath: epub)) == pdfData)
+    let undo = try await lib.undoLastOrganize()
+    #expect(undo.restored == 2 && undo.failures.isEmpty, "\(undo.failures)")
+    #expect(try Data(contentsOf: URL(fileURLWithPath: pdf)) == pdfData)
+    #expect(try await lib.lastOrganizeBatch() == nil)
+
+    // arquivo do lote apagado por fora: o resto volta, o lote sai da pilha
+    let plan = try await lib.organizePlan(root: root.path, options: OrganizeOptions())
+    #expect(try await lib.applyOrganize(plan).failures.isEmpty)
+    try fm.removeItem(atPath: try #require(plan.first { $0.from == epub }).to)
+    let undo2 = try await lib.undoLastOrganize()
+    #expect(undo2.restored == 1 && undo2.failures.count == 1)
+    #expect(fm.fileExists(atPath: pdf))
+    #expect(try await lib.lastOrganizeBatch() == nil)
+}
+
+/// Sem md5 do Humble: tamanho diferente ou pagina HTML nao entram como livro.
+@Test func fetchWithoutMD5ChecksSizeAndHTML() async throws {
+    let staging = try tempDir()
+    defer { try? FileManager.default.removeItem(at: staging) }
+    func fetch(_ body: String, mime: String) -> FileFetch {
+        { url in
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try Data(body.utf8).write(to: tmp)
+            return (tmp, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                         headerFields: ["Content-Type": mime])!)
+        }
+    }
+    func file(size: Int64?) -> PlannedFile {
+        PlannedFile(downloadId: 1, gamekey: "k", title: "T", format: "zip",
+                    url: "https://cdn.humble.com/t.zip", md5: nil, sizeBytes: size, localPath: nil)
+    }
+    func isOK(_ o: LibraryDatabase.FetchOutcome) -> Bool { if case .ok = o { return true }; return false }
+    let short = await LibraryDatabase.fetchVerified(file(size: 999), staging: staging,
+                                                    fetch: fetch("abc", mime: "application/zip"))
+    #expect(!isOK(short))
+    let html = await LibraryDatabase.fetchVerified(file(size: nil), staging: staging,
+                                                   fetch: fetch("<html>login</html>", mime: "text/html"))
+    #expect(!isOK(html))
+    let good = await LibraryDatabase.fetchVerified(file(size: 3), staging: staging,
+                                                   fetch: fetch("abc", mime: "application/zip"))
+    #expect(isOK(good))
+}

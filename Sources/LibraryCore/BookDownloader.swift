@@ -231,13 +231,24 @@ extension LibraryDatabase {
                         // nome final escolhido aqui, um por vez (o ator
                         // serializa): dois downloads nunca pegam o mesmo nome
                         let dest = Self.freeName(in: root, Self.fileName(for: f, url: part.url))
-                        try FileManager.default.moveItem(at: part.file, to: dest)
-                        try FileManager.default.setAttributes([.posixPermissions: 0o644],
-                                                              ofItemAtPath: dest.path)
-                        try setDownloaded(f.downloadId, dest.path)
-                        if let m = f.md5?.lowercased() { byMD5[m] = dest.path }
-                        r.downloaded += 1
-                        r.bytes += f.sizeBytes ?? 0
+                        do {
+                            try FileManager.default.moveItem(at: part.file, to: dest)
+                            try FileManager.default.setAttributes([.posixPermissions: 0o644],
+                                                                  ofItemAtPath: dest.path)
+                            try setDownloaded(f.downloadId, dest.path)
+                            if let m = f.md5?.lowercased() { byMD5[m] = dest.path }
+                            r.downloaded += 1
+                            r.bytes += f.sizeBytes ?? 0
+                        } catch {
+                            // um erro (ex.: banco ocupado) nao derruba os outros
+                            // downloads, e arquivo que o banco nao conhece nao
+                            // fica na pasta (a proxima rodada criaria "x (2)")
+                            try? FileManager.default.removeItem(at: dest)
+                            try? FileManager.default.removeItem(at: part.file)
+                            let msg = "\(f.title) (\(f.format)): \(error.localizedDescription)"
+                            r.failures.append(msg)
+                            Log.write("download", "falhou ao guardar \(msg)")
+                        }
                         done += 1
                     case .expired where round == 0 && !refreshed.contains(f.gamekey):
                         retry.append(f)
@@ -320,9 +331,24 @@ extension LibraryDatabase {
             try? fm.removeItem(at: tmp)
             return .failed(error.localizedDescription)
         }
-        if let want = f.md5?.lowercased(), LibraryDatabase.md5Hex(of: part) != want {
-            try? fm.removeItem(at: part)
-            return .failed("md5 não confere (arquivo corrompido)")
+        if let want = f.md5?.lowercased() {
+            if LibraryDatabase.md5Hex(of: part) != want {
+                try? fm.removeItem(at: part)
+                return .failed("md5 não confere (arquivo corrompido)")
+            }
+        } else {
+            // sem md5 do Humble: ao menos o tamanho e "nao e pagina HTML"
+            // (CDN devolve 200 com pagina de erro/login; sem isso entrava
+            // como livro baixado e nunca mais era tentado)
+            let size = ((try? fm.attributesOfItem(atPath: part.path))?[.size] as? NSNumber)?.int64Value
+            if let want = f.sizeBytes, want > 0, size != want {
+                try? fm.removeItem(at: part)
+                return .failed("tamanho não confere (\(size ?? 0) de \(want) bytes)")
+            }
+            if resp.mimeType == "text/html" {
+                try? fm.removeItem(at: part)
+                return .failed("o servidor devolveu uma página, não o arquivo")
+            }
         }
         return .ok((part, url))
     }

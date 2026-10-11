@@ -203,6 +203,15 @@ public actor LibraryDatabase {
             ?? DatabaseQueue(configuration: cfg)
         // backup antes de migrar: o db e o trabalho do usuario — uma
         // migracao ruim nao pode destruir o que ja foi enriquecido
+        // app e agente abrindo juntos logo apos uma atualizacao: os dois viam
+        // a migracao pendente e o segundo falhava ("table already exists").
+        // flock bloqueante: o segundo espera e ja encontra o banco migrado.
+        var migrateLock: Int32 = -1
+        if let p = path {
+            migrateLock = open(p + ".migrate.lock", O_CREAT | O_RDWR, 0o600)
+            if migrateLock >= 0 { flock(migrateLock, LOCK_EX) }
+        }
+        defer { if migrateLock >= 0 { close(migrateLock) } }
         if let p = path {
             let dir = Self.backupDir(for: p)
             Self.adoptLegacyBackups(dbPath: p, into: dir)

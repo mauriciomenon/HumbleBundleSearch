@@ -127,6 +127,17 @@ extension LibraryDatabase {
         }
     }
 
+    /// Copia o valor (ilegivel) de `key` para `key.ilegivel` — preservado
+    /// antes que um salvamento novo o sobrescreva.
+    public func quarantinePref(_ key: String) throws {
+        try db.write { d in
+            try d.execute(sql: """
+                INSERT OR REPLACE INTO app_prefs(key, value, updated_at)
+                SELECT key || '.ilegivel', value, updated_at FROM app_prefs WHERE key = ?
+                """, arguments: [key])
+        }
+    }
+
     /// Migracao unica de opcoes antigas (lidas do UserDefaults pelo
     /// chamador): grava as que o banco ainda nao tem. O chamador apaga do
     /// UserDefaults DEPOIS desta volta sem erro — nada se perde no meio.
