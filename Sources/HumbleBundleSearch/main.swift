@@ -282,6 +282,17 @@ struct HumbleBundleSearchApp: App {
                 if Task.isCancelled { print("corroborate: cancelado antes de terminar"); box.code = 1 }
             }
         }
+        // libera esperas ("ja procurei e nao achei") de um passo ou de todos:
+        // fonte nova ou regra melhor. Mantem os "nunca mais" (404 da editora).
+        if let i = CommandLine.arguments.firstIndex(of: "--clear-lookups") {
+            let step = CommandLine.arguments.indices.contains(i + 1)
+                ? LookupStep(rawValue: CommandLine.arguments[i + 1]) : nil
+            runCLI("clear-lookups") { db, box in
+                guard (try await lockedWithBackup(db, { try await db.clearLookups(step) })) != nil
+                else { box.code = 2; return }
+                print("clear-lookups: esperas de \(step?.rawValue ?? "todos os passos") liberadas")
+            }
+        }
         if CommandLine.arguments.contains("--repair") {
             // so lista; desliga de verdade apenas com --apply (e dentro do guarda)
             let apply = CommandLine.arguments.contains("--apply")

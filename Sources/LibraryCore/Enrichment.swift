@@ -1726,12 +1726,18 @@ extension LibraryDatabase {
             if let isbn = r.isbn {
                 do { draft = useful(try await isbnFetch(isbn)) }
                 catch is MetadataSources.Unreachable { unreachable = true }
-                catch {}
+                catch { unreachable = true } // erro de fonte nunca vira "nao achei"
             }
             if draft == nil {
                 do { draft = useful(try await titleFetch(r.title, r.payee)) }
                 catch is MetadataSources.Unreachable { unreachable = true }
-                catch {}
+                catch { unreachable = true }
+            }
+            // com o Google bloqueado a cadeia segue no OpenLibrary, que devolve
+            // rascunho SEM sinopse: nao lanca, mas o Google (a fonte da sinopse)
+            // nunca procurou
+            if draft == nil, r.needDesc, await RateGate.shared.isBlocked("www.googleapis.com") {
+                unreachable = true
             }
             // ninguem respondeu: nao e "nao achei" — tenta na proxima rodada
             if draft == nil && unreachable { continue }
