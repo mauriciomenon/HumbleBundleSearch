@@ -124,6 +124,51 @@ private func tempDir() throws -> URL {
     #expect(try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM lookups WHERE step='corroborate'") } == 0)
 }
 
+/// "1920" (erro de digitacao copiado entre fontes) nao vence a Amazon (2020);
+/// sem alternativa plausivel o ano e mantido.
+@Test func implausibleYearDoesNotVote() {
+    let c = { (s: String, v: String) in Refinement.Candidate(source: s, value: v) }
+    let w = Refinement.choose(.year, [c("anterior (google_books)", "1920"), c("openlibrary", "1920"), c("amazon", "2020")])
+    #expect(w?.value == "2020")
+    #expect(Refinement.choose(.year, [c("openlibrary", "1920")])?.value == "1920")
+}
+
+/// relinkItems nao perde ISBN/idioma/local nem a sinopse/autores/serie da
+/// obra que some, e recusa from == to.
+@Test func relinkKeepsEditionFieldsAndAbsorbsWork() async throws {
+    let lib = try LibraryDatabase()
+    let w1 = try await lib.upsertWork(title: "Skel", subtitle: nil, language: nil, description: "Sinopse so da obra velha")
+    let w2 = try await lib.upsertWork(title: "Livro Real", subtitle: nil, language: nil, description: nil)
+    let skel = try await lib.insertEdition(Edition(workId: w1, publisher: nil, pubDate: nil, isbn10: "1593278551",
+        isbn13: nil, pages: nil, place: "Sao Paulo", kind: "digital", language: "por", extras: nil))
+    let keep = try await lib.insertEdition(Edition(workId: w2, publisher: "Pub", pubDate: "2020", isbn10: nil,
+        isbn13: "9781593278557", pages: 10, place: nil, kind: "digital", language: nil, extras: nil))
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    let item = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Livro Real", machineName: "lr"))
+    try await lib.db.write { try $0.execute(sql: "UPDATE items SET edition_id=? WHERE id=?", arguments: [skel, item]) }
+    try await lib.relinkItems(fromEdition: skel, to: skel) // guard: nao apaga a si mesma
+    #expect(try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM editions WHERE id=?", arguments: [skel]) } == 1)
+    try await lib.relinkItems(fromEdition: skel, to: keep)
+    let (i10, lang, place, desc) = try await lib.db.read { d in
+        let e = try Row.fetchOne(d, sql: "SELECT isbn10, language, place FROM editions WHERE id=?", arguments: [keep])!
+        return (e["isbn10"] as String?, e["language"] as String?, e["place"] as String?,
+                try String.fetchOne(d, sql: "SELECT description FROM works WHERE id=?", arguments: [w2]))
+    }
+    #expect(i10 == "1593278551" && lang == "por" && place == "Sao Paulo")
+    #expect(desc == "Sinopse so da obra velha")
+}
+
+/// Digital nao casa com edicao impressa pelo mesmo ISBN; impressa so com impressa.
+@Test func editionIdKeepsPrintAndDigitalApart() async throws {
+    let lib = try LibraryDatabase()
+    let w = try await lib.upsertWork(title: "T", subtitle: nil, language: nil, description: nil)
+    let print = try await lib.insertEdition(Edition(workId: w, publisher: nil, pubDate: nil, isbn10: nil,
+        isbn13: "9781593278557", pages: nil, place: nil, kind: "print", language: nil, extras: nil))
+    #expect(try await lib.editionId(workId: w, isbn13: "9781593278557", isbn10: nil, publisher: nil, pubDate: nil, kind: "digital") == nil)
+    #expect(try await lib.editionId(workId: w, isbn13: "9781593278557", isbn10: nil, publisher: nil, pubDate: nil, kind: "print") == print)
+}
+
 /// Refinar nunca tira autor (Amazon lista 2 de 3), mas formato "Sobrenome,
 /// Nome" ainda vira "Nome Sobrenome".
 @Test func refineNeverDropsAuthors() async throws {

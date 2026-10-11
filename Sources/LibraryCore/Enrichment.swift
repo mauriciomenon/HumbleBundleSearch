@@ -1570,9 +1570,14 @@ extension LibraryDatabase {
         // obra que ja tem autores nao ganha os desta fonte por cima (A,B +
         // A,C virava A,B,C; tradutores do CBL acumulavam) — quem troca a
         // lista e o refinamento, por votacao
-        let hasAuthors = try db.read { try Int.fetchOne($0, sql: """
-            SELECT count(*) FROM work_authors WHERE work_id = ? AND role = 'author'
-            """, arguments: [workId]) ?? 0 } > 0
+        // (autores digitados a mao — fonte vazia/"manual" — sempre entram)
+        let typedByHand = d.source.isEmpty || d.source == "manual"
+        var hasAuthors = false
+        if !typedByHand {
+            hasAuthors = try db.read { try Int.fetchOne($0, sql: """
+                SELECT count(*) FROM work_authors WHERE work_id = ? AND role = 'author'
+                """, arguments: [workId]) ?? 0 } > 0
+        }
         for (i, name) in d.authors.enumerated() where !hasAuthors {
             try linkWorkAuthor(workId: workId, authorId: upsertAuthor(name: name), position: i)
         }
@@ -1790,16 +1795,18 @@ extension LibraryDatabase {
                     SELECT id FROM editions WHERE
                       ((isbn13<>'' AND isbn13 IN (?,?))
                        OR (isbn10<>'' AND isbn10 IN (?,?)))
-                      AND (? != 'print' OR COALESCE(kind,'') = 'print')
-                    LIMIT 1
+                      AND (CASE WHEN ? = 'print' THEN COALESCE(kind,'') = 'print'
+                                ELSE COALESCE(kind,'') <> 'print' END)
+                    ORDER BY id LIMIT 1
                     """, arguments: [isbn13, isbn10, isbn10, isbn13, kind])
             }
             return try Int64.fetchOne(d, sql: """
                 SELECT id FROM editions WHERE work_id=?
                   AND COALESCE(publisher,'')=COALESCE(?,'')
                   AND COALESCE(pub_date,'')=COALESCE(?,'')
-                  AND (? != 'print' OR COALESCE(kind,'') = 'print')
-                LIMIT 1
+                  AND (CASE WHEN ? = 'print' THEN COALESCE(kind,'') = 'print'
+                            ELSE COALESCE(kind,'') <> 'print' END)
+                ORDER BY id LIMIT 1
                 """, arguments: [workId, publisher, pubDate, kind])
         }
     }
@@ -1823,7 +1830,10 @@ extension LibraryDatabase {
     /// Move os items de uma edição duplicada pra canônica e apaga a dup.
     /// A poda recolhe a obra se a edição apagada era a última dela.
     func relinkItems(fromEdition from: Int64, to: Int64) throws {
+        guard from != to else { return } // apagar a propria edicao destino
         try db.write { d in
+            let fromWork = try Int64.fetchOne(d, sql: "SELECT work_id FROM editions WHERE id=?", arguments: [from])
+            let toWork = try Int64.fetchOne(d, sql: "SELECT work_id FROM editions WHERE id=?", arguments: [to])
             try d.execute(sql: "UPDATE items SET edition_id=? WHERE edition_id=?",
                           arguments: [to, from])
             // o que so a edicao que sai tinha passa para a que fica antes do
@@ -1838,6 +1848,10 @@ extension LibraryDatabase {
                   publisher = COALESCE(NULLIF(publisher,''), (SELECT publisher FROM editions WHERE id = :from)),
                   pub_date = COALESCE(NULLIF(pub_date,''), (SELECT pub_date FROM editions WHERE id = :from)),
                   pages = COALESCE(pages, (SELECT pages FROM editions WHERE id = :from)),
+                  isbn13 = COALESCE(NULLIF(isbn13,''), (SELECT isbn13 FROM editions WHERE id = :from)),
+                  isbn10 = COALESCE(NULLIF(isbn10,''), (SELECT isbn10 FROM editions WHERE id = :from)),
+                  language = COALESCE(NULLIF(language,''), (SELECT language FROM editions WHERE id = :from)),
+                  place = COALESCE(NULLIF(place,''), (SELECT place FROM editions WHERE id = :from)),
                   extras = CASE WHEN COALESCE(json_extract(extras,'$.cover'),'') = ''
                                  AND COALESCE((SELECT json_extract(extras,'$.cover') FROM editions WHERE id = :from),'') <> ''
                            THEN json_set(COALESCE(extras,'{}'), '$.cover',
@@ -1853,6 +1867,12 @@ extension LibraryDatabase {
             try d.execute(sql: "DELETE FROM field_candidates WHERE subject = 'edition' AND subject_id = ?",
                           arguments: [from])
             try d.execute(sql: "DELETE FROM editions WHERE id=?", arguments: [from])
+            // a obra da edicao que saiu pode ficar sem edicao e ser podada:
+            // sinopse/autores/serie que so ela tinha passam para a de destino
+            if let fromWork, let toWork, fromWork != toWork, try Int.fetchOne(d, sql:
+                "SELECT count(*) FROM editions WHERE work_id=?", arguments: [fromWork]) == 0 {
+                try Self.absorbWork(d, from: fromWork, into: toWork)
+            }
             try Self.pruneOrphans(d)
         }
     }

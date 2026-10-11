@@ -32,6 +32,10 @@ private func lockedWithBackup<T>(_ db: LibraryDatabase,
     defer { close(lockFd) }
     let dir = db.path.map(LibraryDatabase.backupDir(for:)) ?? FileManager.default.temporaryDirectory
     try await db.dailyBackup(dir: dir) // sem copia, nao mexe
+    // a copia do dia pode ser das 08:00; antes de ALTERAR em lote, uma
+    // copia de agora (as 3 mais recentes ficam — rotateBackups)
+    let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
+    try await db.snapshot(to: dir.appendingPathComponent("pre-apply-\(stamp).sqlite"))
     return try await work()
 }
 
@@ -264,6 +268,7 @@ struct HumbleBundleSearchApp: App {
                 else { box.code = 2; return }
                 print(n.map { "refine: \($0) edições com campo trocado" }
                       ?? "refine: DESFEITO pela proteção (\(dmg.summary))")
+                if Task.isCancelled { print("refine: cancelado antes de terminar"); box.code = 1 }
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--corroborate") {
@@ -274,6 +279,7 @@ struct HumbleBundleSearchApp: App {
                 else { box.code = 2; return }
                 print(done.map { "corroborate: \($0) edições conferidas em todas as fontes" }
                       ?? "corroborate: DESFEITO pela proteção (\(dmg.summary))")
+                if Task.isCancelled { print("corroborate: cancelado antes de terminar"); box.code = 1 }
             }
         }
         if CommandLine.arguments.contains("--repair") {
@@ -381,6 +387,10 @@ struct HumbleBundleSearchApp: App {
                 for it in bad {
                     print("  \(it.id) \(it.name)")
                     if dry { continue }
+                    // cancelado (SIGTERM): parar aqui — o laco seguia sem
+                    // trabalhar e a re-checagem abaixo desvinculava TODOS os
+                    // que ainda nao tinham sido religados
+                    if Task.isCancelled { print("reenrich: cancelado, nada desvinculado"); return }
                     do { _ = try await db.enrichItemCore(it.id) } catch {
                         print("  falhou: \(error)")
                         Log.write("enrich", "reenrich \(it.id) falhou: \(error)")
@@ -388,6 +398,7 @@ struct HumbleBundleSearchApp: App {
                     try? await Task.sleep(for: .milliseconds(250)) // educado com a API
                 }
                 if !dry {
+                    if Task.isCancelled { print("reenrich: cancelado, nada desvinculado"); return }
                     // enrichItemCore devolve true até quando só achou a
                     // página da editora e NÃO religou — a verdade é
                     // re-checar. Sem substituto: esqueleto com o nome
@@ -422,6 +433,12 @@ struct HumbleBundleSearchApp: App {
             || CommandLine.arguments.contains("--daily") {
             let alsoEnrich = CommandLine.arguments.contains("--daily")
             runCLI("sync") { db, box in
+                // a importacao grava pedidos/itens/downloads: copia do dia
+                // ANTES (antes so o enriquecimento, depois, fazia a copia)
+                let dir = db.path.map(LibraryDatabase.backupDir(for:)) ?? FileManager.default.temporaryDirectory
+                do { try await db.dailyBackup(dir: dir) } catch {
+                    Log.write("backup", "copia diaria (sync) falhou: \(error)")
+                }
                 let r = try await db.syncHumbleAuto()
                 print("sync: \(r.ordersSeen) orders, \(r.itemsUpserted) items, \(r.downloadsUpserted) downloads")
                 if r.ordersFailed > 0 {

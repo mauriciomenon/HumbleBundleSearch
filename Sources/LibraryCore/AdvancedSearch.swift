@@ -319,7 +319,8 @@ public enum AdvancedSearch {
             // tela mostra A OR (B AND C); antes valia o AND e virava A AND C
             if lastActive >= 0 {
                 let span = (lastActive..<i).map(g.link)
-                ops.append(span.first { $0 == .or || $0 == .nor } ?? span.last!)
+                // (OR/NOR primeiro, depois NAND; so AND se todas forem AND)
+                ops.append(span.first { $0 == .or || $0 == .nor } ?? span.first { $0 == .nand } ?? .and)
             }
             tests.append(t)
             lastActive = i

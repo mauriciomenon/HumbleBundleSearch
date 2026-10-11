@@ -182,6 +182,24 @@ extension LibraryDatabase {
             """, arguments: [from, from, from, from, into])
     }
 
+    /// A obra `from` vai ser podada (ficou sem edicao): o que so ela tinha
+    /// (sinopse, subtitulo, idioma, autores, serie, o que as fontes disseram)
+    /// passa para `into` — so onde o destino nao tem.
+    static func absorbWork(_ d: Database, from: Int64, into: Int64) throws {
+        try fillMissingWorkFields(d, from: from, into: into)
+        try moveWorkCandidates(d, from: from, into: into)
+        try d.execute(sql: """
+            INSERT OR IGNORE INTO work_authors(work_id,author_id,role,position)
+            SELECT ?, author_id, role, position FROM work_authors
+            WHERE work_id=? AND NOT EXISTS (SELECT 1 FROM work_authors WHERE work_id=?)
+            """, arguments: [into, from, into])
+        try d.execute(sql: """
+            INSERT OR IGNORE INTO work_series(work_id,series_id,volume)
+            SELECT ?, series_id, volume FROM work_series
+            WHERE work_id=? AND NOT EXISTS (SELECT 1 FROM work_series WHERE work_id=?)
+            """, arguments: [into, from, into])
+    }
+
     /// O que as fontes disseram da obra que vai sumir passa pra que fica
     /// (o destino vence em conflito); senao o voto se perdia e a marca de
     /// "corroborado ha menos de 90 dias" impedia buscar de novo.
@@ -248,18 +266,7 @@ extension LibraryDatabase {
                 // passa antes para o destino — so onde o destino nao tem
                 if let source, source != workId, try Int.fetchOne(d, sql:
                     "SELECT count(*) FROM editions WHERE work_id=?", arguments: [source]) == 0 {
-                    try Self.fillMissingWorkFields(d, from: source, into: workId)
-                    try Self.moveWorkCandidates(d, from: source, into: workId)
-                    try d.execute(sql: """
-                        INSERT OR IGNORE INTO work_authors(work_id,author_id,role,position)
-                        SELECT ?, author_id, role, position FROM work_authors
-                        WHERE work_id=? AND NOT EXISTS (SELECT 1 FROM work_authors WHERE work_id=?)
-                        """, arguments: [workId, source, workId])
-                    try d.execute(sql: """
-                        INSERT OR IGNORE INTO work_series(work_id,series_id,volume)
-                        SELECT ?, series_id, volume FROM work_series
-                        WHERE work_id=? AND NOT EXISTS (SELECT 1 FROM work_series WHERE work_id=?)
-                        """, arguments: [workId, source, workId])
+                    try Self.absorbWork(d, from: source, into: workId)
                 }
             } else {
                 guard let target = try Int64.fetchOne(d, sql: """

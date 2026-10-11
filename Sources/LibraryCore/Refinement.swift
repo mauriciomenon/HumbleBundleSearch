@@ -151,6 +151,14 @@ public enum Refinement {
             let best = cs.max { (weight($0.source), -displayRank($0.source, f)) < (weight($1.source), -displayRank($1.source, f)) }!
             return (best.value, [best.source], best.source)
         }
+        // ano implausivel (ISBN so existe desde 1970; livro do ano que vem
+        // ainda vale) nao vota quando ha outro: "1920" digitado errado no
+        // Google + copiado no OpenLibrary somava mais que a Amazon (2020)
+        if f == .year {
+            let thisYear = Calendar.current.component(.year, from: Date())
+            let ok = cs.filter { (1970...(thisYear + 1)).contains(Int($0.value.prefix(4)) ?? 0) }
+            if !ok.isEmpty { cs = ok }
+        }
         // grupos de valores equivalentes (cada fonte vota uma vez)
         var groups: [[Candidate]] = []
         for c in cs {

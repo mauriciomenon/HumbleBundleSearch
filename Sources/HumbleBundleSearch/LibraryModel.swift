@@ -823,10 +823,10 @@ final class LibraryModel {
         }
     }
 
-    /// Cancelar de verdade: SIGTERM primeiro (o item corrente ainda
-    /// commita), SIGKILL depois de 2s se ele estiver preso numa
-    /// requisicao. Processo separado nao ignora kill como uma flag
-    /// cooperativa podia ser ignorada.
+    /// Cancelar de verdade: SIGTERM primeiro — o filho cancela o laco e o
+    /// guarda confere/desfaz o que ja gravou (ate 120 s, main.swift) —,
+    /// SIGKILL so depois disso (125 s). Matar em 2 s apagava o undo log e a
+    /// rodada ficava sem conferencia nenhuma.
     func cancelEnrich() {
         enrichTask?.cancel()
         guard let st = EnrichJob.read(), EnrichJob.alive(st.pid)
@@ -837,7 +837,7 @@ final class LibraryModel {
         kill(st.pid, SIGTERM)
         let pid = st.pid
         Task.detached {
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(125))
             if EnrichJob.alive(pid) { kill(pid, SIGKILL) }
         }
     }
@@ -948,8 +948,16 @@ final class LibraryModel {
             alertMessage = "Já existe um enriquecimento em andamento."
             return nil
         }
+        // o MESMO flock do enriquecimento em lote: o --daily, --refine,
+        // --corroborate e --repair --apply nao rodam junto com este livro
+        // (a sonda por status nao ve os que so seguram o lock)
+        guard let lockFd = EnrichJob.acquireLock() else {
+            alertTitle = "Enriquecimento"
+            alertMessage = "Outro enriquecimento ou refino está rodando — tente de novo em instantes."
+            return nil
+        }
         enrichRunning = true
-        defer { enrichRunning = false }
+        defer { enrichRunning = false; close(lockFd) }
         return await withBusy("enrich") {
             do {
                 // livro por inteiro: edição, sinopse por ISBN, autor,

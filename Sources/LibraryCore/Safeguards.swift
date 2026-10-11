@@ -572,6 +572,7 @@ extension LibraryDatabase {
         }
         var drop = daily.filter { !keep.contains($0) }
         drop += names.filter { $0.hasPrefix("pre-enrich-NAO-CONFERIDO-") }.sorted().dropLast(3)
+        drop += names.filter { $0.hasPrefix("pre-apply-") }.sorted().dropLast(3)
         for old in drop {
             do { try fm.removeItem(at: dir.appendingPathComponent(old)) } catch {
                 Log.write("backup", "copia antiga nao removida \(old): \(error)")

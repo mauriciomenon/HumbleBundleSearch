@@ -159,6 +159,15 @@ private func ids(_ q: SearchQuery) throws -> [Int64] {
     ])
     g.setLink(0, .or); g.setLink(1, .and)
     #expect(try ids(SearchQuery(root: g)) == [3, 4])
+    // NAND na ligacao pulada nao vira AND: "A NAND (vazia) AND C" = A NAND C
+    var n = SearchGroup(logic: .and, items: [
+        .rule(SearchRule(field: .format, op: .equals, value: "pdf")),
+        .rule(SearchRule(field: .title, op: .contains, value: "")),
+        .rule(SearchRule(field: .publisher, op: .equals, value: "manning")),
+    ])
+    n.setLink(0, .nand); n.setLink(1, .and)
+    // (nenhum livro e pdf E Manning → todos passam; com AND sobrava lista vazia)
+    #expect(try ids(SearchQuery(root: n)) == [1, 2, 3, 4])
     // chip conta so as condicoes com valor
     #expect(g.ruleCount == 2)
     #expect(SearchGroup(logic: .and, items: [.rule(SearchRule())]).ruleCount == 0)
