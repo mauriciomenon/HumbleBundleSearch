@@ -7,7 +7,6 @@ enum SidebarSel: Hashable {
     case stats
     case compare
     case search
-    case books
     case purchase(Int64)
 
     var key: String {
@@ -17,7 +16,6 @@ enum SidebarSel: Hashable {
         case .stats: "stats"
         case .compare: "compare"
         case .search: "search"
-        case .books: "books"
         case .purchase(let id): "p\(id)"
         }
     }
@@ -266,7 +264,6 @@ final class LibraryModel {
         case .stats: "Estatísticas"
         case .compare: "Comparar bundle"
         case .search: "Pesquisa"
-        case .books: "Baixar livros"
         case .purchase(let id):
             purchases.first { $0.id == id }?.title ?? "bundle"
         }
@@ -412,7 +409,7 @@ final class LibraryModel {
                 works = rows
             case .stats:
                 stats = try await db?.stats()
-            case .compare, .search, .books:
+            case .compare, .search:
                 break
             case .purchase:
                 // bundle selecionado mostra a lista INTEIRA do bundle —

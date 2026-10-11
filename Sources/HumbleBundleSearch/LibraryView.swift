@@ -83,6 +83,7 @@ private struct SplitDividerProbe: NSViewRepresentable {
 
 struct LibraryView: View {
     @Bindable var model: LibraryModel
+    @Environment(\.openWindow) private var openWindow
     @State private var selectedItems: Set<Int64> = []
     @State private var deleteItemsConfirm: Set<Int64> = []
     @State private var selectedWorks: Set<Int64> = []
@@ -136,8 +137,6 @@ struct LibraryView: View {
                               model.selection = .all
                               selectedItems = [id]
                           })
-            } else if model.selection == .books {
-                BooksFolderView(model: model, folder: model.booksFolder)
             } else if model.selection == .search {
                 SearchView(model: model) { id in
                     // livro da pesquisa: abre com "Voltar" pra pesquisa
@@ -347,6 +346,12 @@ struct LibraryView: View {
                 }
                 .keyboardShortcut("i", modifiers: .command)
             }
+            ToolbarItem {
+                Button { openWindow(id: "books") } label: {
+                    Label("Baixar livros", systemImage: "arrow.down.circle")
+                }
+                .help("Baixa e organiza os arquivos dos livros numa pasta (janela própria, ⌘⇧D)")
+            }
             ToolbarItem(placement: .status) {
                 // enrich em processo separado nao sobe isBusy — entra
                 // aqui pelo enrichChildRunning (banner + Cancelar=kill)
@@ -432,7 +437,6 @@ struct LibraryView: View {
         await step("estatisticas") { model.selection = .stats }
         await step("comparar") { model.selection = .compare }
         await step("pesquisa") { model.selection = .search }
-        await step("baixar livros") { model.selection = .books }
         if let p = model.purchases.first {
             await step("bundle") { model.selection = .purchase(p.id) }
         }
@@ -554,8 +558,6 @@ struct LibraryView: View {
                     .tag(SidebarSel.search)
                 sideLabel("Estatísticas", "chart.bar.fill")
                     .tag(SidebarSel.stats)
-                sideLabel("Baixar livros", "arrow.down.circle")
-                    .tag(SidebarSel.books)
                 sideLabel("Comparar bundle", "checkmark.rectangle.stack.fill")
                     .tag(SidebarSel.compare)
             } header: {

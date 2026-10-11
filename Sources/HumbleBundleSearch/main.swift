@@ -328,7 +328,20 @@ struct HumbleBundleSearchApp: App {
                     openWindow(id: "about")
                 }
             }
+            CommandGroup(after: .newItem) {
+                Button("Baixar livros…") { openWindow(id: "books") }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+            }
         }
+        // download/organizacao numa janela propria — nao e uma secao da
+        // biblioteca; o download segue rodando com a janela fechada
+        Window("Baixar livros", id: "books") {
+            BooksFolderView(model: model, folder: model.booksFolder)
+                .frame(minWidth: 760, minHeight: 520)
+                .preferredColorScheme(colorScheme)
+                .tint(Palette.accent)
+        }
+        .defaultSize(width: 980, height: 720)
         Window("Sobre o HumbleBundleSearch", id: "about") {
             AboutView()
         }
