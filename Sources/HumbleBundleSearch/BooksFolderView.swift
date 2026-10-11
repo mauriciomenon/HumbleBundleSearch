@@ -295,7 +295,7 @@ private struct PreviewRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(URL(fileURLWithPath: move.from).lastPathComponent)
-                .foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 320, alignment: .leading)
+                .foregroundStyle(.secondary).lineLimit(1).frame(width: 300, alignment: .leading)
             Image(systemName: "arrow.right").foregroundStyle(.tertiary)
             if let why = move.kept {
                 // sem dado confiavel: nome original, sem edicao — renomear
