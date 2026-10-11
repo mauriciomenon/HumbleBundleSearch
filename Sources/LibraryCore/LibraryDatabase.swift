@@ -676,7 +676,7 @@ public actor LibraryDatabase {
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = e.work_id),
                        COALESCE(e.publisher, json_extract(i.extras,'$.payee')),
-                       COALESCE(e.isbn13, e.isbn10),
+                       COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')),
                        (SELECT GROUP_CONCAT(s.name, '; ') FROM work_series ws
                           JOIN series s ON s.id = ws.series_id
                           WHERE ws.work_id = e.work_id)

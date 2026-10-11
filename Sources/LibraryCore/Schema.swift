@@ -390,6 +390,14 @@ enum Schema {
                 FROM work_authors wa
                 """)
         }
+        // ISBN vazio ('') e ausencia: vira NULL, senao COALESCE(isbn13, isbn10)
+        // escondia o ISBN-10 atras de um '' (as consultas tambem usam NULLIF)
+        m.registerMigration("v15-empty-isbn-null") { db in
+            try db.execute(sql: """
+                UPDATE editions SET isbn13 = NULL WHERE TRIM(isbn13) = '';
+                UPDATE editions SET isbn10 = NULL WHERE TRIM(isbn10) = '';
+                """)
+        }
         return m
     }()
 }

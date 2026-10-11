@@ -131,6 +131,13 @@ extension LibraryDatabase {
 
     /// Arquivo recem-chegado: caminho + nome com que chegou (o original,
     /// que a organizacao preserva pra "manter nome" e {original}).
+    /// Onde o arquivo deste download esta AGORA (pode ter sido organizado
+    /// ou vinculado de novo enquanto o download rodava).
+    func currentLocalPath(_ downloadId: Int64) throws -> String? {
+        try db.read { try String.fetchOne($0, sql: "SELECT local_path FROM downloads WHERE id=?",
+                                          arguments: [downloadId]) }
+    }
+
     func setDownloaded(_ downloadId: Int64, _ path: String) throws {
         let name = URL(fileURLWithPath: path).lastPathComponent
         try db.write { d in
@@ -167,9 +174,12 @@ extension LibraryDatabase {
         let plan = try downloadPlan(formats: settings.formats, items: settings.onlyItems)
         let missing = plan.filter { !Self.onDisk($0.localPath) }
         // md5 → arquivo ja em disco (de qualquer formato/bundle)
-        var byMD5: [String: String] = [:]
+        // guarda QUEM tem o arquivo (id do download), nao o caminho: o caminho
+        // e lido na hora de vincular — organizar/vincular durante o download
+        // muda o local_path e o caminho guardado no inicio ficava velho
+        var byMD5: [String: Int64] = [:]
         for f in plan where Self.onDisk(f.localPath) {
-            if let m = f.md5?.lowercased(), let p = f.localPath { byMD5[m] = p }
+            if let m = f.md5?.lowercased() { byMD5[m] = f.downloadId }
         }
         let needed = Self.uniqueBytes(missing, have: Set(byMD5.keys))
         let free = Self.freeSpace(at: root)
@@ -236,7 +246,7 @@ extension LibraryDatabase {
                             try FileManager.default.setAttributes([.posixPermissions: 0o644],
                                                                   ofItemAtPath: dest.path)
                             try setDownloaded(f.downloadId, dest.path)
-                            if let m = f.md5?.lowercased() { byMD5[m] = dest.path }
+                            if let m = f.md5?.lowercased() { byMD5[m] = f.downloadId }
                             r.downloaded += 1
                             r.bytes += f.sizeBytes ?? 0
                         } catch {
@@ -278,7 +288,8 @@ extension LibraryDatabase {
 
         // copias: vinculam ao arquivo ja baixado do mesmo md5
         for f in copies {
-            if let m = f.md5?.lowercased(), let path = byMD5[m] {
+            if let m = f.md5?.lowercased(), let owner = byMD5[m],
+               let path = try currentLocalPath(owner), Self.onDisk(path) {
                 try setDownloaded(f.downloadId, path)
                 r.linked += 1
             } else if !r.cancelled {

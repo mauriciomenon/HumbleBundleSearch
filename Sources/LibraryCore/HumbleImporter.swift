@@ -310,6 +310,9 @@ extension LibraryDatabase {
                 }
             }
         }
+        // todo item novo ja nasce com edicao (esqueleto): sem isso ficava
+        // fora de Obras ate a proxima rodada de enriquecimento
+        _ = try createSkeletalEditions()
         try rebuildFTS()
         let auditNotes = [notes,
                           result.ordersFailed > 0

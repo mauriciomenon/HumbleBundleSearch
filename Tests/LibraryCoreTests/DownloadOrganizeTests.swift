@@ -256,6 +256,13 @@ private actor Gauge {
     }
     #expect(LibraryDatabase.payeeInExtras(extras) == "Manning Publications")
     #expect(extras?.contains("payee_humble") == true)
+    // o livro importado ja aparece em Obras (esqueleto), sem esperar o
+    // enriquecimento
+    let noEdition = try await lib.db.read { d in
+        try Int.fetchOne(d, sql: "SELECT count(*) FROM items WHERE edition_id IS NULL")
+    }
+    #expect(noEdition == 0)
+    #expect(try await lib.workRows().map(\.title) == ["Rust Web Development"])
 }
 
 @Test func previewRenameAndValidation() throws {
@@ -430,4 +437,36 @@ private actor Gauge {
     let good = await LibraryDatabase.fetchVerified(file(size: 3), staging: staging,
                                                    fetch: fetch("abc", mime: "application/zip"))
     #expect(isOK(good))
+}
+
+/// Arquivo reorganizado DURANTE o download: a copia do outro bundle e
+/// ligada ao caminho atual, nao ao que valia no inicio.
+@Test func copyLinksToCurrentPathWhenMovedDuringDownload() async throws {
+    let (lib, _) = try await seeded()
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    _ = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf"]),
+                                    fetch: fakeFetch(), refresh: { _ in })
+    let pdfIds = try await lib.db.read { try Int64.fetchAll($0, sql: "SELECT id FROM downloads WHERE format=? ORDER BY id", arguments: ["pdf"]) }
+    let (owner, copy) = (pdfIds[0], pdfIds[1])
+    // a copia volta a faltar; o dono continua em disco
+    try await lib.db.write { try $0.execute(sql: "UPDATE downloads SET local_path=NULL WHERE id=?", arguments: [copy]) }
+    let moved = root.appendingPathComponent("Movido/gobook.pdf").path
+    let base = fakeFetch()
+    let fetch: FileFetch = { url in
+        // "organizar" no meio: o dono muda de lugar (disco + banco)
+        let old = try await lib.db.read { try String.fetchOne($0, sql: "SELECT local_path FROM downloads WHERE id=?", arguments: [owner]) }
+        if let old, FileManager.default.fileExists(atPath: old) {
+            try FileManager.default.createDirectory(atPath: root.appendingPathComponent("Movido").path,
+                                                    withIntermediateDirectories: true)
+            try FileManager.default.moveItem(atPath: old, toPath: moved)
+            try await lib.db.write { try $0.execute(sql: "UPDATE downloads SET local_path=? WHERE id=?", arguments: [moved, owner]) }
+        }
+        return try await base(url)
+    }
+    _ = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf", "epub"]),
+                                    fetch: fetch, refresh: { _ in })
+    let linked = try await lib.db.read { try String.fetchOne($0, sql: "SELECT local_path FROM downloads WHERE id=?", arguments: [copy]) }
+    #expect(FileManager.default.fileExists(atPath: moved), "o arquivo foi movido no meio do download")
+    #expect(linked == moved)
 }

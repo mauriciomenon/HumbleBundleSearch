@@ -881,7 +881,7 @@ extension LibraryDatabase {
         }) else { return false }
         let storedISBN = try await db.read { d in
             try String.fetchOne(d, sql: """
-                SELECT COALESCE(isbn13, isbn10) FROM editions e
+                SELECT COALESCE(NULLIF(isbn13,''), NULLIF(isbn10,'')) FROM editions e
                 JOIN items i ON i.edition_id = e.id WHERE i.id = ?
                 """, arguments: [itemId])
         }
@@ -970,7 +970,7 @@ extension LibraryDatabase {
         if let link = try await db.read({ d in
             try Row.fetchOne(d, sql: """
                 SELECT e.id AS eid, e.work_id AS wid,
-                       COALESCE(e.isbn13, e.isbn10) AS isbn
+                       COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) AS isbn
                 FROM items i JOIN editions e ON e.id = i.edition_id
                 WHERE i.id = ?
                 """, arguments: [itemId])
@@ -1349,7 +1349,7 @@ extension LibraryDatabase {
             let after = cursor
             let eds = try await db.read { d in
                 try Row.fetchAll(d, sql: """
-                    SELECT e.id, w.title, COALESCE(e.isbn13, e.isbn10) AS isbn,
+                    SELECT e.id, w.title, COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) AS isbn,
                            i.id AS iid, i.purchase_id, i.remote_name,
                            i.machine_name, i.extras AS iextras
                     FROM editions e
@@ -1867,8 +1867,8 @@ extension LibraryDatabase {
             try d.execute(sql: """
                 UPDATE editions SET extras = json_set(COALESCE(extras,'{}'),'$.cover',
                     'https://covers.openlibrary.org/b/isbn/'
-                    || COALESCE(isbn13, isbn10) || '-L.jpg')
-                WHERE COALESCE(isbn13, isbn10) IS NOT NULL
+                    || COALESCE(NULLIF(isbn13,''), NULLIF(isbn10,'')) || '-L.jpg')
+                WHERE COALESCE(NULLIF(isbn13,''), NULLIF(isbn10,'')) IS NOT NULL
                   AND COALESCE(json_extract(COALESCE(extras,'{}'),'$.cover'),'') = ''
                 """)
             let n = d.changesCount
@@ -2079,7 +2079,7 @@ extension LibraryDatabase {
             let eds = try await db.read { d in
                 try Row.fetchAll(d, sql: """
                     SELECT e.id, e.work_id,
-                           COALESCE(e.isbn13, e.isbn10) AS isbn,
+                           COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) AS isbn,
                            (\(needDescCond)) AS need_desc,
                            (\(needOLCond)) AS need_ol
                     FROM editions e

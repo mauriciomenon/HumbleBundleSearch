@@ -221,7 +221,7 @@ extension LibraryDatabase {
                        COALESCE(NULLIF(TRIM(e.publisher),''),
                                 json_extract(i.extras,'$.payee')) AS publisher,
                        substr(e.pub_date,1,4) AS year,
-                       COALESCE(e.isbn13, e.isbn10) AS isbn, p.title AS bundle
+                       COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) AS isbn, p.title AS bundle
                 FROM downloads dl
                 JOIN items i ON i.id = dl.item_id
                 JOIN purchases p ON p.id = i.purchase_id

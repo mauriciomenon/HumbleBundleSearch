@@ -130,6 +130,8 @@ extension LibraryDatabase {
                 try apply(d, to: linked)
             }
         }
+        // linha sem ISBN/edicao tambem entra em Obras ja (esqueleto)
+        _ = try createSkeletalEditions()
         try rebuildFTS()
         try recordSync(source: source, purchasesSeen: result.ordersSeen)
         return result
