@@ -2513,6 +2513,37 @@ public enum OpenLibrary {
         return d
     }
 
+    /// Registro da EDIÇÃO (/isbn/<isbn>.json): editora, ano, páginas e idioma
+    /// DESTE ISBN. É o voto do OpenLibrary na corroboração — a busca por obra
+    /// (`searchISBN`) traz o ano da 1ª publicação, a mediana de páginas e a
+    /// editora de qualquer edição, o que trocava "2020" por "2004" num livro
+    /// de 3ª edição. 404 = sem registro (nil).
+    public static func editionDraft(isbn: String) async throws -> EditionDraft? {
+        guard let data = try await gatedOrNil(URL(string: "https://openlibrary.org/isbn/\(isbn).json")!),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return parseEdition(obj, isbn: isbn)
+    }
+
+    static func parseEdition(_ obj: [String: Any], isbn: String) -> EditionDraft? {
+        var d = EditionDraft()
+        d.source = "openlibrary"
+        d.title = obj["title"] as? String
+        d.subtitle = obj["subtitle"] as? String
+        d.publisher = (obj["publishers"] as? [String])?.first
+        if let pd = obj["publish_date"] as? String,
+           let r = pd.range(of: #"(1[5-9]|20)\d{2}"#, options: .regularExpression) {
+            d.pubDate = String(pd[r])
+        }
+        d.pages = (obj["number_of_pages"] as? Int).flatMap { $0 > 0 ? $0 : nil }
+        d.language = ((obj["languages"] as? [[String: Any]])?.first?["key"] as? String)
+            .map { String($0.split(separator: "/").last ?? "") }.flatMap { $0.isEmpty ? nil : $0 }
+        d.place = (obj["publish_places"] as? [String])?.first
+        if isbn.count == 13 { d.isbn13 = isbn } else { d.isbn10 = isbn }
+        d.normalizeISBNs()
+        return d.title == nil ? nil : d
+    }
+
     public static func fetch(isbn: String) async throws -> OpenLibraryData? {
         guard let data = try await gatedOrNil(
             URL(string: "https://openlibrary.org/isbn/\(isbn).json")!),

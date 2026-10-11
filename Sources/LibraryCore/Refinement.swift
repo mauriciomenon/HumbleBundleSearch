@@ -168,8 +168,16 @@ public enum Refinement {
             (score(a), -a.map { displayRank($0.source, f) }.min()!) < (score(b), -b.map { displayRank($0.source, f) }.min()!)
         }!
         // texto: melhor fonte do grupo, mas nunca CAIXA ALTA se ha outro
-        let shown = best.min { (isShouting($0.value) ? 1 : 0, displayRank($0.source, f))
-            < (isShouting($1.value) ? 1 : 0, displayRank($1.source, f)) }!
+        // autores: a lista MAIS COMPLETA do grupo (a Amazon mostra 1 de 3 e
+        // o sobrenome em comum ja junta as listas no mesmo grupo)
+        // (o CBL lista tradutores como autores: nao entra nessa conta)
+        func completeness(_ c: Candidate) -> Int {
+            f == .authors && !c.source.lowercased().hasPrefix("brasilapi") ? -authorList(c.value).count : 0
+        }
+        let shown = best.min {
+            (completeness($0), isShouting($0.value) ? 1 : 0, displayRank($0.source, f))
+            < (completeness($1), isShouting($1.value) ? 1 : 0, displayRank($1.source, f))
+        }!
         return (shown.value, Array(Set(best.map(\.source))).sorted(), shown.source)
     }
 
@@ -353,7 +361,10 @@ extension LibraryDatabase {
             // (Amazon lista 2 de 3 autores) deixa a atual como esta
             let curKeys = Set(cur.map(LibraryDatabase.normalizeTitle))
             if !cur.isEmpty, Set(names.map(LibraryDatabase.normalizeTitle)).isSubset(of: curKeys) { return false }
-            if !cur.isEmpty, !canRewrite,
+            // lista mais completa (atual e subconjunto da nova) sempre entra
+            let newKeys = Set(names.map(LibraryDatabase.normalizeTitle))
+            let grows = !cur.isEmpty && curKeys.isSubset(of: newKeys) && newKeys.count > curKeys.count
+            if !grows, !cur.isEmpty, !canRewrite,
                Refinement.same(.authors, String(decoding: try JSONEncoder().encode(cur), as: UTF8.self), value) {
                 return false
             }
@@ -389,7 +400,7 @@ extension LibraryDatabase {
     /// Fontes por ISBN consultadas TODAS (nao a primeira que responde).
     public static let corroborationSources: [(name: String, fetch: ISBNSource)] = [
         ("google_books", { try await GoogleBooks.fetch(isbn: $0) }),
-        ("openlibrary", { try await OpenLibrary.searchISBN($0) }),
+        ("openlibrary", { try await OpenLibrary.editionDraft(isbn: $0) }),
         ("amazon", { try await AmazonBooks.fetch(isbn: $0) }),
         ("brasilapi", { try await BrasilAPI.fetch(isbn: $0) }),
     ]

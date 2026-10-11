@@ -411,6 +411,18 @@ enum Schema {
                 t.primaryKey(["subject", "subject_id", "field", "source"])
             }
         }
+        // a 1a corroboracao gravou como voto da EDICAO o que o OpenLibrary diz
+        // da OBRA (ano da 1a publicacao, mediana de paginas, editora de
+        // qualquer edicao): descarta esses votos e a marca de "conferido",
+        // pra refazer com o registro da edicao (/isbn/<isbn>.json)
+        m.registerMigration("v17-drop-work-level-ol-votes") { db in
+            try db.execute(sql: """
+                DELETE FROM field_candidates
+                 WHERE subject = 'edition' AND source = 'openlibrary'
+                   AND field IN ('ano', 'páginas', 'editora', 'idioma');
+                DELETE FROM lookups WHERE step = 'corroborate';
+                """)
+        }
         return m
     }()
 }

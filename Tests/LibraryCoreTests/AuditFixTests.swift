@@ -95,6 +95,35 @@ private func tempDir() throws -> URL {
     #expect(name == "+1 Guide")
 }
 
+/// Voto do OpenLibrary vem do registro da EDIÇÃO: "How Linux Works" 3ª ed.
+/// e 2020/390 páginas, não 2004 (1ª publicação da obra).
+@Test func openLibraryEditionRecordIsEditionLevel() throws {
+    let json = #"{"publishers":["No Starch Press"],"title":"How Linux Works","subtitle":"What Every Superuser Should Know","number_of_pages":390,"languages":[{"key":"/languages/eng"}],"publish_date":"Oct 2020","isbn_13":["9781718500402"]}"#
+    let obj = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    let d = try #require(OpenLibrary.parseEdition(obj, isbn: "9781718500402"))
+    #expect(d.pubDate == "2020" && d.pages == 390 && d.publisher == "No Starch Press")
+    #expect(d.language == "eng" && d.authors.isEmpty && d.isbn13 == "9781718500402")
+    #expect(OpenLibrary.parseEdition(["title": "X", "number_of_pages": 0], isbn: "9781718500402")?.pages == nil)
+}
+
+/// v17 descarta os votos de obra do OpenLibrary e a marca de "conferido",
+/// sem tocar nos votos de outras fontes nem nos campos de obra.
+@Test func migrationV17DropsWorkLevelOpenLibraryVotes() async throws {
+    let lib = try LibraryDatabase()
+    try await lib.db.write { d in
+        for (f, s) in [("ano", "openlibrary"), ("páginas", "openlibrary"), ("ano", "amazon"), ("título", "openlibrary")] {
+            try d.execute(sql: "INSERT INTO field_candidates(subject, subject_id, field, source, value, at) VALUES(?,?,?,?,?,datetime('now'))",
+                          arguments: [f == "título" ? "work" : "edition", 1, f, s, "x"])
+        }
+        try d.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v17-drop-work-level-ol-votes'")
+        try d.execute(sql: "INSERT INTO lookups(subject, subject_id, step, attempts, last_at, next_at) VALUES('edition', 1, 'corroborate', 1, datetime('now'), datetime('now','+90 days'))")
+    }
+    try Schema.migrator.migrate(lib.db)
+    let left = try await lib.db.read { try Row.fetchAll($0, sql: "SELECT field, source FROM field_candidates ORDER BY 1, 2").map { "\($0["field"] as String)/\($0["source"] as String)" } }
+    #expect(left == ["ano/amazon", "título/openlibrary"], "\(left)")
+    #expect(try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM lookups WHERE step='corroborate'") } == 0)
+}
+
 /// Refinar nunca tira autor (Amazon lista 2 de 3), mas formato "Sobrenome,
 /// Nome" ainda vira "Nome Sobrenome".
 @Test func refineNeverDropsAuthors() async throws {
@@ -115,6 +144,15 @@ private func tempDir() throws -> URL {
     _ = try await lib.refine(editionId: info.id!)
     let authors = try await lib.editionInfo(itemId: it.id!)?.authors ?? ""
     #expect(authors.contains("Caio Reis"), "\(authors)")
+    // e a lista cortada (1 de 3) cresce de volta quando outra fonte tem os 3
+    try await lib.db.write { d in
+        try d.execute(sql: "DELETE FROM work_authors WHERE work_id=? AND author_id IN (SELECT id FROM authors WHERE name IN ('Bia Lima','Caio Reis'))", arguments: [wid])
+        try LibraryDatabase.putCandidate(d, .authors, id: wid, source: "openlibrary",
+                                         value: #"["Ana Souza","Bia Lima","Caio Reis"]"#)
+    }
+    _ = try await lib.refine(editionId: info.id!)
+    let back = try await lib.editionInfo(itemId: it.id!)?.authors ?? ""
+    #expect(back.contains("Bia Lima") && back.contains("Caio Reis"), "\(back)")
 }
 
 /// Exportar e importar de novo devolve o mesmo texto, inclusive "'=x" e "+1".
