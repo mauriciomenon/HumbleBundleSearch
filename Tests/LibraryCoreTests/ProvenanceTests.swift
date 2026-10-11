@@ -88,3 +88,27 @@ private func sources(_ lib: LibraryDatabase, _ itemId: Int64) async throws -> [S
     let left = try await lib.db.read { try LibraryDatabase.currentSource($0) }
     #expect(left == nil)
 }
+
+/// A desfeita do guarda devolve tambem a fonte anterior do campo: o
+/// registro de proveniencia sobrescreve a linha (subject, id, campo), e
+/// essa troca precisa entrar no undo log.
+@Test func guardRevertRestoresPreviousFieldSource() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Go", machineName: "g")
+    it.id = try await lib.upsertItem(it)
+    var d = EditionDraft(); d.title = "Go"; d.publisher = "Packt"; d.source = "openlibrary"
+    try await lib.apply(d, to: it)
+    let eid = try #require(try await lib.editionInfo(itemId: it.id!)?.id)
+    try await lib.startUndoLog()
+    try await lib.db.write { d in
+        try LibraryDatabase.setSource(d, "google_books")
+        try d.execute(sql: "UPDATE editions SET publisher=? WHERE id=?", arguments: ["Errada", eid])
+    }
+    #expect(try await lib.fieldSources(itemId: it.id!).first { $0.field == "editora" }?.source == "google_books")
+    _ = try await lib.revertUndoLog()
+    try await lib.stopUndoLog()
+    #expect(try await lib.editionInfo(itemId: it.id!)?.publisher == "Packt")
+    #expect(try await lib.fieldSources(itemId: it.id!).first { $0.field == "editora" }?.source == "openlibrary")
+}

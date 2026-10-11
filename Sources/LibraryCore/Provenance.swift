@@ -45,16 +45,18 @@ extension LibraryDatabase {
                 CREATE TEMP TRIGGER IF NOT EXISTS prov_upd_\(i) AFTER UPDATE ON main.\(f.table)
                 WHEN COALESCE(\(newExpr),'') <> '' AND COALESCE(\(oldExpr),'') IS NOT COALESCE(\(newExpr),'')
                 BEGIN
-                    INSERT OR REPLACE INTO main.field_sources(subject, subject_id, field, source, at)
-                    VALUES('\(f.subject)', NEW.id, '\(f.name)', \(src), datetime('now'));
+                    INSERT INTO main.field_sources(subject, subject_id, field, source, at)
+                    VALUES('\(f.subject)', NEW.id, '\(f.name)', \(src), datetime('now'))
+                    ON CONFLICT(subject, subject_id, field) DO UPDATE SET source = excluded.source, at = excluded.at;
                 END
                 """)
             try d.execute(sql: """
                 CREATE TEMP TRIGGER IF NOT EXISTS prov_ins_\(i) AFTER INSERT ON main.\(f.table)
                 WHEN COALESCE(\(newExpr),'') <> ''
                 BEGIN
-                    INSERT OR REPLACE INTO main.field_sources(subject, subject_id, field, source, at)
-                    VALUES('\(f.subject)', NEW.id, '\(f.name)', \(src), datetime('now'));
+                    INSERT INTO main.field_sources(subject, subject_id, field, source, at)
+                    VALUES('\(f.subject)', NEW.id, '\(f.name)', \(src), datetime('now'))
+                    ON CONFLICT(subject, subject_id, field) DO UPDATE SET source = excluded.source, at = excluded.at;
                 END
                 """)
         }
@@ -62,8 +64,9 @@ extension LibraryDatabase {
         try d.execute(sql: """
             CREATE TEMP TRIGGER IF NOT EXISTS prov_author AFTER INSERT ON main.work_authors
             BEGIN
-                INSERT OR REPLACE INTO main.field_sources(subject, subject_id, field, source, at)
-                VALUES('work', NEW.work_id, 'autor', \(src), datetime('now'));
+                INSERT INTO main.field_sources(subject, subject_id, field, source, at)
+                VALUES('work', NEW.work_id, 'autor', \(src), datetime('now'))
+                    ON CONFLICT(subject, subject_id, field) DO UPDATE SET source = excluded.source, at = excluded.at;
             END
             """)
     }
