@@ -1231,7 +1231,7 @@ extension LibraryDatabase {
                 let payee = Self.payeeInExtras(first.extras)
                 var isbn = Self.isbnInExtras(first.extras)
                 let workId = try upsertWork(title: first.remoteName, subtitle: nil,
-                                            language: nil, description: nil)
+                                            language: nil, description: nil, publisher: payee)
                 // ISBN da URL do Humble nao e conferido (as vezes e de outro
                 // livro). Ja sendo de edicao de OUTRA obra, esta contradito:
                 // sem ele, o item nao e ligado ao livro errado e segue
@@ -1580,8 +1580,12 @@ extension LibraryDatabase {
     /// MAS quando os dois lados declaram autores e não há interseção são
     /// livros homônimos ("Democracy" de dois autores) → work separada.
     /// Campos ainda vazios da obra casada são preenchidos com o draft.
+    /// `publisher`: sem autor dos dois lados para comparar, homonimo de
+    /// OUTRA editora e outro livro ("Democracy" de duas casas): o esqueleto
+    /// entrava na obra alheia e o upgrade somava os autores dos dois.
     func upsertWork(title: String, subtitle: String?, language: String?,
-                    description: String?, authors: [String] = []) throws -> Int64 {
+                    description: String?, authors: [String] = [],
+                    publisher: String? = nil) throws -> Int64 {
         let norm = Self.normalizeTitle(title)
         let wanted = Set(authors.map { Self.normalizeTitle($0) })
             .subtracting([""])
@@ -1590,7 +1594,9 @@ extension LibraryDatabase {
                 SELECT w.id, w.title,
                   (SELECT GROUP_CONCAT(a.name,';') FROM work_authors wa
                      JOIN authors a ON a.id = wa.author_id
-                     WHERE wa.work_id = w.id) AS authors
+                     WHERE wa.work_id = w.id) AS authors,
+                  (SELECT GROUP_CONCAT(e.publisher, char(31)) FROM editions e
+                     WHERE e.work_id = w.id AND COALESCE(e.publisher,'') <> '') AS pubs
                 FROM works w
                 """)
         }
@@ -1599,8 +1605,9 @@ extension LibraryDatabase {
             guard Self.normalizeTitle(t ?? "") == norm else { return false }
             let have = Set(((row["authors"] as String?) ?? "")
                 .split(separator: ";").map { Self.normalizeTitle(String($0)) })
-            return wanted.isEmpty || have.isEmpty
-                || !wanted.isDisjoint(with: have)
+            if !wanted.isEmpty, !have.isEmpty { return !wanted.isDisjoint(with: have) }
+            let pubs = ((row["pubs"] as String?) ?? "").split(separator: "\u{1F}").map(String.init)
+            return !Self.publisherConflicts(payee: publisher, publishers: pubs)
         }) {
             let id: Int64 = hit["id"]
             try db.write { d in

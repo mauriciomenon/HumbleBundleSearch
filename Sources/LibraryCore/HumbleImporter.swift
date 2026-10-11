@@ -313,11 +313,19 @@ extension LibraryDatabase {
                     machineName: machine, extras: extrasJSON))
                 result.itemsUpserted += 1
 
+                // formato e a chave do arquivo no item: nome repetido no mesmo
+                // subproduto (outra plataforma, dois "Download") ganha sufixo
+                // em vez de sobrescrever o primeiro. ponytail: 0 casos nos
+                // 1881 arquivos reais; sufixo pela ordem do payload
+                var seenFormats: [String: Int] = [:]
                 for group in sub.downloads ?? [] {
                     for entry in group.downloadStruct ?? [] {
+                        let base = (entry.name ?? group.platform ?? "unknown").lowercased()
+                        seenFormats[base, default: 0] += 1
+                        let n = seenFormats[base]!
                         _ = try upsertDownload(Download(
                             itemId: itemId,
-                            format: (entry.name ?? group.platform ?? "unknown").lowercased(),
+                            format: n == 1 ? base : "\(base) \(n)",
                             sizeBytes: entry.fileSize,
                             url: entry.url?.web,
                             md5: entry.md5))

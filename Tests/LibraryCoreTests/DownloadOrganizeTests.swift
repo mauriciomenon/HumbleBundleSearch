@@ -481,3 +481,40 @@ private actor Gauge {
     let names = try await lib.db.read { try String.fetchAll($0, sql: "SELECT remote_name FROM items ORDER BY 1") }
     #expect(names == ["Book One", "Book Two"])
 }
+
+/// Dois arquivos com o mesmo nome de formato no mesmo subproduto nao se
+/// sobrescrevem.
+@Test func importKeepsSameNamedDownloads() async throws {
+    let lib = try LibraryDatabase()
+    let order: [String: Any] = [
+        "gamekey": "g3", "product": ["human_name": "Bundle"],
+        "subproducts": [["machine_name": "sup", "human_name": "Supplement",
+                         "downloads": [["platform": "ebook", "download_struct": [
+                             ["name": "Download", "md5": "a", "url": ["web": "https://x/1"]],
+                             ["name": "Download", "md5": "b", "url": ["web": "https://x/2"]]]]]]]]
+    try await lib.importOrders([order], source: "test")
+    let md5s = try await lib.db.read { try String.fetchAll($0, sql: "SELECT md5 FROM downloads ORDER BY md5") }
+    #expect(md5s == ["a", "b"])
+}
+
+/// Exportar e reimportar na MESMA biblioteca nao duplica compras nem livros
+/// (antes: chave da compra virava loja|bundle|data e o item ganhava outro
+/// machine_name pelo titulo da obra).
+@Test func csvRoundTripDoesNotDuplicate() async throws {
+    let lib = try LibraryDatabase()
+    let order: [String: Any] = [
+        "gamekey": "g9", "product": ["human_name": "Bundle by Packt"], "created": "2024-05-01T10:00:00",
+        "subproducts": [["machine_name": "pycook_3e", "human_name": "Python Cookbook, 3E",
+                         "downloads": [["platform": "ebook", "download_struct": [["name": "PDF", "md5": "m"]]]]]]]
+    try await lib.importOrders([order], source: "test")
+    let id = try #require(try await lib.db.read { try Int64.fetchOne($0, sql: "SELECT id FROM items") })
+    var d = EditionDraft(); d.title = "Python Cookbook"; d.isbn13 = "9781449340377"
+    try await lib.apply(d, to: try #require(try await lib.db.read { try Item.fetchOne($0, key: id) }))
+    let csv = try await lib.exportCSV()
+    _ = try await lib.importCSV(Data(csv.utf8))
+    let (items, purchases) = try await lib.db.read { d in
+        (try Int.fetchOne(d, sql: "SELECT count(*) FROM items")!, try Int.fetchOne(d, sql: "SELECT count(*) FROM purchases")!)
+    }
+    #expect(items == 1)
+    #expect(purchases == 1)
+}

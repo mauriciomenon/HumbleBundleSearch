@@ -51,7 +51,9 @@ extension LibraryDatabase {
             let store = (v(row, "store") ?? "manual").lowercased()
             let bundle = v(row, "bundle") ?? "Importado"
             let date = v(row, "date")
-            let remoteKey = "\(store)|\(bundle)|\(date ?? "")"
+            // CSV exportado por este app traz a chave real da compra (gamekey
+            // do Humble): reimportar reencontra a compra em vez de criar outra
+            let remoteKey = v(row, "remote_key") ?? "\(store)|\(bundle)|\(date ?? "")"
 
             let purchaseId: Int64
             if let cached = purchaseIds[remoteKey] {
@@ -81,10 +83,13 @@ extension LibraryDatabase {
                         .map { ($0.machineName, $0.remoteName) },
                     uniquingKeysWith: { a, _ in a })
             }
-            let machine = Self.disambiguatedMachine(
-                Self.normalizeTitle(title), remoteName: title,
+            // idem o item: machine_name/remote_name originais (o "title" do
+            // export e o da obra, pode diferir do nome no Humble)
+            let remoteName = v(row, "remote_name") ?? title
+            let machine = v(row, "machine_name") ?? Self.disambiguatedMachine(
+                Self.normalizeTitle(title), remoteName: remoteName,
                 owners: &machineOwners[purchaseId]!)
-            let item = Item(purchaseId: purchaseId, remoteName: title,
+            let item = Item(purchaseId: purchaseId, remoteName: remoteName,
                             machineName: machine)
             let itemId = try upsertItem(item)
             result.itemsUpserted += 1
@@ -175,7 +180,7 @@ extension LibraryDatabase {
     public func exportCSV() throws -> String {
         struct R: Decodable, FetchableRecord {
             var title, authors, publisher, pubDate, isbn10, isbn13, language,
-                store, bundle, date, formats, currency: String?
+                store, bundle, date, formats, currency, remoteKey, machineName, remoteName: String?
             var pages, totalCents: Int?
             static let databaseColumnDecodingStrategy =
                 DatabaseColumnDecodingStrategy.convertFromSnakeCase
@@ -189,7 +194,7 @@ extension LibraryDatabase {
                   e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.language,
                   s.name AS store, p.title AS bundle,
                   substr(p.purchased_at,1,10) AS date,
-                  p.total_cents, p.currency,
+                  p.total_cents, p.currency, p.remote_key, i.machine_name, i.remote_name,
                   (SELECT GROUP_CONCAT(dl.format) FROM downloads dl
                      WHERE dl.item_id = i.id) AS formats
                 FROM items i
@@ -208,7 +213,7 @@ extension LibraryDatabase {
                 ? "\"" + v.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : v
         }
         var out = "title,author,publisher,pubdate,isbn10,isbn13,pages,"
-            + "language,store,bundle,date,total,currency,format\n"
+            + "language,store,bundle,date,total,currency,format,remote_key,machine_name,remote_name\n"
         for r in rows {
             // format multi-valor: coluna única com todos separados por ;
             let fields: [String?] = [r.title, r.authors, r.publisher, r.pubDate,
@@ -216,7 +221,10 @@ extension LibraryDatabase {
                 r.store, r.bundle, r.date,
                 r.totalCents.map { String(format: "%.2f", Double($0) / 100) },
                 r.currency,
-                r.formats?.replacingOccurrences(of: ",", with: ";")]
+                r.formats?.replacingOccurrences(of: ",", with: ";"),
+                // chaves internas: reimportar na MESMA biblioteca reencontra
+                // a compra e o item em vez de duplicar
+                r.remoteKey, r.machineName, r.remoteName]
             out += fields.map { esc($0) }.joined(separator: ",") + "\n"
         }
         return out

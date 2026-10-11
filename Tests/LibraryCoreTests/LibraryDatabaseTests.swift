@@ -2326,3 +2326,26 @@ import GRDB
     let desc = try await lib.db.read { try String.fetchOne($0, sql: "SELECT description FROM works WHERE id=?", arguments: [target]) }
     #expect(desc == "receitas")
 }
+
+/// Homonimo de outra editora sem autor para comparar e outra obra: o
+/// esqueleto nao entra na obra alheia.
+@Test func skeletonHomonymFromOtherPublisherIsOtherWork() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var a = Item(purchaseId: p, remoteName: "Democracy", machineName: "d1", extras: #"{"payee":"Penguin"}"#)
+    a.id = try await lib.upsertItem(a)
+    var d = EditionDraft(); d.title = "Democracy"; d.authors = ["A. Author"]; d.publisher = "Penguin"
+    try await lib.apply(d, to: a)
+    let b = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Democracy", machineName: "d2",
+                                          extras: #"{"payee":"Manning"}"#))
+    let c = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Democracy", machineName: "d3",
+                                          extras: #"{"payee":"Penguin"}"#))
+    _ = try await lib.createSkeletalEditions()
+    func work(_ id: Int64) async throws -> Int64? {
+        try await lib.db.read { try Int64.fetchOne($0, sql: "SELECT e.work_id FROM items i JOIN editions e ON e.id=i.edition_id WHERE i.id=?", arguments: [id]) }
+    }
+    let wa = try await work(a.id!), wb = try await work(b), wc = try await work(c)
+    #expect(wb != wa, "outra editora: outra obra")
+    #expect(wc == wa, "mesma editora: mesma obra")
+}
