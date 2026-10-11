@@ -47,6 +47,10 @@ final class LibraryModel {
     var savedSearches: [String: SearchQuery] = [:] {
         didSet { persist("search.saved", savedSearches) }
     }
+    /// Pesquisa direta (linha com operadores), combinada por E com a avancada.
+    var directQuery = "" {
+        didSet { persist("search.direct", directQuery) }
+    }
     /// So grava depois de ler do banco — senao o valor padrao do inicio
     /// sobrescreveria o salvo antes de ser lido.
     private var prefsLoaded = false
@@ -222,6 +226,7 @@ final class LibraryModel {
             }
             searchQuery = try await db.pref("search.query", as: SearchQuery.self) ?? SearchQuery()
             savedSearches = try await db.pref("search.saved", as: [String: SearchQuery].self) ?? [:]
+            directQuery = try await db.pref("search.direct", as: String.self) ?? ""
             booksFolder.settings = try await db.pref("books.download", as: DownloadSettings.self)
                 ?? DownloadSettings()
             booksFolder.options = try await db.pref("books.organize", as: OrganizeOptions.self)

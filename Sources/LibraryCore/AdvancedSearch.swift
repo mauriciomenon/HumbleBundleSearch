@@ -162,10 +162,13 @@ public struct SearchQuery: Codable, Sendable, Equatable {
 public enum SearchError: Error, LocalizedError, Equatable {
     case badRegex(String)
     case notNumber(String)
+    /// Pesquisa direta com sintaxe invalida.
+    case parse(String)
     public var errorDescription: String? {
         switch self {
         case .badRegex(let p): "Regex inválida: \(p)"
         case .notNumber(let v): "\"\(v)\" não é número"
+        case .parse(let m): "Pesquisa direta: \(m)"
         }
     }
 }

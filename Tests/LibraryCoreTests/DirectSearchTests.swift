@@ -1,0 +1,60 @@
+import Foundation
+import Testing
+@testable import LibraryCore
+
+private let books = [
+    SearchBook(id: 1, title: "Learning Go", authors: [], publisher: "O’Reilly Media",
+               pubYear: "2022", formats: ["pdf", "epub"]),
+    SearchBook(id: 2, title: "Fluent Python", authors: ["Luciano Ramalho"],
+               publisher: "O'Reilly", pubYear: "2022", formats: ["pdf"]),
+    SearchBook(id: 3, title: "Rust in Action", authors: [], publisher: "Manning",
+               pubYear: "2021", formats: ["epub"]),
+    SearchBook(id: 4, title: "Python Crash Course", authors: ["Eric Matthes"],
+               publisher: "No Starch", pubYear: nil, formats: ["mobi"]),
+]
+
+private func hits(_ text: String) throws -> [Int64] {
+    guard let g = try DirectSearch.parse(text) else { return books.map(\.id) }
+    return try AdvancedSearch.filter(books, SearchQuery(root: g)).map(\.id)
+}
+
+@Test func directSearchOperators() throws {
+    #expect(try hits("python") == [2, 4])                       // titulo/autor/editora
+    #expect(try hits("python && !editora:\"no starch\"") == [2])
+    #expect(try hits("python AND NOT editora:reilly") == [4])
+    #expect(try hits("go || rust") == [1, 3])
+    #expect(try hits("go OR rust") == [1, 3])
+    #expect(try hits("python -fluent") == [4])                  // lado a lado = E; - = NAO
+    #expect(try hits("(go || rust) && autor:vazio") == [1, 3])
+    #expect(try hits("autor:vazio NAND editora:reilly") == [2, 3, 4])
+    #expect(try hits("autor:vazio NOR formato:mobi") == [2])
+    #expect(try hits("ano:>2021") == [1, 2])
+    #expect(try hits("ano:=2021") == [3])
+    #expect(try hits("titulo:/^(learning|rust)/") == [1, 3])
+    #expect(try hits("autor:\"Luciano Ramalho\"") == [2])
+    // precedencia: NAO > E > OU
+    #expect(try hits("rust || python && autor:vazio") == [3])
+    #expect(try hits("") == [1, 2, 3, 4])
+}
+
+@Test func directSearchErrors() {
+    for (text, msg) in [("(python", "parêntese sem fechar"), ("python)", "sobrou"),
+                        ("&& go", "operador sem termo"), ("go ||", "sem termo à direita"),
+                        ("autor:\"x", "aspas sem fechar"), ("titulo:/x", "regex sem a barra"),
+                        ("cor:azul", "campo desconhecido")] {
+        do {
+            _ = try DirectSearch.parse(text)
+            Issue.record("\(text) deveria falhar")
+        } catch let SearchError.parse(m) {
+            #expect(m.contains(msg), "\(text): \(m)")
+        } catch {
+            Issue.record("\(text): erro inesperado \(error)")
+        }
+    }
+}
+
+@Test func describeReadsTheTree() throws {
+    let g = try #require(try DirectSearch.parse("(autor:vazio || formato:mobi) && !editora:packt"))
+    #expect(AdvancedSearch.describe(g, rule: AdvancedSearch.phrase)
+            == "(autor está vazio OU formato contém “mobi”) E NÃO editora contém “packt”")
+}
