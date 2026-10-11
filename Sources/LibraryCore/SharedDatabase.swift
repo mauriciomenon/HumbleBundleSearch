@@ -18,7 +18,15 @@ public enum SharedDatabase {
     public static func attach(_ lib: LibraryDatabase) {
         queue = lib.db
         // so o banco real (com arquivo) aposenta os JSON da versao antiga
-        if lib.path != nil { EnrichJob.removeLegacyFiles() }
+        // e carrega as opcoes (banco em memoria de teste nao mexe nelas)
+        guard lib.path != nil else { return }
+        EnrichJob.removeLegacyFiles()
+        // HBS_DB = copia de teste: nao pode levar (e apagar) as opcoes
+        // antigas da biblioteca real
+        let copy = ProcessInfo.processInfo.environment["HBS_DB"] != nil
+        do { try PrefStore.shared.attach(lib.db, defaults: copy ? nil : .standard) } catch {
+            Log.write("prefs", "opcoes nao carregadas: \(error)")
+        }
     }
     static func set(_ q: DatabaseQueue?) { queue = q }
 }

@@ -1683,12 +1683,10 @@ import GRDB
 /// Automacao visivel: chave nunca gravada = comportamento historico
 /// (ligado); desligada, o Safari nao e lido por NENHUM caminho.
 @Test func automationPrefsDefaultOnAndSafariGate() {
-    let key = "auto.readSafariSession"
-    let saved = UserDefaults.standard.object(forKey: key)
-    defer { UserDefaults.standard.set(saved, forKey: key) }
-    UserDefaults.standard.removeObject(forKey: key)
+    // PrefStore.shared sem banco nos testes: so memoria
+    defer { PrefStore.shared.set(AutomationPrefs.readSafariKey, true) }
     #expect(AutomationPrefs.readSafariSession)
-    AutomationPrefs.readSafariSession = false
+    PrefStore.shared.set(AutomationPrefs.readSafariKey, false)
     #expect(SafariCookies.humbleSession() == nil)
 }
 

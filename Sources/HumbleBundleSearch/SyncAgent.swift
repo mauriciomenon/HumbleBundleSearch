@@ -14,8 +14,13 @@ enum SyncAgent {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/HumbleBundleSearch-sync.log")
     }
+    /// Carregado no launchd de verdade, nao "o plist existe": servico
+    /// desativado (Itens de Login do macOS / `launchctl disable`) deixava o
+    /// plist no lugar, Ajustes mostrava ligado e a rodada nunca acontecia.
+    /// Custa um processo: lido ao abrir Ajustes/app, nao a cada render.
     static var installed: Bool {
         FileManager.default.fileExists(atPath: plistURL.path)
+            && (try? sh("/bin/launchctl", ["print", service])) != nil
     }
 
     static func install() throws {
@@ -43,8 +48,19 @@ enum SyncAgent {
         try plist.write(to: plistURL, atomically: true, encoding: .utf8)
         try sh("/bin/launchctl", ["bootout", guiDomain, plistURL.path],
                ignoreFailure: true) // não estava carregado — ok
-        try sh("/bin/launchctl", ["bootstrap", guiDomain, plistURL.path])
+        do {
+            // ligar no Ajustes e pedido explicito: tira o "disabled" que o
+            // launchd guarda (senao o bootstrap falha e nada roda)
+            try sh("/bin/launchctl", ["enable", service])
+            try sh("/bin/launchctl", ["bootstrap", guiDomain, plistURL.path])
+        } catch {
+            // plist sem servico carregado mentiria "instalado"
+            try? FileManager.default.removeItem(at: plistURL)
+            throw error
+        }
     }
+
+    private static var service: String { "\(guiDomain)/\(label)" }
 
     static func uninstall() throws {
         try sh("/bin/launchctl", ["bootout", guiDomain, plistURL.path],
@@ -63,6 +79,7 @@ enum SyncAgent {
         p.arguments = args
         let err = Pipe()
         p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
         try p.run()
         p.waitUntilExit()
         if p.terminationStatus != 0 && !ignoreFailure {
@@ -73,6 +90,16 @@ enum SyncAgent {
                     ? "launchctl falhou (\(p.terminationStatus))" : msg])
         }
     }
+}
+
+/// Estado do agente para a UI: `installed` chama o launchctl, entao e
+/// lido ao abrir, ao voltar ao app (Itens de Login pode ter mudado) e
+/// depois de ligar/desligar — nao a cada render.
+@MainActor @Observable
+final class AgentStatus {
+    static let shared = AgentStatus()
+    private(set) var on = SyncAgent.installed
+    func refresh() { on = SyncAgent.installed }
 }
 
 private extension String {

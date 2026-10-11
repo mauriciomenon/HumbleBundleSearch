@@ -205,41 +205,25 @@ extension LibraryDatabase {
 
 /// Pastas globais de busca de arquivos (máx. 3 — varredura recursiva por
 /// md5 tem custo; acima disso o usuário perde mais tempo do que ganha).
-/// Persistidas em UserDefaults como string array nativo.
+/// Guardadas em app_prefs (PrefStore); o formato antigo do UserDefaults e
+/// a pasta unica "localFolder" sao adotados no PrefStore.attach.
 public enum SearchFolders {
     public static let limit = 3
     private static let key = "searchFolders"
 
-    public static var all: [String] {
-        if let arr = UserDefaults.standard.stringArray(forKey: key) {
-            return arr
-        }
-        // migra o formato antigo: string JSON '["a","b"]' na mesma chave
-        guard let s = UserDefaults.standard.string(forKey: key),
-              let data = s.data(using: .utf8),
-              let arr = try? JSONDecoder().decode([String].self, from: data)
-        else { return [] }
-        UserDefaults.standard.set(arr, forKey: key)
-        return arr
-    }
-
-    /// Migra a pasta única antiga ("localFolder") pra lista se houver.
-    public static func seedLegacy(_ path: String) {
-        guard all.isEmpty, !path.isEmpty else { return }
-        UserDefaults.standard.set([path], forKey: key)
-    }
+    public static var all: [String] { PrefStore.shared.get(key, as: [String].self) ?? [] }
 
     @discardableResult
     public static func add(_ path: String) -> Bool {
         var list = all
         guard !list.contains(path), list.count < limit else { return false }
         list.append(path)
-        UserDefaults.standard.set(list, forKey: key)
+        PrefStore.shared.set(key, list)
         return true
     }
 
     public static func remove(_ path: String) {
-        UserDefaults.standard.set(all.filter { $0 != path }, forKey: key)
+        PrefStore.shared.set(key, all.filter { $0 != path })
     }
 }
 

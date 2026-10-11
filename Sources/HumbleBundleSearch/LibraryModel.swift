@@ -145,18 +145,13 @@ final class LibraryModel {
     var storeFilter: String?
     /// Ordenações persistidas entre sessões — escolher "por autor" não
     /// voltava pra "título" a cada relaunch.
-    var sortMode: LibraryDatabase.ItemSort = {
-        UserDefaults.standard.string(forKey: "itemSort")
-            .flatMap(LibraryDatabase.ItemSort.init) ?? .title
-    }() {
-        didSet { UserDefaults.standard.set(sortMode.rawValue, forKey: "itemSort") }
+    /// Lidas do banco em loadPrefs (antes dele, o padrao).
+    var sortMode: LibraryDatabase.ItemSort = .title {
+        didSet { PrefStore.shared.set("itemSort", sortMode.rawValue) }
     }
     /// Ordenação da lista de bundles na sidebar (nome/data de compra).
-    var purchaseSort: LibraryDatabase.PurchaseSort = {
-        UserDefaults.standard.string(forKey: "purchaseSort")
-            .flatMap(LibraryDatabase.PurchaseSort.init) ?? .recent
-    }() {
-        didSet { UserDefaults.standard.set(purchaseSort.rawValue, forKey: "purchaseSort") }
+    var purchaseSort: LibraryDatabase.PurchaseSort = .recent {
+        didSet { PrefStore.shared.set("purchaseSort", purchaseSort.rawValue) }
     }
     var pendingOnly = false
     var dupOnly = false
@@ -234,6 +229,11 @@ final class LibraryModel {
     func loadPrefs(_ db: LibraryDatabase) async {
         var old: [String: Data] = [:]
         for k in Self.prefKeys { if let d = UserDefaults.standard.data(forKey: k) { old[k] = d } }
+        // PrefStore ja carregado pelo SharedDatabase.attach
+        sortMode = PrefStore.shared.get("itemSort", as: String.self)
+            .flatMap(LibraryDatabase.ItemSort.init) ?? .title
+        purchaseSort = PrefStore.shared.get("purchaseSort", as: String.self)
+            .flatMap(LibraryDatabase.PurchaseSort.init) ?? .recent
         do {
             if !old.isEmpty {
                 try await db.adoptPrefs(old)

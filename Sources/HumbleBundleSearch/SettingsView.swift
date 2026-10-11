@@ -3,9 +3,8 @@ import AppKit
 import LibraryCore
 
 struct SettingsView: View {
-    @AppStorage("appearance") var appearance = 0
-    @AppStorage("appTheme") var appTheme = AppTheme.padrao.rawValue
-    @AppStorage("localFolder") var localFolder = ""
+    @Pref("appearance") var appearance = 0
+    @Pref("appTheme") var appTheme = AppTheme.padrao.rawValue
     var onLinkAll: (() async -> Void)?
     /// Avisa o model que uma sessão nova foi salva — o banner
     /// "Sem sessão" some na hora em vez de esperar o próximo sync.
@@ -18,12 +17,12 @@ struct SettingsView: View {
     @State private var folders: [String] = []
     @State private var cookie = ""
     @State private var saved = false
-    @State private var agentOn = SyncAgent.installed
+    @State private var agentOn = AgentStatus.shared.on
     // mesmas chaves de AutomationPrefs (LibraryCore) — padrao true =
     // comportamento historico enquanto o usuario nao mexe
-    @AppStorage("auto.readSafariSession") private var readSafari = true
-    @AppStorage("auto.fetchCoversOnDisplay") private var coversOnDisplay = true
-    @AppStorage("auto.enrichSurvivesQuit") private var enrichSurvives = true
+    @Pref("auto.readSafariSession") private var readSafari = true
+    @Pref("auto.fetchCoversOnDisplay") private var coversOnDisplay = true
+    @Pref("auto.enrichSurvivesQuit") private var enrichSurvives = true
     @State private var agentError: String?
     @State private var gbKey = ""
     @State private var gbKeySaved = false
@@ -125,9 +124,11 @@ struct SettingsView: View {
                             else { try SyncAgent.uninstall() }
                             agentError = nil
                         } catch {
-                            agentOn = SyncAgent.installed
                             agentError = error.localizedDescription
                         }
+                        AgentStatus.shared.refresh()
+                        // so corrige se divergiu: setar igual nao dispara onChange
+                        if agentOn != AgentStatus.shared.on { agentOn = AgentStatus.shared.on }
                     }
                 if let agentError {
                     Text(agentError).font(uiStyle(.caption)).foregroundStyle(.red)
@@ -243,7 +244,6 @@ struct SettingsView: View {
         .onAppear {
             cookie = Keychain.get(account: "humble_session") ?? ""
             gbKey = Keychain.get(account: "google_books_key") ?? ""
-            SearchFolders.seedLegacy(localFolder)
             backupList = backups?() ?? []
             folders = SearchFolders.all
         }

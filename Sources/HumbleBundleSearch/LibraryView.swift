@@ -92,13 +92,13 @@ struct LibraryView: View {
     @State private var showAddBook = false
     @State private var deleteConfirm: PurchaseRow?
     // 0 = padrão atual; ±1/±2 = um passo de Dynamic Type por vez
-    @AppStorage("uiFontSize") private var fontStep = 0
-    @AppStorage("appTheme") private var appTheme = AppTheme.padrao.rawValue
+    @Pref("uiFontSize") private var fontStep = 0
+    @Pref("appTheme") private var appTheme = AppTheme.padrao.rawValue
     // fração persistida da janela/área (0 = ideal de fábrica). Fração
     // e não pixel: largura absoluta salva num monitor não cabe em
     // outro — a proporção escala com a janela
-    @AppStorage("colSidebarFrac") private var colSidebarFrac = 0.0
-    @AppStorage("colMiddleFrac") private var colMiddleFrac = 0.0
+    @Pref("colSidebarFrac") private var colSidebarFrac = 0.0
+    @Pref("colMiddleFrac") private var colMiddleFrac = 0.0
     // nonce de reset — os probes reaplicam a posicao quando muda,
     // sem remontar o split (remount via .id deixava a coluna zumbi)
     @State private var colResetID = 0
@@ -118,7 +118,7 @@ struct LibraryView: View {
     @State private var colArmed = false
 
     var body: some View {
-        // leitura obrigatoria: @AppStorage so re-renderiza quem LE o valor
+        // leitura obrigatoria: @Pref so re-renderiza quem LE o valor
         // no body. Assim a fonte escala SEM .id() — que destruia @State
         // (texto digitado nos sheets de edicao sumia ao trocar a fonte)
         let _ = fontStep
@@ -391,7 +391,7 @@ struct LibraryView: View {
             Text(model.alertMessage ?? "")
         }
         // fontes escaladas via uiScale() sao lidas em body-eval — o
-        // @AppStorage(fontStep) ja re-renderiza a arvore INTEIRA sem
+        // @Pref(fontStep) ja re-renderiza a arvore INTEIRA sem
         // remontar. .id(fontStep) aqui destruia @State (texto digitado
         // nos sheets de edicao sumia ao trocar a fonte)
         .onPreferenceChange(ColWidthKey.self) { widths in

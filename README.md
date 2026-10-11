@@ -107,6 +107,11 @@ swift run HumbleBundleSearch --shot    # PNGs da UI em /tmp/hbs-shots
 ./Scripts/install_sync_agent.sh    # log em ~/Library/Logs/HumbleBundleSearch-sync.log
 ```
 
+Ou o interruptor em Ajustes. "Ligado" lá e no rodapé "Automático" quer dizer
+carregado no launchd (`launchctl print`), não só o plist existir: serviço
+desativado (Itens de Login do macOS) aparece desligado; ligar de novo o
+reativa (`launchctl enable`).
+
 ## CSV de outras lojas
 
 Header obrigatório: `title`. Opcionais: `store, bundle, date, total,
@@ -155,7 +160,9 @@ Banco: `~/Library/Application Support/HumbleBundleSearch/library.sqlite` —
 respostas cruas das fontes (`source_records`), buscas sem resultado com
 espera crescente (`lookups`), bloqueios de host (`host_blocks`) e cada
 execução de enriquecimento com fase e resultado (`job_runs`), as opções do
-app — pesquisa atual e salvas, download, organização (`app_prefs`) — e cada
+app — pesquisa atual e salvas, download, organização, tema, aparência,
+fonte, larguras de coluna, ordenação, pastas de arquivos e automação
+(`app_prefs`; nada em UserDefaults, o que havia lá é adotado uma vez) — e cada
 arquivo movido pela organização (`file_moves`, para desfazer) e **de qual
 fonte veio cada campo** (`field_sources`: editora, ano, ISBN, autor, sinopse,
 capa… — registrado por triggers do próprio banco; quem grava declara a fonte,

@@ -50,8 +50,8 @@ enum AppTheme: String, CaseIterable, Identifiable {
 
     /// Tema ativo — persistido em `appTheme` (Ajustes).
     static var current: AppTheme {
-        AppTheme(rawValue: UserDefaults.standard
-                    .string(forKey: "appTheme") ?? "") ?? .padrao
+        AppTheme(rawValue: PrefStore.shared
+                    .get("appTheme", as: String.self) ?? "") ?? .padrao
     }
 }
 
@@ -69,16 +69,16 @@ extension Color {
 /// Nativo apenas — fonte rounded do sistema, gradientes e materials;
 /// um pacote de UI não acrescentaria nada que isso não cubra.
 enum Palette {
-    /// Lido a cada eval de view — a raiz observa @AppStorage("appTheme"),
+    /// Lido a cada eval de view — a raiz observa @Pref("appTheme"),
     /// então trocar o tema re-renderiza a árvore inteira com a cor nova.
     static var accent: Color { AppTheme.current.accent }
 }
 
 /// Fator de escala da UI (menus "…"): ±15% por passo, persistido em
-/// `uiFontSize`. Lido em body-eval — a raiz segura @AppStorage da mesma
+/// `uiFontSize`. Lido em body-eval — a raiz segura @Pref da mesma
 /// chave, então toda a árvore re-renderiza quando o passo muda.
 func uiScale() -> Double {
-    pow(1.15, Double(UserDefaults.standard.integer(forKey: "uiFontSize")))
+    pow(1.15, Double(PrefStore.shared.get("uiFontSize", as: Int.self) ?? 0))
 }
 
 /// Tamanho base de cada TextStyle no macOS (NSFont.preferredFont).
@@ -151,7 +151,7 @@ struct BookBadge: View {
 /// Itens "Aumentar / Diminuir / Tamanho padrão" — encaixe nos menus "…"
 /// dos cards e no menu Filtros.
 struct FontSizeMenuItems: View {
-    @AppStorage("uiFontSize") var step = 0
+    @Pref("uiFontSize") var step = 0
     var body: some View {
         Button("Aumentar fonte") { step = min(2, step + 1) }
             .disabled(step >= 2)

@@ -5,11 +5,10 @@ import LibraryCore
 /// principal. Escondido em Ajustes nao bastava — automacao invisivel e
 /// indistinguivel de backdoor. Cada linha abre Ajustes para desligar.
 struct AutomationFooter: View {
-    @AppStorage("auto.readSafariSession") private var readSafari = true
-    @AppStorage("auto.fetchCoversOnDisplay") private var coversOnDisplay = true
-    @AppStorage("auto.enrichSurvivesQuit") private var enrichSurvives = true
-    /// Arquivo do launchd — relido a cada render (fileExists e barato).
-    private var agentOn: Bool { SyncAgent.installed }
+    @Pref("auto.readSafariSession") private var readSafari = true
+    @Pref("auto.fetchCoversOnDisplay") private var coversOnDisplay = true
+    @Pref("auto.enrichSurvivesQuit") private var enrichSurvives = true
+    private var agentOn: Bool { AgentStatus.shared.on }
 
     private var active: [(icon: String, text: String)] {
         var a: [(String, String)] = []
@@ -42,5 +41,9 @@ struct AutomationFooter: View {
         }
         .buttonStyle(.plain)
         .help("O que o app faz sozinho — clique para ligar/desligar em Ajustes")
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSApplication.didBecomeActiveNotification)) { _ in
+            AgentStatus.shared.refresh()
+        }
     }
 }
