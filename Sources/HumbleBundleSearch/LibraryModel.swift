@@ -359,7 +359,9 @@ final class LibraryModel {
             // copias diarias e pre-migracao: todas restauraveis
             .filter { $0.pathExtension == "sqlite"
                       && ($0.lastPathComponent.hasPrefix("library-")
-                          || $0.lastPathComponent.hasPrefix("pre-migracao-")) }
+                          || $0.lastPathComponent.hasPrefix("pre-migracao-")
+                          // estado de antes de cada restauracao: tambem volta
+                          || $0.lastPathComponent.hasPrefix("antes-de-restaurar-")) }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
@@ -376,8 +378,12 @@ final class LibraryModel {
         }
         defer { close(lockFd) }
         do {
+            // uma por restauracao (nome unico): restaurar A e depois B nao
+            // apaga o estado ORIGINAL de antes de A
+            let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)
+                .dateTimeSeparator(.standard).timeSeparator(.omitted))
             let undo = LibraryDatabase.backupDir(for: path)
-                .appendingPathComponent("antes-de-restaurar.sqlite")
+                .appendingPathComponent("antes-de-restaurar-\(stamp).sqlite")
             try await db.snapshot(to: undo)
             try await db.restore(from: url)
             Log.write("backup", "restaurado de \(url.lastPathComponent)")
@@ -387,7 +393,7 @@ final class LibraryModel {
             await load()
             alertTitle = "Cópia restaurada"
             alertMessage = "Biblioteca voltou a \(url.lastPathComponent). "
-                + "O estado anterior ficou em antes-de-restaurar.sqlite."
+                + "O estado anterior ficou em \(undo.lastPathComponent) (aparece na lista de cópias)."
         } catch {
             alertTitle = "Falha ao restaurar"
             alertMessage = error.localizedDescription
@@ -697,18 +703,26 @@ final class LibraryModel {
     /// pode fechar que o filho continua commitando por item, e o
     /// Cancelar mata o pid de verdade. Se ja ha um enrich vivo (desta
     /// sessao ou orfao de uma anterior), apenas adota o monitoramento.
-    func enrich() {
+    /// `items`: lote escolhido (pendentes/selecionados) — tambem no
+    /// processo separado, dentro do guarda (`--enrich-items`).
+    func enrich(items: [Int64]? = nil) {
         guard db != nil, enrichTask == nil, !enrichRunning,
               !enrichChildRunning else { return }
         if let st = EnrichJob.read(), EnrichJob.alive(st.pid) {
             startEnrichMonitor()
             return
         }
+        if let items, items.isEmpty {
+            alertTitle = "Enriquecimento"
+            alertMessage = "Nenhum item pendente no momento."
+            return
+        }
         EnrichJob.clear() // status de processo morto
         guard let exe = Bundle.main.executableURL else { return }
         let p = Process()
         p.executableURL = exe
-        p.arguments = ["--enrich"]
+        p.arguments = items.map { ["--enrich-items", $0.map(String.init).joined(separator: ",")] }
+            ?? ["--enrich"]
         // stdout/stderr do filho vao pro mesmo log circular do app —
         // o resumo (matched/failed/covers) fica la quando o job acaba
         var logFH: FileHandle?
@@ -924,8 +938,20 @@ final class LibraryModel {
             do {
                 // livro por inteiro: edição, sinopse por ISBN, autor,
                 // página da editora, capa — e o que mudou, com a fonte
-                let changed = try await db?.enrichBook(id) ?? []
-                _ = await db?.prefetchCovers()
+                guard let db else { return nil }
+                // dentro do guarda, como os lotes: se piorar algo deste livro,
+                // so o que este enriquecimento gravou volta
+                let dir = db.path.map(LibraryDatabase.backupDir(for:))
+                    ?? FileManager.default.temporaryDirectory
+                let (out, damage) = try await db.guarded(snapshotDir: dir) {
+                    try await db.enrichBook(id) ?? []
+                }
+                guard let changed = out else {
+                    alertTitle = "Enriquecimento desfeito"
+                    alertMessage = "As fontes trariam dados piores (\(damage.summary)); nada foi alterado."
+                    return nil
+                }
+                _ = await db.prefetchCovers()
                 await load()
                 if !changed.isEmpty {
                     alertTitle = "Enriquecimento"
@@ -969,60 +995,17 @@ final class LibraryModel {
 
     /// Enriquece a fila inteira de pendentes (sem edição, esqueléticas
     /// ou sem sinopse).
+    /// No processo separado, dentro do guarda (como a rodada diaria).
     func enrichPending() {
-        startEnrich {
-            let ids = await self.read("livros pendentes") { try await self.db?.pendingItemIds() } ?? []
-            await self.enrichItems(Set(ids))
+        Task {
+            let ids = await read("livros pendentes") { try await self.db?.pendingItemIds() } ?? []
+            enrich(items: ids)
         }
     }
 
-    /// Re-enriquece os itens selecionados — mesmo guard do enrichPending.
+    /// Re-enriquece os itens selecionados — processo separado e guarda.
     func enrichSelected(_ ids: Set<Int64>) {
-        startEnrich { await self.enrichItems(ids) }
-    }
-
-    /// Re-enriquece os itens selecionados que ainda são pendentes.
-    /// FTS e capas são refeitos uma vez no fim — não a cada item.
-    func enrichItems(_ ids: Set<Int64>) async {
-        // fila vazia não é "sem resultado" — a pendência pode ter sido
-        // resolvida entre a contagem e o clique
-        guard !ids.isEmpty else {
-            alertTitle = "Enriquecimento"
-            alertMessage = "Nenhum item pendente no momento."
-            return
-        }
-        await withBusy("enrich") {
-            var ok = 0, n = 0, errs = 0
-            for id in ids.sorted() {
-                if Task.isCancelled { break }
-                n += 1
-                enrichProgress = "Enriquecendo \(n)/\(ids.count)…"
-                switch try? await db?.enrichItemCore(id) {
-                case true: ok += 1
-                case nil: errs += 1 // erro real — o try? nao pode virar "sem match"
-                default: break
-                }
-                // educado com a API — o try? é intencional: dormir numa
-                // task cancelada só acelera a saída do loop
-                try? await Task.sleep(for: .milliseconds(300))
-            }
-            enrichProgress = nil
-            // mesmo cancelado: itens ja gravados PRECISAM entrar no FTS e
-            // na lista — o que se pula e so o prefetch de capas (rede)
-            do { try await db?.rebuildFTS() }
-            catch { Log.write("ui", "reindexar busca falhou: \(error)") }
-            if !Task.isCancelled { _ = await db?.prefetchCovers() }
-            await load()
-            alertTitle = "Enriquecimento"
-            if Task.isCancelled {
-                alertMessage = "Cancelado — \(ok)/\(n) itens atualizados antes de parar."
-            } else {
-                alertMessage = ok == 0 && errs == 0
-                    ? "Sem resultados — as fontes externas não indexaram estes títulos."
-                    : "Enriquecimento: \(ok)/\(n) atualizados"
-                      + (errs > 0 ? " (\(errs) erros — retentar depois)" : ".")
-            }
-        }
+        enrich(items: ids.sorted())
     }
 
     func setCover(_ editionId: Int64, imageData: Data) async {

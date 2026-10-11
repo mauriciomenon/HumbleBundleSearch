@@ -17,6 +17,37 @@ private final class ExitBox: @unchecked Sendable {
 /// Corpo compartilhado do enrich em processo separado: flock + status
 /// file + resumo final em `enrich-result.json` (o app mostra num box).
 /// `false` = ja existe enrich rodando (lock ocupado).
+/// Lote escolhido no app (pendentes/selecionados): o livro inteiro de cada
+/// um, no processo separado e DENTRO do guarda — antes rodava no app sem
+/// conferencia nenhuma (o caminho do incidente dos 96 ISBNs).
+private func runEnrichItemsJob(_ db: LibraryDatabase, _ ids: [Int64]) async throws -> Bool {
+    guard let lockFd = EnrichJob.acquireLock() else { return false }
+    defer { close(lockFd); EnrichJob.clear() }
+    let dir = db.path.map(LibraryDatabase.backupDir(for:))
+        ?? FileManager.default.temporaryDirectory
+    do { try await db.dailyBackup(dir: dir) } catch {
+        Log.write("backup", "copia diaria (lote) falhou: \(error)")
+    }
+    let (out, damage) = try await db.guarded(snapshotDir: dir) { () async throws -> Int in
+        var changed = 0
+        for (n, id) in ids.enumerated() {
+            if Task.isCancelled { break }
+            EnrichJob.update("Enriquecendo \(n + 1)/\(ids.count)…")
+            do {
+                if let c = try await db.enrichBook(id), !c.isEmpty { changed += 1 }
+            } catch is CancellationError { break } catch {
+                Log.write("enrich", "livro \(id): \(error)")
+            }
+        }
+        return changed
+    }
+    let summary = out.map { "\($0)/\(ids.count) livros com dado novo" }
+        ?? ("DESFEITO pela proteção: o lote teria piorado dados (\(damage.summary)).")
+    print("enrich-items: " + summary)
+    EnrichJob.finish(summary)
+    return true
+}
+
 private func runEnrichJob(_ db: LibraryDatabase) async throws -> Bool {
     guard let lockFd = EnrichJob.acquireLock() else { return false }
     defer { close(lockFd); EnrichJob.clear() }
@@ -208,12 +239,20 @@ struct HumbleBundleSearchApp: App {
             }
         }
         if CommandLine.arguments.contains("--repair") {
+            // so lista; desliga de verdade apenas com --apply (e dentro do guarda)
+            let apply = CommandLine.arguments.contains("--apply")
             runCLI("repair") { db, _ in
-                let bad = try await db.quarantineMismatchedEditions()
+                let dir = db.path.map(LibraryDatabase.backupDir(for:))
+                    ?? FileManager.default.temporaryDirectory
+                let bad = apply
+                    ? (try await db.guarded(snapshotDir: dir) {
+                        try await db.quarantineMismatchedEditions(apply: true) }).result ?? []
+                    : try await db.quarantineMismatchedEditions()
                 for b in bad {
                     print("repair: '\(b.item.prefix(60))' <- era '\(b.work.prefix(60))'")
                 }
-                print("repair: \(bad.count) itens devolvidos pra fila")
+                print(apply ? "repair: \(bad.count) itens devolvidos pra fila"
+                            : "repair: \(bad.count) suspeitos (nada alterado; --repair --apply para desligar)")
             }
         }
         if CommandLine.arguments.contains("--enrich") {
@@ -222,6 +261,16 @@ struct HumbleBundleSearchApp: App {
                 // --daily + CLI manual disputam o mesmo lock)
                 if try await !runEnrichJob(db) {
                     print("enrich: já há um enriquecimento em andamento")
+                    box.code = 2
+                }
+            }
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--enrich-items"),
+           CommandLine.arguments.indices.contains(i + 1) {
+            let ids = CommandLine.arguments[i + 1].split(separator: ",").compactMap { Int64($0) }
+            runCLI("enrich-items") { db, box in
+                if try await !runEnrichItemsJob(db, ids) {
+                    print("enrich-items: já há um enriquecimento em andamento")
                     box.code = 2
                 }
             }

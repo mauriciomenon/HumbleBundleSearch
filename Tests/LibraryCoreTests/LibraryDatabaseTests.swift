@@ -1407,12 +1407,19 @@ import GRDB
     try await lib.apply(dg, to: good)
     try await lib.apply(db, to: bad)
 
-    let bad2 = try await lib.quarantineMismatchedEditions()
+    // so lista: nada muda
+    #expect(try await lib.quarantineMismatchedEditions().count == 1)
+    #expect(try await lib.pendingItemIds().contains(bad.id!) == false)
+    let bad2 = try await lib.quarantineMismatchedEditions(apply: true)
     #expect(bad2.count == 1)
     #expect(bad2[0].id == bad.id)
     // item errado volta pra fila; o certo fica
     let pend = try await lib.pendingItemIds()
     #expect(pend.contains(bad.id!) && !pend.contains(good.id!))
+    // obra renomeada A MAO deixa de casar com o nome da loja: nao e erro
+    let wid = try #require(try await lib.editionInfo(itemId: good.id!)?.workId)
+    try await lib.updateWork(wid, title: "Pensando em Java", authors: [])
+    #expect(try await lib.quarantineMismatchedEditions().isEmpty)
     #expect(try await lib.editionInfo(itemId: good.id!) != nil)
 }
 

@@ -620,7 +620,11 @@ public actor LibraryDatabase {
     /// relatório. Curadoria manual (`updateWork`) que renomeou a obra também
     /// falha no match — o chamador deve revisar a lista antes de agir.
     @discardableResult
-    public func quarantineMismatchedEditions() throws -> [(id: Int64, item: String, work: String)] {
+    /// `apply: false` (padrao) so LISTA: antes desligava direto e a lista
+    /// vinha depois. Obra com titulo/edicao editados a mao (proveniencia
+    /// manual) nunca entra — renomear a obra nao e erro de casamento.
+    public func quarantineMismatchedEditions(apply: Bool = false) throws
+        -> [(id: Int64, item: String, work: String)] {
         struct Row: Decodable, FetchableRecord {
             static let databaseColumnDecodingStrategy =
                 DatabaseColumnDecodingStrategy.convertFromSnakeCase
@@ -633,10 +637,14 @@ public actor LibraryDatabase {
                 JOIN editions e ON e.id = i.edition_id
                 JOIN works w ON w.id = e.work_id
                 WHERE json_extract(COALESCE(e.extras,'{}'),'$.skeleton') IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM field_sources fs
+                                  WHERE fs.source LIKE '%manual%'
+                                    AND ((fs.subject = 'work' AND fs.subject_id = w.id)
+                                      OR (fs.subject = 'edition' AND fs.subject_id = e.id)))
                 """)
         }
         let bad = rows.filter { !Self.titleMatches($0.remoteName, $0.workTitle) }
-        guard !bad.isEmpty else { return [] }
+        guard !bad.isEmpty, apply else { return bad.map { ($0.id, $0.remoteName, $0.workTitle) } }
         try db.write { d in
             for r in bad {
                 try d.execute(sql: "UPDATE items SET edition_id = NULL WHERE id = ?",
