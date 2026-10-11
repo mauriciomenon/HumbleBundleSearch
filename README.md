@@ -33,8 +33,8 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   "Voltar" para a mesma altura da tela
 - **Pesquisa avançada** (barra lateral): condições campo/operador/valor —
   contém, não contém, igual, diferente, começa/termina, regex, vazio,
-  maior/menor — por E ou OU, diferenciando maiúsculas/acentos por
-  condição. A consulta fica salva entre aberturas; menu **Salvas** guarda
+  maior/menor — em grupos aninhados, cada um com sua lógica (E, OU,
+  NÃO E, NÃO OU), diferenciando maiúsculas/acentos por condição. A consulta fica salva entre aberturas; menu **Salvas** guarda
   pesquisas com nome. As mesmas condições valem no **Filtrar** da lista de
   livros ("Condições avançadas…", chip removível)
 - **Baixar livros** (janela própria: botão na barra de ferramentas ou
@@ -46,7 +46,10 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   baixa apenas os livros marcados; rodar de novo baixa só o que falta.
   **Organizar**: nome por padrão (`{titulo} - {autor} ({ano})`, tokens de
   metadados), uma pasta por editora, editoras que mantêm o nome original,
-  prévia em árvore (pasta → arquivos) com nome editável antes de aplicar
+  só renomeia com metadado confiável (edição com ISBN, título batendo com
+  o da Humble, todo campo do padrão preenchido) — o resto mantém o nome
+  original do download (`downloads.original_name`), com o motivo na
+  prévia em árvore (pasta → arquivos; nome editável nos confiáveis)
   e **desfazer** (tabela `file_moves`)
 - **"Devo comprar?"**: cole o link de um bundle (ou os títulos) e veja o que
   você já tem, edições que possui, títulos parecidos e assuntos próximos
