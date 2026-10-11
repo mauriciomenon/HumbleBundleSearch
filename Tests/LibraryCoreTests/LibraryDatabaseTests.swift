@@ -2224,3 +2224,76 @@ import GRDB
         isbn13: "9781593278557", pages: nil, place: nil, kind: "digital", language: nil, extras: nil))
     #expect(try await lib.editionIdByISBN(isbn13: "9781593278557", isbn10: nil) == dig)
 }
+
+/// Revisao do guarda: (R1) ISBN mudado pelo app em livro que o enriquecimento
+/// nao tocou nao e dano; (R3) na desfeita, coluna mudada pelo app depois fica;
+/// (R6) linha criada pelo enriquecimento e usada pelo app nao e apagada.
+@Test func guardKeepsAppEditsOnSameRows() async throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-guard3-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let path = dir.appendingPathComponent("lib.sqlite").path
+    let lib = try LibraryDatabase(path: path)
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var built: [Int64] = []
+    for (n, isbn) in [("Book A", "9781593278557"), ("Book B", "9781492077213"), ("Book C", "9781617294136")] {
+        var it = Item(purchaseId: p, remoteName: n, machineName: n)
+        it.id = try await lib.upsertItem(it)
+        var d = EditionDraft(); d.title = n; d.isbn13 = isbn; d.publisher = "Packt"
+        try await lib.apply(d, to: it)
+        built.append(it.id!)
+    }
+    let ids = built
+    let app = try DatabaseQueue(path: path)
+    let eA = try #require(try await lib.editionInfo(itemId: ids[0])?.id)
+    let eB = try #require(try await lib.editionInfo(itemId: ids[1])?.id)
+
+    // R1: enriquecimento so acrescenta em A; app troca o ISBN de B
+    let ok = try await lib.guarded(snapshotDir: dir) {
+        try await lib.db.write { try $0.execute(sql: "UPDATE editions SET pages=10 WHERE id=?", arguments: [eA]) }
+        try await app.write { try $0.execute(sql: "UPDATE editions SET isbn13=? WHERE id=?",
+                                              arguments: ["9780134685991", eB]) }
+        return 1
+    }
+    #expect(ok.damage.isClean, "\(ok.damage.summary)")
+    #expect(try await lib.editionInfo(itemId: ids[0])?.pages == 10)
+
+    // R3 + R6: enriquecimento apaga o ISBN de A e cria uma edicao nova;
+    // o app muda a editora de A e liga o item C a edicao nova
+    let bad = try await lib.guarded(snapshotDir: dir) {
+        let wA = try #require(try await lib.db.read { try Int64.fetchOne($0, sql: "SELECT work_id FROM editions WHERE id=?", arguments: [eA]) })
+        let newE = try await lib.db.write { d -> Int64 in
+            try d.execute(sql: "UPDATE editions SET isbn13=NULL, isbn10=NULL WHERE id=?", arguments: [eA])
+            try d.execute(sql: "INSERT INTO editions(work_id, kind) VALUES(?, ?)", arguments: [wA, "digital"])
+            return d.lastInsertedRowID
+        }
+        try await app.write { d in
+            try d.execute(sql: "UPDATE editions SET publisher=? WHERE id=?", arguments: ["Do app", eA])
+            try d.execute(sql: "UPDATE items SET edition_id=? WHERE id=?", arguments: [newE, ids[2]])
+        }
+        return 2
+    }
+    #expect(!bad.damage.isClean)
+    let a = try #require(try await lib.editionInfo(itemId: ids[0]))
+    #expect(a.isbn13 == "9781593278557", "ISBN do enriquecimento desfeito")
+    #expect(a.publisher == "Do app", "editora mudada pelo app depois fica")
+    #expect(try await lib.editionInfo(itemId: ids[2]) != nil, "edicao em uso pelo app nao e apagada")
+}
+
+/// Idem quando o livro da outra obra e IMPRESSO (cadastrado a mao).
+@Test func skeletonIgnoresURLISBNOfAnotherWorksPrintBook() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    let w = try await lib.upsertWork(title: "The Docker Workshop", subtitle: nil, language: nil, description: nil)
+    let printE = try await lib.insertEdition(Edition(workId: w, publisher: nil, pubDate: nil, isbn10: nil,
+        isbn13: "9781838983444", pages: nil, place: nil, kind: "print", language: nil, extras: nil))
+    let azure = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Microsoft Azure Fundamentals",
+        machineName: "az", extras: #"{"url":"https://www.packtpub.com/product/x/9781838983444","payee":"Packt"}"#))
+    _ = try await lib.createSkeletalEditions()
+    let a = try #require(try await lib.editionInfo(itemId: azure))
+    #expect(a.id != printE)
+    #expect(a.isbn13 == nil)
+}

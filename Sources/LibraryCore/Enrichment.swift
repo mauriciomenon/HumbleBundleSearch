@@ -1195,8 +1195,15 @@ extension LibraryDatabase {
                 // livro). Ja sendo de edicao de OUTRA obra, esta contradito:
                 // sem ele, o item nao e ligado ao livro errado e segue
                 // pendente pro enriquecimento, que confere titulo
-                if let i = isbn, let other = try editionIdByISBN(isbn13: i, isbn10: nil),
-                   try workIdOfEdition(other) != workId {
+                // qualquer edicao, impressa inclusive: editionId (abaixo) casa
+                // ISBN sem olhar o tipo
+                if let i = isbn, try db.read({ d in
+                    try Bool.fetchOne(d, sql: """
+                        SELECT EXISTS(SELECT 1 FROM editions
+                                      WHERE ((isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?))
+                                        AND work_id <> ?)
+                        """, arguments: [i, i, workId]) ?? false
+                }) {
                     Log.write("enrich", "ISBN \(i) da URL de \"\(first.remoteName)\" é de outra obra — ignorado")
                     isbn = nil
                 }
@@ -1730,10 +1737,6 @@ extension LibraryDatabase {
                 LIMIT 1
                 """, arguments: [isbn13, isbn10, isbn10, isbn13])
         }
-    }
-
-    func workIdOfEdition(_ id: Int64) throws -> Int64? {
-        try db.read { try Int64.fetchOne($0, sql: "SELECT work_id FROM editions WHERE id=?", arguments: [id]) }
     }
 
     /// Move os items de uma edição duplicada pra canônica e apaga a dup.

@@ -100,9 +100,15 @@ extension LibraryDatabase {
                           WHERE e.work_id IN (SELECT rid FROM wk);
                     """)
             }
-            // filtro por item do snapshot (alias ia em todas as consultas)
-            let scope = onlyTouched ? " AND ia.id IN (SELECT id FROM temp.touched_items)" : ""
-            func n(_ sql: String) throws -> Int { try Int.fetchOne(d, sql: sql + scope) ?? 0 }
+            // escopo na PROPRIA tabela base (alias ia): anexado ao WHERE, o
+            // AND ligava so ao ultimo ramo de um OR e o filtro sumia
+            let snapItems = onlyTouched
+                ? "(SELECT * FROM snap.items WHERE id IN (SELECT id FROM temp.touched_items))"
+                : "snap.items"
+            func n(_ sql: String) throws -> Int {
+                try Int.fetchOne(d, sql: sql.replacingOccurrences(of: "FROM snap.items ia",
+                                                                  with: "FROM \(snapItems) ia")) ?? 0
+            }
             var r = Damage()
             r.isbnChanged = try n("""
                 SELECT count(*) FROM snap.items ia
@@ -151,12 +157,12 @@ extension LibraryDatabase {
                 """)
             if !r.isClean {
                 r.examples = try String.fetchAll(d, sql: """
-                    SELECT ia.remote_name FROM snap.items ia
+                    SELECT ia.remote_name FROM \(snapItems) ia
                     JOIN snap.editions ea ON ea.id = ia.edition_id
                     JOIN main.items ib ON ib.id = ia.id
                     LEFT JOIN main.editions eb ON eb.id = ib.edition_id
-                    WHERE ((\(isbnA) <> '' AND \(isbnB) <> \(isbnA))
-                       OR ib.edition_id IS NULL)\(scope)
+                    WHERE (\(isbnA) <> '' AND \(isbnB) <> \(isbnA))
+                       OR ib.edition_id IS NULL
                     LIMIT 5
                     """)
             }
@@ -182,26 +188,62 @@ extension LibraryDatabase {
         let snap = snapshotDir.appendingPathComponent("pre-enrich.sqlite")
         try snapshot(to: snap)
         try startUndoLog()
+        var keepSnapshot = false
         defer {
             do { try stopUndoLog() } catch {
                 Log.write("guard", "remover undo log falhou: \(error)")
             }
-            for side in ["", "-wal", "-shm"] {
-                try? FileManager.default.removeItem(atPath: snap.path + side)
+            if !keepSnapshot {
+                for side in ["", "-wal", "-shm"] {
+                    try? FileManager.default.removeItem(atPath: snap.path + side)
+                }
             }
         }
         let outcome: Result<T, Error>
         do { outcome = .success(try await work()) } catch { outcome = .failure(error) }
-        let dmg = try damage(since: snap, onlyTouched: true)
-        if !dmg.isClean {
-            let n = try revertUndoLog()
-            try rebuildFTS()
-            Log.write("guard", "enriquecimento DESFEITO (\(n) mudanças dele) — \(dmg.summary); ex.: "
-                      + dmg.examples.joined(separator: " | "))
+        let dmg: Damage
+        do {
+            let (d, reverted) = try checkAndRevert(snapshot: snap)
+            dmg = d
+            if !d.isClean {
+                try rebuildFTS()
+                Log.write("guard", "enriquecimento DESFEITO (\(reverted.undone) mudanças dele"
+                          + (reverted.kept.isEmpty ? "" : "; mantidas por conflito: \(reverted.kept.count)")
+                          + ") — \(d.summary); ex.: " + d.examples.joined(separator: " | "))
+            }
+        } catch {
+            // a conferencia falhou (ex.: banco ocupado): nada foi conferido,
+            // entao a copia de antes fica — e a unica volta possivel
+            keepSnapshot = true
+            let kept = snap.deletingLastPathComponent().appendingPathComponent(
+                "pre-enrich-NAO-CONFERIDO-\(Int(Date().timeIntervalSince1970)).sqlite")
+            try? FileManager.default.moveItem(at: snap, to: kept)
+            var workErr = ""
+            if case .failure(let e) = outcome { workErr = "; o enriquecimento tinha falhado: \(e)" }
+            Log.write("guard", "CONFERENCIA FALHOU (\(error)); copia de antes guardada em \(kept.path)"
+                      + workErr)
+            throw error
         }
         switch outcome {
         case .success(let out): return (dmg.isClean ? out : nil, dmg)
         case .failure(let e): throw e
+        }
+    }
+
+    /// Dano e desfeita na MESMA transacao (IMMEDIATE): o app nao grava
+    /// entre medir e desfazer.
+    func checkAndRevert(snapshot: URL) throws -> (Damage, (undone: Int, kept: [String])) {
+        try db.writeWithoutTransaction { d in
+            try d.execute(sql: "ATTACH DATABASE ? AS snap", arguments: [snapshot.path])
+            defer { try? d.execute(sql: "DETACH DATABASE snap") }
+            var dmg = Damage()
+            var rev: (undone: Int, kept: [String]) = (0, [])
+            try d.inTransaction(.immediate) {
+                dmg = try Self.damageQueries(d, onlyTouched: true)
+                if !dmg.isClean { rev = try Self.revertRows(d) }
+                return .commit
+            }
+            return (dmg, rev)
         }
     }
 
@@ -220,17 +262,23 @@ extension LibraryDatabase {
         try d.execute(sql: """
             CREATE TEMP TABLE IF NOT EXISTS undo_log(
                 seq INTEGER PRIMARY KEY, tbl TEXT NOT NULL, op TEXT NOT NULL,
-                rid INTEGER NOT NULL, old TEXT);
+                rid INTEGER NOT NULL, old TEXT, new TEXT);
             DELETE FROM temp.undo_log;
             """)
         for t in undoTables {
             let cols = try String.fetchAll(d, sql: "SELECT name FROM pragma_table_info(?)", arguments: [t])
-            let old = "json_object(" + cols.map { "'\($0)', OLD.\"\($0)\"" }.joined(separator: ", ") + ")"
+            func row(_ r: String) -> String {
+                "json_object(" + cols.map { "'\($0)', \(r).\"\($0)\"" }.joined(separator: ", ") + ")"
+            }
+            let old = row("OLD")
+            // NEW tambem: a volta so desfaz a coluna que ainda tem o valor que
+            // o enriquecimento gravou (o app pode ter mudado outra, ou a mesma)
             try d.execute(sql: """
                 CREATE TEMP TRIGGER undo_\(t)_i AFTER INSERT ON main.\(t) BEGIN
                     INSERT INTO temp.undo_log(tbl, op, rid) VALUES('\(t)', 'I', NEW.rowid); END;
                 CREATE TEMP TRIGGER undo_\(t)_u AFTER UPDATE ON main.\(t) BEGIN
-                    INSERT INTO temp.undo_log(tbl, op, rid, old) VALUES('\(t)', 'U', OLD.rowid, \(old)); END;
+                    INSERT INTO temp.undo_log(tbl, op, rid, old, new)
+                    VALUES('\(t)', 'U', OLD.rowid, \(old), \(row("NEW"))); END;
                 CREATE TEMP TRIGGER undo_\(t)_d AFTER DELETE ON main.\(t) BEGIN
                     INSERT INTO temp.undo_log(tbl, op, rid, old) VALUES('\(t)', 'D', OLD.rowid, \(old)); END;
                 """)
@@ -247,46 +295,86 @@ extension LibraryDatabase {
         try d.execute(sql: "DROP TABLE IF EXISTS temp.undo_log")
     }
 
-    /// Desfaz, do ultimo para o primeiro, so o que esta conexao gravou
-    /// desde installUndoLog. Uma transacao (tudo ou nada); FKs conferidas
-    /// no commit. Os triggers de proveniencia saem durante a volta — o
-    /// proprio log devolve as linhas antigas de field_sources.
+    /// Desfaz so o que esta conexao gravou (testes chamam direto).
     func revertUndoLog() throws -> Int {
-        try db.write { d in
-            try d.execute(sql: "PRAGMA defer_foreign_keys = ON")
-            let triggers = try String.fetchAll(d, sql: """
-                SELECT name FROM temp.sqlite_master
-                WHERE type='trigger' AND (name LIKE 'undo\\_%' ESCAPE '\\' OR name LIKE 'prov\\_%' ESCAPE '\\')
-                """)
-            for t in triggers { try d.execute(sql: "DROP TRIGGER temp.\"\(t)\"") }
-            var cols: [String: [String]] = [:]
-            let rows = try Row.fetchAll(d, sql: "SELECT tbl, op, rid, old FROM temp.undo_log ORDER BY seq DESC")
-            for r in rows {
-                let t: String = r["tbl"], rid: Int64 = r["rid"], old: String? = r["old"]
-                guard Self.undoTables.contains(t) else { continue }
-                if cols[t] == nil {
-                    cols[t] = try String.fetchAll(d, sql: "SELECT name FROM pragma_table_info(?)", arguments: [t])
-                }
-                let c = cols[t]!
-                let val = { (col: String) in "json_extract(:old, '$.\"\(col)\"')" }
-                switch r["op"] as String {
-                case "I":
-                    try d.execute(sql: "DELETE FROM main.\(t) WHERE rowid = ?", arguments: [rid])
-                case "U":
-                    try d.execute(sql: "UPDATE main.\(t) SET "
-                        + c.map { "\"\($0)\" = \(val($0))" }.joined(separator: ", ")
-                        + " WHERE rowid = :rid", arguments: ["old": old, "rid": rid])
-                default: // D
-                    try d.execute(sql: "INSERT INTO main.\(t)(rowid, "
-                        + c.map { "\"\($0)\"" }.joined(separator: ", ") + ") VALUES(:rid, "
-                        + c.map(val).joined(separator: ", ") + ")", arguments: ["old": old, "rid": rid])
-                }
+        try db.write { try Self.revertRows($0).undone }
+    }
+
+    /// Desfaz, do ultimo para o primeiro, o que esta conexao gravou desde
+    /// installUndoLog, sem tocar no que o app gravou no meio:
+    ///  - U: cada coluna volta so se ainda tem o valor que o enriquecimento
+    ///    gravou (coluna mudada pelo app depois fica como o app deixou);
+    ///  - I: a linha criada sai, a menos que algo de fora do log a use agora
+    ///    (o app ligou um item/capa a ela) — apagar levaria isso junto;
+    ///  - D: a linha volta, se o lugar (rowid/UNIQUE) estiver livre.
+    /// O que nao pode voltar vai em `kept` (e no log), em vez de abortar.
+    /// Triggers de proveniencia saem durante a volta — o proprio log
+    /// devolve as linhas antigas de field_sources.
+    static func revertRows(_ d: Database) throws -> (undone: Int, kept: [String]) {
+        try d.execute(sql: "PRAGMA defer_foreign_keys = ON")
+        let triggers = try String.fetchAll(d, sql: """
+            SELECT name FROM temp.sqlite_master
+            WHERE type='trigger' AND (name LIKE 'undo\\_%' ESCAPE '\\' OR name LIKE 'prov\\_%' ESCAPE '\\')
+            """)
+        for t in triggers { try d.execute(sql: "DROP TRIGGER temp.\"\(t)\"") }
+        // quem aponta pra cada tabela (filha, coluna, coluna-pai)
+        var refs: [String: [(child: String, col: String, parentCol: String)]] = [:]
+        for child in try String.fetchAll(d, sql: """
+            SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'
+            """) {
+            for fk in try Row.fetchAll(d, sql: "SELECT \"table\", \"from\", \"to\" FROM pragma_foreign_key_list(?)",
+                                       arguments: [child]) {
+                let parent: String = fk["table"]
+                refs[parent, default: []].append((child, fk["from"], (fk["to"] as String?) ?? "rowid"))
             }
-            try d.execute(sql: "DELETE FROM temp.undo_log")
-            try Self.installProvenanceTriggers(d)
-            try Self.installUndoLog(d)
-            return rows.count
         }
+        var cols: [String: [String]] = [:]
+        var undone = 0
+        var kept: [String] = []
+        let rows = try Row.fetchAll(d, sql: "SELECT tbl, op, rid, old, new FROM temp.undo_log ORDER BY seq DESC")
+        for r in rows {
+            let t: String = r["tbl"], rid: Int64 = r["rid"]
+            guard undoTables.contains(t) else { continue }
+            if cols[t] == nil {
+                cols[t] = try String.fetchAll(d, sql: "SELECT name FROM pragma_table_info(?)", arguments: [t])
+            }
+            let c = cols[t]!
+            let old = { (col: String) in "json_extract(:old, '$.\"\(col)\"')" }
+            let new = { (col: String) in "json_extract(:new, '$.\"\(col)\"')" }
+            switch r["op"] as String {
+            case "I":
+                // filhas do proprio enriquecimento ja sairam (ordem reversa);
+                // referencia que sobrou e de fora
+                var inUse = false
+                for ref in refs[t] ?? [] {
+                    let key = ref.parentCol == "rowid" ? "rowid" : "\"\(ref.parentCol)\""
+                    if try Bool.fetchOne(d, sql: """
+                        SELECT EXISTS(SELECT 1 FROM main.\(ref.child)
+                                      WHERE "\(ref.col)" = (SELECT \(key) FROM main.\(t) WHERE rowid = ?))
+                        """, arguments: [rid]) == true { inUse = true; break }
+                }
+                if inUse { kept.append("\(t) \(rid) (em uso)"); continue }
+                try d.execute(sql: "DELETE FROM main.\(t) WHERE rowid = ?", arguments: [rid])
+            case "U":
+                try d.execute(sql: "UPDATE main.\(t) SET "
+                    + c.map { "\"\($0)\" = CASE WHEN \"\($0)\" IS \(new($0)) THEN \(old($0)) ELSE \"\($0)\" END" }
+                        .joined(separator: ", ")
+                    + " WHERE rowid = :rid",
+                    arguments: ["old": r["old"] as String?, "new": r["new"] as String?, "rid": rid])
+            default: // D
+                try d.execute(sql: "INSERT OR IGNORE INTO main.\(t)(rowid, "
+                    + c.map { "\"\($0)\"" }.joined(separator: ", ") + ") VALUES(:rid, "
+                    + c.map(old).joined(separator: ", ") + ")",
+                    arguments: ["old": r["old"] as String?, "rid": rid])
+                if d.changesCount == 0 { kept.append("\(t) \(rid) (lugar ocupado)"); continue }
+            }
+            undone += 1
+        }
+        if !kept.isEmpty { Log.write("guard", "nao desfeitos: " + kept.prefix(20).joined(separator: ", ")) }
+        try d.execute(sql: "DELETE FROM temp.undo_log")
+        try installProvenanceTriggers(d)
+        try installUndoLog(d)
+        return (undone, kept)
     }
 
     /// Copia diaria em `dir` (library-AAAA-MM-DD.sqlite), uma por dia,
