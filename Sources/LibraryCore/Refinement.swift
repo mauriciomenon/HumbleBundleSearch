@@ -133,8 +133,17 @@ public enum Refinement {
     /// a fonte mais confiavel.
     public static func choose(_ f: Field, _ cands: [Candidate])
         -> (value: String, sources: [String], shownBy: String)? {
-        let cs = cands.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var cs = cands.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !cs.isEmpty else { return nil }
+        // "anterior (openlibrary)" e o valor antigo da MESMA fonte: com a
+        // resposta nova dela presente, nao vota de novo (OL contava 2 vezes)
+        let fresh = Set(cs.map { $0.source.lowercased() }.filter { !$0.hasPrefix("anterior (") })
+        cs = cs.filter { c in
+            let s = c.source.lowercased()
+            guard s.hasPrefix("anterior (") else { return true }
+            let inner = String(s.dropFirst("anterior (".count).dropLast())
+            return !fresh.contains { $0 == inner || $0.hasPrefix(inner) }
+        }
         if let manual = cs.filter({ weight($0.source) >= 100 }).last {
             return (manual.value, [manual.source], manual.source)
         }
@@ -314,6 +323,9 @@ extension LibraryDatabase {
                     same: (String) -> Bool) throws -> Bool {
             let cur = try String.fetchOne(d, sql: "SELECT \(col) FROM \(table) WHERE id = ?", arguments: [id])
             if let cur, same(cur) { return false }
+            // paginas dentro da margem do grupo: as fontes concordam, numero
+            // que ja esta fica (480 da editora nao vira 448 estimado do Kindle)
+            if let cur, f == .pages, Refinement.same(f, cur, value) { return false }
             if let cur, !canRewrite, Refinement.same(f, cur, value) { return false }
             try setSource(d, src)
             try d.execute(sql: "UPDATE \(table) SET \(col) = ? WHERE id = ?", arguments: [v, id])

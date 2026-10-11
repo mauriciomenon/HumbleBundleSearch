@@ -44,6 +44,30 @@ private func tempDir() throws -> URL {
     #expect(try await lib.editionInfo(itemId: it.id!)?.publisher == "Minha Editora")
 }
 
+/// Valor antigo da mesma fonte nao vota junto com a resposta nova dela;
+/// paginas que as fontes "concordam" (margem de 10%) nao sao reescritas.
+@Test func refinementDoesNotDoubleCountOrNudgePages() async throws {
+    let c = { (s: String, v: String) in Refinement.Candidate(source: s, value: v) }
+    // OL (0.5) + anterior OL (0.405) passava a Amazon (0.9) sozinha
+    let a = Refinement.choose(.publisher, [c("openlibrary", "X Press"), c("anterior (openlibrary)", "X Press"),
+                                           c("amazon", "Y Books")])
+    #expect(a?.value == "Y Books")
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Livro", machineName: "l")
+    it.id = try await lib.upsertItem(it)
+    var d = EditionDraft(); d.title = "Livro"; d.isbn13 = "9780138050955"; d.pages = 480; d.source = "openlibrary"
+    try await lib.apply(d, to: it)
+    let eid = try #require(try await lib.editionInfo(itemId: it.id!)?.id)
+    try await lib.db.write { d in
+        try LibraryDatabase.putCandidate(d, .pages, id: eid, source: "openlibrary", value: "480")
+        try LibraryDatabase.putCandidate(d, .pages, id: eid, source: "amazon", value: "448")
+    }
+    _ = try await lib.refine(editionId: eid)
+    #expect(try await lib.editionInfo(itemId: it.id!)?.pages == 480)
+}
+
 @Test func corroborationSourceParsingFixes() async throws {
     // ISBN nao brasileiro: nao consulta e NAO conta como resposta
     await #expect(throws: BrasilAPI.NotApplicable.self) {

@@ -35,6 +35,16 @@ private func lockedWithBackup<T>(_ db: LibraryDatabase,
     return try await work()
 }
 
+/// Dentro do guarda de dano (o mesmo do --daily): refinar/corroborar que
+/// perder ISBN, autor ou sinopse e desfeito so nos livros afetados.
+private func guardedCLI<T: Sendable>(_ db: LibraryDatabase,
+                                     _ work: @Sendable () async throws -> T) async throws
+    -> (T?, LibraryDatabase.Damage) {
+    let dir = db.path.map(LibraryDatabase.backupDir(for:)) ?? FileManager.default.temporaryDirectory
+    let r = try await db.guarded(snapshotDir: dir, work)
+    return (r.result, r.damage)
+}
+
 private func runEnrichItemsJob(_ db: LibraryDatabase, _ ids: [Int64]) async throws -> Bool {
     guard let lockFd = EnrichJob.acquireLock() else { return false }
     defer { close(lockFd); EnrichJob.clear() }
@@ -249,17 +259,21 @@ struct HumbleBundleSearchApp: App {
         // refinamento sem rede: candidatos locais (loja + valor atual) e escolha
         if CommandLine.arguments.contains("--refine") {
             runCLI("refine") { db, box in
-                guard let n = try await lockedWithBackup(db, { try await db.refineAll() })
+                guard let (n, dmg) = try await lockedWithBackup(db, {
+                    try await guardedCLI(db) { try await db.refineAll() } })
                 else { box.code = 2; return }
-                print("refine: \(n) edições com campo trocado")
+                print(n.map { "refine: \($0) edições com campo trocado" }
+                      ?? "refine: DESFEITO pela proteção (\(dmg.summary))")
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--corroborate") {
             let n = CommandLine.arguments.indices.contains(i + 1) ? Int(CommandLine.arguments[i + 1]) ?? 40 : 40
             runCLI("corroborate") { db, box in
-                guard let done = try await lockedWithBackup(db, { try await db.corroborate(limit: n) })
+                guard let (done, dmg) = try await lockedWithBackup(db, {
+                    try await guardedCLI(db) { try await db.corroborate(limit: n) } })
                 else { box.code = 2; return }
-                print("corroborate: \(done) edições conferidas em todas as fontes")
+                print(done.map { "corroborate: \($0) edições conferidas em todas as fontes" }
+                      ?? "corroborate: DESFEITO pela proteção (\(dmg.summary))")
             }
         }
         if CommandLine.arguments.contains("--repair") {
