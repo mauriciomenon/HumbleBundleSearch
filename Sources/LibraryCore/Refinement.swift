@@ -349,6 +349,10 @@ extension LibraryDatabase {
                 WHERE wa.work_id = ? AND wa.role = 'author' ORDER BY wa.position
                 """, arguments: [id])
             if cur.map(LibraryDatabase.normalizeTitle) == names.map(LibraryDatabase.normalizeTitle) { return false }
+            // refinar nunca TIRA autor: a lista nova que e subconjunto da atual
+            // (Amazon lista 2 de 3 autores) deixa a atual como esta
+            let curKeys = Set(cur.map(LibraryDatabase.normalizeTitle))
+            if !cur.isEmpty, Set(names.map(LibraryDatabase.normalizeTitle)).isSubset(of: curKeys) { return false }
             if !cur.isEmpty, !canRewrite,
                Refinement.same(.authors, String(decoding: try JSONEncoder().encode(cur), as: UTF8.self), value) {
                 return false

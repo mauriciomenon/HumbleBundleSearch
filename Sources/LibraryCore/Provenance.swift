@@ -118,6 +118,11 @@ extension LibraryDatabase {
                 try putSource(d, row["source"] as String?)
             } catch {
                 Log.write("db", "restaurar fonte atual falhou: \(error)")
+                // nunca ficar presa numa fonte desta transacao (ex.: "manual"):
+                // sem fonte vale "desconhecida" (peso baixo) e o proximo
+                // setSource volta a registrar o seu restore
+                try? d.execute(sql: "DELETE FROM temp.write_source_prev")
+                try? d.execute(sql: "DELETE FROM temp.write_source")
             }
         })
     }

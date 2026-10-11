@@ -8,6 +8,13 @@ import GRDB
 /// isbn10, isbn13, publisher, pubdate, pages, author, language
 /// (colunas bibliográficas criam work/edition direto → dedup de graça).
 extension LibraryDatabase {
+    /// Zero ou mais ' e depois = + - @ ou tab: o que o Excel leria como
+    /// formula (e o que o export protege com um ' a mais).
+    static func looksLikeFormula(_ s: String) -> Bool {
+        guard let f = s.drop(while: { $0 == "'" }).first else { return false }
+        return "=+-@\t".contains(f)
+    }
+
     /// Valor em centavos; inf/nan/1e400 (Double aceita) fariam o Int(...)
     /// derrubar o app — viram nil.
     static func cents(_ d: Double?) -> Int? {
@@ -39,7 +46,7 @@ extension LibraryDatabase {
             guard let i = col[name], i < row.count else { return nil }
             var s = row[i].trimmingCharacters(in: .whitespaces)
             // desfaz o escape de formula do export ("'+1 Guide" → "+1 Guide")
-            if s.hasPrefix("'"), let n = s.dropFirst().first, "=+-@\t".contains(n) { s.removeFirst() }
+            if s.hasPrefix("'"), Self.looksLikeFormula(s) { s.removeFirst() }
             return s.isEmpty ? nil : s
         }
 
@@ -215,7 +222,9 @@ extension LibraryDatabase {
         func esc(_ s: String?) -> String {
             guard var v = s, !v.isEmpty else { return "" }
             // =+-@ no inicio viram formula quando o CSV abre no Excel
-            if let f = v.first, "=+-@\t".contains(f) { v = "'" + v }
+            // (apostrofos + formula, como "'=x", ganham outro ': a importacao
+            // tira um so — mesma regra nos dois lados, volta igual)
+            if Self.looksLikeFormula(v) { v = "'" + v }
             return v.contains(where: { ",\"\n".contains($0) })
                 ? "\"" + v.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : v
         }

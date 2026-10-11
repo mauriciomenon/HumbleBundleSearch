@@ -62,9 +62,12 @@ extension LibraryDatabase {
                 SELECT name FROM temp.sqlite_master WHERE type='trigger' AND name LIKE 'prov\\_%' ESCAPE '\\'
                 """) { try d.execute(sql: "DROP TRIGGER temp.\"\(t)\"") }
         }
+        // migracao que falha numa copia estranha nao pode deixar a conexao
+        // sem os triggers: sem eles a edicao manual nao e registrada e o
+        // refinamento passa a sobrescreve-la
+        defer { try? db.write { try Self.installProvenanceTriggers($0) } }
         try src.backup(to: db)
         try Schema.migrator.migrate(db)
-        try db.write { try Self.installProvenanceTriggers($0) }
     }
 
     /// O que piorou desde o snapshot. Enriquecer so deve ACRESCENTAR:
@@ -309,9 +312,14 @@ extension LibraryDatabase {
             // a conferencia falhou (ex.: banco ocupado): nada foi conferido,
             // entao a copia de antes fica — e a unica volta possivel
             keepSnapshot = true
-            let kept = snap.deletingLastPathComponent().appendingPathComponent(
-                "pre-enrich-NAO-CONFERIDO-\(Int(Date().timeIntervalSince1970)).sqlite")
-            try? FileManager.default.moveItem(at: snap, to: kept)
+            var kept = snap.deletingLastPathComponent().appendingPathComponent(
+                "pre-enrich-NAO-CONFERIDO-\(Int(Date().timeIntervalSince1970))-\(getpid())-\(UUID().uuidString.prefix(8)).sqlite")
+            do { try FileManager.default.moveItem(at: snap, to: kept) } catch {
+                // o log diz onde a copia REALMENTE esta (a rotacao apaga as
+                // pre-enrich-run-* depois de 2 dias)
+                Log.write("guard", "copia de antes nao renomeada (\(error))")
+                kept = snap
+            }
             var workErr = ""
             if case .failure(let e) = outcome { workErr = "; o enriquecimento tinha falhado: \(e)" }
             Log.write("guard", "CONFERENCIA FALHOU (\(error)); copia de antes guardada em \(kept.path)"
@@ -541,6 +549,19 @@ extension LibraryDatabase {
     /// Copias "pre-enrich-NAO-CONFERIDO" ficam as 3 mais recentes.
     static func rotateBackups(in dir: URL, keepDaily: Int) {
         let fm = FileManager.default
+        // snapshot de rodada que morreu sem o defer (kill -9): antes de
+        // sumir (2 dias) vira NAO-CONFERIDO — e a unica volta de uma rodada
+        // que nunca foi conferida (entra nas 3 mais recentes)
+        for n in ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []) where n.hasPrefix("pre-enrich-run-") {
+            let src = dir.appendingPathComponent(n)
+            guard let m = (try? fm.attributesOfItem(atPath: src.path))?[.modificationDate] as? Date,
+                  m < Date().addingTimeInterval(-2 * 86_400) else { continue }
+            let kept = dir.appendingPathComponent(
+                "pre-enrich-NAO-CONFERIDO-\(Int(m.timeIntervalSince1970))-orfa-\(n.suffix(14))")
+            do { try fm.moveItem(at: src, to: kept) } catch {
+                Log.write("backup", "snapshot orfao \(n) nao guardado: \(error)")
+            }
+        }
         let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
         let daily = names.filter { $0.hasPrefix("library-") && $0.hasSuffix(".sqlite") }.sorted()
         var keep = Set(daily.suffix(keepDaily))
@@ -551,12 +572,6 @@ extension LibraryDatabase {
         }
         var drop = daily.filter { !keep.contains($0) }
         drop += names.filter { $0.hasPrefix("pre-enrich-NAO-CONFERIDO-") }.sorted().dropLast(3)
-        // snapshot de rodada que morreu sem o defer (kill -9): some apos 2 dias
-        drop += names.filter { n in
-            n.hasPrefix("pre-enrich-run-") && ((try? fm.attributesOfItem(
-                atPath: dir.appendingPathComponent(n).path)[.modificationDate] as? Date)
-                .map { $0 < Date().addingTimeInterval(-2 * 86_400) } ?? false)
-        }
         for old in drop {
             do { try fm.removeItem(at: dir.appendingPathComponent(old)) } catch {
                 Log.write("backup", "copia antiga nao removida \(old): \(error)")

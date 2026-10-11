@@ -95,6 +95,43 @@ private func tempDir() throws -> URL {
     #expect(name == "+1 Guide")
 }
 
+/// Refinar nunca tira autor (Amazon lista 2 de 3), mas formato "Sobrenome,
+/// Nome" ainda vira "Nome Sobrenome".
+@Test func refineNeverDropsAuthors() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Livro", machineName: "l")
+    it.id = try await lib.upsertItem(it)
+    var d = EditionDraft(); d.title = "Livro"; d.isbn13 = "9781805128748"; d.source = "openlibrary"
+    d.authors = ["Ana Souza", "Bia Lima", "Caio Reis"]
+    try await lib.apply(d, to: it)
+    let info = try #require(try await lib.editionInfo(itemId: it.id!))
+    let wid = try await lib.db.read { try Int64.fetchOne($0, sql: "SELECT work_id FROM editions WHERE id=?", arguments: [info.id]) }!
+    try await lib.db.write { d in
+        try LibraryDatabase.putCandidate(d, .authors, id: wid, source: "amazon",
+                                         value: #"["Ana Souza","Bia Lima"]"#)
+    }
+    _ = try await lib.refine(editionId: info.id!)
+    let authors = try await lib.editionInfo(itemId: it.id!)?.authors ?? ""
+    #expect(authors.contains("Caio Reis"), "\(authors)")
+}
+
+/// Exportar e importar de novo devolve o mesmo texto, inclusive "'=x" e "+1".
+@Test func csvRoundTripKeepsFormulaLookingNames() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    for (n, m) in [("+1 Guide", "a"), ("'=Quoted", "b"), ("Normal", "c")] {
+        _ = try await lib.upsertItem(Item(purchaseId: p, remoteName: n, machineName: m))
+    }
+    let csv = try await lib.exportCSV()
+    let lib2 = try LibraryDatabase()
+    try await lib2.importCSV(Data(csv.utf8))
+    let names = try await lib2.db.read { try String.fetchAll($0, sql: "SELECT remote_name FROM items ORDER BY remote_name") }
+    #expect(names == ["'=Quoted", "+1 Guide", "Normal"], "\(names) csv=\(csv)")
+}
+
 /// Nome limitado em BYTES (APFS: 255); "extensao" enorme nao e extensao.
 @Test func sanitizeCapsUTF8Bytes() {
     let cjk = String(repeating: "書", count: 200) + ".pdf"   // 600+ bytes
