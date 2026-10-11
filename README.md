@@ -23,7 +23,19 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   bloqueada ou sem resultado passa a vez; resultado só vale com título
   batendo e sem conflito com a editora informada pela Humble. Preenche só
   o que falta (autor, sinopse, capa) — nunca sobrescreve. Página da
-  editora (`og:image`/`og:description`) como complemento
+  editora (`og:image`/`og:description`) como complemento. Por ISBN:
+  Google → CBL/BrasilAPI (só ISBN brasileiro) → OpenLibrary
+- **Refinamento entre fontes** (`Refinement.swift`): nenhuma fonte decide
+  sozinha. A corroboração pergunta a TODAS por ISBN (Google, OpenLibrary,
+  Amazon — .com.br para ISBN brasileiro —, CBL via BrasilAPI) e guarda o
+  que cada uma disse em `field_candidates` (invisível). O valor exibido de
+  título, subtítulo, autores, sinopse, editora, ano, páginas e idioma é o
+  grupo de valores equivalentes com mais peso (página da editora, Google,
+  Amazon, CBL > Apple > loja Humble > OpenLibrary), com o texto da melhor
+  fonte de catálogo do grupo; edição manual sempre vence; diferença só
+  cosmética (caixa alta, "5/e") não reescreve. Rodada diária: 40 livros
+  conferidos + refino de todos. CLI: `--probe-isbn <isbn>` (o que cada fonte
+  diz), `--corroborate N`, `--refine`, `--repair` (só lista; `--apply` desliga)
 - **Busca FTS5** + filtros (formato, editora, ano, autor, loja) +
   **fuzzy** (fzf-lite) + ordenação persistente (título, autor, editora,
   ano de publicação, compra recente, cópias)
