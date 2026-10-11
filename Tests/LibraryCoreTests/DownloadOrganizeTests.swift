@@ -50,7 +50,7 @@ private func seeded(urlExp: Int = 4_000_000_000) async throws -> (LibraryDatabas
                 md5: md5(name))))
         }
         var d = EditionDraft(); d.title = "Go Book"; d.authors = ["Ann Lee"]
-        d.publisher = "O'Reilly Media"; d.pubDate = "2022"
+        d.publisher = "O'Reilly Media"; d.pubDate = "2022"; d.isbn13 = "9781492077213"
         try await lib.apply(d, to: it)
     }
     return (lib, ids)
@@ -278,6 +278,37 @@ private actor Gauge {
     #expect(BookOrganizer.validate([onto], root: r) == ["fica.pdf: já existe um arquivo com esse nome"])
 }
 
+/// Sem dado confiavel, nao renomeia: cada motivo; o nome mantido e o original.
+@Test func renameBlockedWithoutReliableMetadata() {
+    func src(_ f: (inout OrganizeSource) -> Void) -> OrganizeSource {
+        var s = OrganizeSource(path: "/r/x.pdf", downloadIds: [1], title: "Learning Go",
+                               authors: ["Jon Bodner"], publisher: "O'Reilly", year: "2021",
+                               isbn: "9781492077213", format: "pdf", bundle: "B",
+                               originalName: "learninggo.pdf", remoteName: "Learning Go")
+        f(&s); return s
+    }
+    let p = OrganizeOptions.defaultPattern
+    #expect(BookOrganizer.renameBlock(src { _ in }, pattern: p) == nil)
+    #expect(BookOrganizer.renameBlock(src { $0.hasEdition = false }, pattern: p) == "sem metadados")
+    #expect(BookOrganizer.renameBlock(src { $0.skeleton = true }, pattern: p)?.hasPrefix("só o título") == true)
+    #expect(BookOrganizer.renameBlock(src { $0.isbn = nil }, pattern: p)?.hasPrefix("confiança baixa") == true)
+    // enriquecimento casou outro livro: titulo nao bate com o da Humble
+    #expect(BookOrganizer.renameBlock(src { $0.title = "Programming Rust" }, pattern: p)?
+            .contains("difere") == true)
+    // subtitulo a mais nao e conflito
+    #expect(BookOrganizer.renameBlock(src { $0.title = "Learning Go: An Idiomatic Approach" }, pattern: p) == nil)
+    // campo do padrao vazio
+    #expect(BookOrganizer.renameBlock(src { $0.authors = [] }, pattern: p) == "falta {autor}")
+    #expect(BookOrganizer.renameBlock(src { $0.authors = [] }, pattern: "{titulo} ({ano})") == nil)
+
+    // no plano: bloqueado vai pra pasta da editora com o nome ORIGINAL
+    let root = URL(fileURLWithPath: "/r")
+    let plan = BookOrganizer.plan([src { $0.isbn = nil; $0.path = "/r/Renomeado.pdf" }],
+                                  root: root, options: OrganizeOptions())
+    #expect(plan.first?.to == "/r/O'Reilly/learninggo.pdf")
+    #expect(plan.first?.kept?.hasPrefix("confiança baixa") == true)
+}
+
 @Test func organizerNamesFromPattern() {
     let s = OrganizeSource(path: "/r/gobook.pdf", downloadIds: [1], title: "Go: The Book",
                            authors: ["Ann Lee", "Bo"], publisher: "O’Reilly Media, Inc.",
@@ -321,9 +352,12 @@ private actor Gauge {
     // replanejar com a mesma opcao: nada a mover
     #expect(try await lib.organizePlan(root: root.path, options: opts).isEmpty)
 
-    // "manter" depois de renomeado: deixa como esta, nada a mover
-    #expect(try await lib.organizePlan(root: root.path,
-                                       options: OrganizeOptions(keepName: ["O'Reilly"])).isEmpty)
+    // "manter" depois de renomeado: volta ao nome com que o arquivo CHEGOU
+    let back2 = try await lib.organizePlan(root: root.path,
+                                           options: OrganizeOptions(keepName: ["O'Reilly"]))
+    #expect(back2.map { URL(fileURLWithPath: $0.to).lastPathComponent }.sorted()
+            == ["gobook.epub", "gobook.pdf"])
+    #expect(back2.allSatisfy { $0.kept == "editora marcada para manter o nome" })
 
     // desfazer devolve os arquivos e os caminhos no banco
     let undo = try await lib.undoLastOrganize()

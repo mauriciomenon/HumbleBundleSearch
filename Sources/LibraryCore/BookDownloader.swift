@@ -129,6 +129,16 @@ extension LibraryDatabase {
         }
     }
 
+    /// Arquivo recem-chegado: caminho + nome com que chegou (o original,
+    /// que a organizacao preserva pra "manter nome" e {original}).
+    func setDownloaded(_ downloadId: Int64, _ path: String) throws {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        try db.write { d in
+            try d.execute(sql: "UPDATE downloads SET local_path=?, original_name=? WHERE id=?",
+                          arguments: [path, name, downloadId])
+        }
+    }
+
     func urlOf(_ downloadId: Int64) throws -> String? {
         try db.read { d in
             try String.fetchOne(d, sql: "SELECT url FROM downloads WHERE id=?",
@@ -224,7 +234,7 @@ extension LibraryDatabase {
                         try FileManager.default.moveItem(at: part.file, to: dest)
                         try FileManager.default.setAttributes([.posixPermissions: 0o644],
                                                               ofItemAtPath: dest.path)
-                        try setLocalPath(f.downloadId, dest.path)
+                        try setDownloaded(f.downloadId, dest.path)
                         if let m = f.md5?.lowercased() { byMD5[m] = dest.path }
                         r.downloaded += 1
                         r.bytes += f.sizeBytes ?? 0
@@ -258,7 +268,7 @@ extension LibraryDatabase {
         // copias: vinculam ao arquivo ja baixado do mesmo md5
         for f in copies {
             if let m = f.md5?.lowercased(), let path = byMD5[m] {
-                try setLocalPath(f.downloadId, path)
+                try setDownloaded(f.downloadId, path)
                 r.linked += 1
             } else if !r.cancelled {
                 r.failures.append("\(f.title) (\(f.format)): o arquivo igual de outro bundle falhou")

@@ -328,6 +328,21 @@ enum Schema {
                                arguments: [eid])
             }
         }
+        // nome com que o arquivo chegou (o do Humble, ou o da pasta do
+        // usuario no vinculo): "manter nome" e {original} usam este, nao o
+        // nome atual — que ja pode ter sido renomeado pela organizacao
+        m.registerMigration("v12-original-name") { db in
+            try db.alter(table: "downloads") { t in t.add(column: "original_name", .text) }
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT id, local_path FROM downloads WHERE local_path IS NOT NULL
+                """)
+            for r in rows {
+                let path: String = r["local_path"]
+                guard let base = path.split(separator: "/").last else { continue }
+                try db.execute(sql: "UPDATE downloads SET original_name=? WHERE id=?",
+                               arguments: [String(base), r["id"] as Int64])
+            }
+        }
         return m
     }()
 }

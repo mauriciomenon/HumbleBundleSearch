@@ -203,13 +203,18 @@ private struct OrganizeSection: View {
 
             HStack {
                 Button("Pré-visualizar") { Task { await folder.makePreview(model.db) } }
-                if let moves = folder.preview, !moves.isEmpty {
+                if let moves = folder.preview?.filter({ $0.from != $0.to }), !moves.isEmpty {
                     Button("Aplicar (\(moves.count) arquivos)") {
                         Task { await folder.apply(model.db) }
                     }
                     .buttonStyle(.borderedProminent)
                     // nome editado a mao pode colidir: so aplica sem problema
                     .disabled(!BookOrganizer.validate(moves, root: folder.settings.root).isEmpty)
+                }
+                if let kept = folder.preview?.filter({ $0.kept != nil && $0.kept != "editora marcada para manter o nome" }).count,
+                   kept > 0 {
+                    Text("\(kept) mantêm o nome original (sem metadados confiáveis)")
+                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
                 }
                 if let last = folder.lastBatch {
                     Button("Desfazer última organização (\(last.files))") {
@@ -292,11 +297,20 @@ private struct PreviewRow: View {
             Text(URL(fileURLWithPath: move.from).lastPathComponent)
                 .foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 320, alignment: .leading)
             Image(systemName: "arrow.right").foregroundStyle(.tertiary)
-            TextField("nome", text: $text)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .onSubmit(commit)
-                .onChange(of: focused) { _, f in if !f { commit() } }
+            if let why = move.kept {
+                // sem dado confiavel: nome original, sem edicao — renomear
+                // com metadado duvidoso espalharia o erro pela pasta
+                Text(text).lineLimit(1)
+                Label(why, systemImage: "lock")
+                    .foregroundStyle(.orange).lineLimit(1)
+                    .help("Mantém o nome original: \(why)")
+            } else {
+                TextField("nome", text: $text)
+                    .textFieldStyle(.plain)
+                    .focused($focused)
+                    .onSubmit(commit)
+                    .onChange(of: focused) { _, f in if !f { commit() } }
+            }
         }
         .font(uiStyle(.caption))
         .onAppear { text = URL(fileURLWithPath: move.to).lastPathComponent }

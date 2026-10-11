@@ -29,6 +29,10 @@ public struct FileMove: Sendable, Equatable {
     public var to: String
     /// Linhas de downloads que apontam pro arquivo (copias em 2 bundles).
     public var downloadIds: [Int64]
+    /// Por que o arquivo NAO foi renomeado (metadado ausente ou pouco
+    /// confiavel, ou editora marcada pra manter) — nil = renomeado pelo
+    /// padrao. Arquivo com motivo fica com o nome original.
+    public var kept: String? = nil
 }
 
 /// Metadados de um arquivo em disco — entrada pura do calculo do nome.
@@ -42,6 +46,12 @@ struct OrganizeSource: Sendable {
     var isbn: String?
     var format: String
     var bundle: String
+    /// Nome com que o arquivo chegou (downloads.original_name).
+    var originalName: String? = nil
+    /// Nome do item na Humble — confere o titulo achado pelo enriquecimento.
+    var remoteName: String = ""
+    var hasEdition = true
+    var skeleton = false
 }
 
 public enum BookOrganizer {
@@ -54,12 +64,35 @@ public enum BookOrganizer {
         return LibraryDatabase.sanitize(canonicalPublisher(p))
     }
 
+    /// Motivo pra NAO renomear (nil = pode). Renomear com metadado errado
+    /// espalha o erro pela pasta toda — so com edicao confirmada por ISBN,
+    /// titulo batendo com o da Humble e todo campo do padrao preenchido.
+    static func renameBlock(_ s: OrganizeSource, pattern: String) -> String? {
+        if !s.hasEdition { return "sem metadados" }
+        if s.skeleton { return "só o título da Humble (nenhuma fonte identificou)" }
+        if (s.isbn ?? "").isEmpty { return "confiança baixa: casado só pelo título, sem ISBN" }
+        if !s.remoteName.isEmpty,
+           !LibraryDatabase.titleMatches(s.remoteName, s.title),
+           !LibraryDatabase.omitsSubtitle(s.remoteName, s.title) {
+            return "confiança baixa: título \"\(s.title)\" difere do da Humble"
+        }
+        let missing: [(String, Bool)] = [
+            ("{titulo}", s.title.trimmingCharacters(in: .whitespaces).isEmpty),
+            ("{autor}", s.authors.isEmpty), ("{autores}", s.authors.isEmpty),
+            ("{editora}", (s.publisher ?? "").isEmpty), ("{ano}", (s.year ?? "").isEmpty),
+            ("{isbn}", (s.isbn ?? "").isEmpty),
+        ]
+        let absent = missing.filter { pattern.contains($0.0) && $0.1 }.map(\.0)
+        return absent.isEmpty ? nil : "falta " + absent.joined(separator: ", ")
+    }
+
     /// Nome final (sem diretorio) pelo padrao; token sem valor some e a
     /// pontuacao orfa ("()", " - " no fim) vai junto.
     static func name(for s: OrganizeSource, pattern: String) -> String {
         let url = URL(fileURLWithPath: s.path)
         let ext = url.pathExtension
-        let original = url.deletingPathExtension().lastPathComponent
+        let original = ((s.originalName ?? url.lastPathComponent) as NSString)
+            .deletingPathExtension
         let values: [String: String] = [
             "{titulo}": s.title,
             "{autor}": s.authors.first ?? "",
@@ -103,7 +136,8 @@ public enum BookOrganizer {
     /// Problemas que impedem aplicar o plano (vazio = pode aplicar):
     /// dois arquivos pro mesmo destino, destino ja ocupado por arquivo que
     /// fica, ou fora da pasta de livros.
-    public static func validate(_ moves: [FileMove], root: String) -> [String] {
+    public static func validate(_ plan: [FileMove], root: String) -> [String] {
+        let moves = plan.filter { $0.from != $0.to }
         let fm = FileManager.default
         let prefix = URL(fileURLWithPath: root).standardizedFileURL.path + "/"
         let leaving = Set(moves.map(\.from))
@@ -132,13 +166,24 @@ public enum BookOrganizer {
         var moves: [FileMove] = []
         for s in sources.sorted(by: { $0.path < $1.path }) {
             let folder = options.byPublisher ? publisherFolder(s.publisher) : nil
-            let keep = options.keepName.contains(folder ?? "")
+            let byChoice = options.keepName.contains(folder ?? "")
                 || options.keepName.contains(canonicalPublisher(s.publisher ?? ""))
-            let file = keep ? URL(fileURLWithPath: s.path).lastPathComponent
-                            : name(for: s, pattern: options.pattern)
+            let block = byChoice ? "editora marcada para manter o nome"
+                                 : renameBlock(s, pattern: options.pattern)
+            // mantido = o nome com que chegou (nao o atual, que pode ja ter
+            // sido renomeado numa organizacao anterior)
+            let file = block != nil
+                ? LibraryDatabase.sanitize(s.originalName ?? URL(fileURLWithPath: s.path).lastPathComponent)
+                : name(for: s, pattern: options.pattern)
             let dir = folder.map { root.appendingPathComponent($0, isDirectory: true) } ?? root
             var dest = dir.appendingPathComponent(file)
-            if dest.path == s.path { taken.insert(dest.path.lowercased()); continue }
+            if dest.path == s.path {
+                taken.insert(dest.path.lowercased())
+                // fica onde esta, mas o motivo aparece na previa
+                if let block { moves.append(FileMove(from: s.path, to: s.path,
+                                                     downloadIds: s.downloadIds, kept: block)) }
+                continue
+            }
             let base = (file as NSString).deletingPathExtension
             let ext = (file as NSString).pathExtension
             var n = 2
@@ -151,7 +196,8 @@ public enum BookOrganizer {
             }
             taken.insert(dest.path.lowercased())
             if dest.path != s.path {
-                moves.append(FileMove(from: s.path, to: dest.path, downloadIds: s.downloadIds))
+                moves.append(FileMove(from: s.path, to: dest.path,
+                                       downloadIds: s.downloadIds, kept: block))
             }
         }
         return moves
@@ -165,7 +211,9 @@ extension LibraryDatabase {
         let staging = prefix + DownloadSettings.staging + "/"
         let rows = try db.read { d in
             try Row.fetchAll(d, sql: """
-                SELECT dl.id, dl.local_path, dl.format,
+                SELECT dl.id, dl.local_path, dl.format, dl.original_name,
+                       i.remote_name, e.id AS edition_id,
+                       COALESCE(json_extract(e.extras,'$.skeleton'),0) AS skeleton,
                        COALESCE(NULLIF(TRIM(w.title),''), i.remote_name) AS title,
                        (SELECT GROUP_CONCAT(a.name, char(31)) FROM work_authors wa
                           JOIN authors a ON a.id = wa.author_id
@@ -196,7 +244,10 @@ extension LibraryDatabase {
                 path: path, downloadIds: [r["id"]], title: r["title"],
                 authors: (r["authors"] as String?)?.split(separator: "\u{1F}").map(String.init) ?? [],
                 publisher: r["publisher"], year: r["year"], isbn: r["isbn"],
-                format: r["format"], bundle: r["bundle"])
+                format: r["format"], bundle: r["bundle"],
+                originalName: r["original_name"], remoteName: r["remote_name"],
+                hasEdition: (r["edition_id"] as Int64?) != nil,
+                skeleton: (r["skeleton"] as Int?) == 1)
         }
         return order.compactMap { byPath[$0] }
     }
@@ -220,7 +271,8 @@ extension LibraryDatabase {
     /// Executa o plano: move, atualiza local_path e registra o lote. Um
     /// arquivo que falha nao derruba os outros; os ja movidos ficam
     /// registrados (desfazer devolve). Retorna (lote, falhas).
-    public func applyOrganize(_ moves: [FileMove]) throws -> (batch: Int64, failures: [String]) {
+    public func applyOrganize(_ plan: [FileMove]) throws -> (batch: Int64, failures: [String]) {
+        let moves = plan.filter { $0.from != $0.to }
         let fm = FileManager.default
         let batch = try db.read { d in
             try Int64.fetchOne(d, sql: "SELECT COALESCE(MAX(batch),0)+1 FROM file_moves") ?? 1
