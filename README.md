@@ -40,8 +40,11 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   `titulo:/regex/`); mostra como foi entendida e vale junto com a avançada
 - **Pesquisa avançada** (barra lateral): condições campo/operador/valor —
   contém, não contém, igual, diferente, começa/termina, regex, vazio,
-  maior/menor — em grupos aninhados, cada um com sua lógica (AND, OR,
-  NAND, NOR), diferenciando maiúsculas/acentos por condição. A consulta fica salva entre aberturas; menu **Salvas** guarda
+  maior/menor — em blocos aninhados, com uma operação POR LIGAÇÃO entre
+  itens (A AND B OR C; clique no conector para trocar AND/OR/NAND/NOR).
+  Precedência como na barra direta: AND/NAND antes de OR/NOR; NAND/NOR
+  seguidos = nem todas/nenhuma. A linha "Construção" mostra os parênteses
+  que valem. Maiúsculas/acentos por condição. A consulta fica salva entre aberturas; menu **Salvas** guarda
   pesquisas com nome. As mesmas condições valem no **Filtrar** da lista de
   livros ("Condições avançadas…", chip removível)
 - **Baixar livros** (janela própria: botão na barra de ferramentas ou
