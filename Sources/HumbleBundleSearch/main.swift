@@ -80,8 +80,9 @@ private func runEnrichJob(_ db: LibraryDatabase) async throws -> Bool {
             + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
             + " · restam \(pend) pendentes"
     } else {
-        summary = "DESFEITO pela proteção: o enriquecimento teria piorado "
-            + "dados (\(damage.summary)). A biblioteca voltou ao estado de antes."
+        summary = "DESFEITO em parte pela proteção: o enriquecimento piorou "
+            + "dados (\(damage.summary)); só esses livros voltaram ao estado de antes, "
+            + "o resto do que foi preenchido ficou."
     }
     print("enrich: " + summary)
     // resumo efemero: result file pro box do app + log acima

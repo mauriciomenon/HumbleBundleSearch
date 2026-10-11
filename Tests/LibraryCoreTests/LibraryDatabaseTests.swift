@@ -2356,3 +2356,38 @@ import GRDB
     #expect(wb != wa, "outra editora: outra obra")
     #expect(wc == wa, "mesma editora: mesma obra")
 }
+
+/// Um livro estragado nao joga fora o que o enriquecimento melhorou nos
+/// outros: so as linhas ligadas ao livro danificado voltam.
+@Test func guardRevertsOnlyDamagedBooks() async throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-guard4-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lib = try LibraryDatabase(path: dir.appendingPathComponent("lib.sqlite").path)
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var built: [Int64] = []
+    for (n, isbn) in [("Book A", "9781593278557"), ("Book B", "9781492077213")] {
+        var it = Item(purchaseId: p, remoteName: n, machineName: n)
+        it.id = try await lib.upsertItem(it)
+        var d = EditionDraft(); d.title = n; d.isbn13 = isbn; d.authors = ["Au " + n]
+        try await lib.apply(d, to: it)
+        built.append(it.id!)
+    }
+    let ids = built
+    let eA = try #require(try await lib.editionInfo(itemId: ids[0])?.id)
+    let eB = try #require(try await lib.editionInfo(itemId: ids[1])?.id)
+    let r = try await lib.guarded(snapshotDir: dir) {
+        try await lib.db.write { d in
+            try d.execute(sql: "UPDATE editions SET isbn13=NULL, isbn10=NULL WHERE id=?", arguments: [eA])
+            try d.execute(sql: "UPDATE editions SET pages=321, place=? WHERE id=?", arguments: ["Recife", eB])
+        }
+        return 1
+    }
+    #expect(!r.damage.isClean)
+    #expect(try await lib.editionInfo(itemId: ids[0])?.isbn13 == "9781593278557")
+    let b = try #require(try await lib.editionInfo(itemId: ids[1]))
+    #expect(b.pages == 321, "melhoria no livro B fica")
+    #expect(b.place == "Recife")
+}

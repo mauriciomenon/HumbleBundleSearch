@@ -110,52 +110,32 @@ extension LibraryDatabase {
                                                                   with: "FROM \(snapItems) ia")) ?? 0
             }
             var r = Damage()
-            r.isbnChanged = try n("""
-                SELECT count(*) FROM snap.items ia
-                JOIN snap.editions ea ON ea.id = ia.edition_id
-                JOIN main.items ib ON ib.id = ia.id
-                JOIN main.editions eb ON eb.id = ib.edition_id
-                WHERE (COALESCE(ea.isbn13,'') <> '' AND COALESCE(eb.isbn13,'') <> ''
-                       AND eb.isbn13 <> ea.isbn13)
-                   OR (COALESCE(ea.isbn10,'') <> '' AND COALESCE(eb.isbn10,'') <> ''
-                       AND eb.isbn10 <> ea.isbn10)
-                """)
-            r.isbnLost = try n("""
-                SELECT count(*) FROM snap.items ia
-                JOIN snap.editions ea ON ea.id = ia.edition_id
-                JOIN main.items ib ON ib.id = ia.id
-                LEFT JOIN main.editions eb ON eb.id = ib.edition_id
-                WHERE (COALESCE(ea.isbn13,'') <> '' AND COALESCE(eb.isbn13,'') = '')
-                   OR (COALESCE(ea.isbn10,'') <> '' AND COALESCE(eb.isbn10,'') = '')
-                """)
-            // por item: a obra pode ter sido trocada por outra (merge)
-            r.authorLost = try n("""
-                SELECT count(*) FROM snap.items ia
-                JOIN snap.editions ea ON ea.id = ia.edition_id
-                JOIN main.items ib ON ib.id = ia.id
-                LEFT JOIN main.editions eb ON eb.id = ib.edition_id
-                WHERE EXISTS (SELECT 1 FROM snap.work_authors x WHERE x.work_id = ea.work_id)
-                  AND NOT EXISTS (SELECT 1 FROM main.work_authors y WHERE y.work_id = eb.work_id)
-                """)
-            r.descriptionLost = try n("""
-                SELECT count(*) FROM snap.items ia
-                JOIN snap.editions ea ON ea.id = ia.edition_id
-                JOIN snap.works wa ON wa.id = ea.work_id
-                JOIN main.items ib ON ib.id = ia.id
-                LEFT JOIN main.editions eb ON eb.id = ib.edition_id
-                LEFT JOIN main.works wb ON wb.id = eb.work_id
-                WHERE COALESCE(wa.description,'') <> ''
-                  AND COALESCE(wb.description,'') = ''
-                """)
-            r.editionLost = try n("""
-                SELECT count(*) FROM snap.items ia JOIN main.items ib ON ib.id = ia.id
-                WHERE ia.edition_id IS NOT NULL AND ib.edition_id IS NULL
-                """)
-            r.itemsGone = try n("""
-                SELECT count(*) FROM snap.items ia
-                WHERE NOT EXISTS (SELECT 1 FROM main.items ib WHERE ib.id = ia.id)
-                """)
+            r.isbnChanged = try n(isbnChangedSQL)
+            r.isbnLost = try n(isbnLostSQL)
+            r.authorLost = try n(authorLostSQL)
+            r.descriptionLost = try n(descriptionLostSQL)
+            r.editionLost = try n(editionLostSQL)
+            r.itemsGone = try n(itemsGoneSQL)
             if !r.isClean {
+                // quem foi danificado (e suas edicoes/obras, antes e depois):
+                // a desfeita pode se limitar a eles
+                let damagedSQL = [isbnChangedSQL, isbnLostSQL, authorLostSQL, descriptionLostSQL,
+                                  editionLostSQL, itemsGoneSQL]
+                    .map { $0.replacingOccurrences(of: "SELECT count(*) FROM snap.items ia",
+                                                   with: "SELECT ia.id FROM \(snapItems) ia") }
+                    .joined(separator: " UNION ")
+                try d.execute(sql: """
+                    DROP TABLE IF EXISTS temp.damaged_items;
+                    DROP TABLE IF EXISTS temp.damaged_editions;
+                    DROP TABLE IF EXISTS temp.damaged_works;
+                    CREATE TEMP TABLE damaged_items AS \(damagedSQL);
+                    CREATE TEMP TABLE damaged_editions AS
+                        SELECT edition_id AS id FROM snap.items WHERE id IN (SELECT id FROM temp.damaged_items)
+                        UNION SELECT edition_id FROM main.items WHERE id IN (SELECT id FROM temp.damaged_items);
+                    CREATE TEMP TABLE damaged_works AS
+                        SELECT work_id AS id FROM snap.editions WHERE id IN (SELECT id FROM temp.damaged_editions)
+                        UNION SELECT work_id FROM main.editions WHERE id IN (SELECT id FROM temp.damaged_editions);
+                    """)
                 r.examples = try String.fetchAll(d, sql: """
                     SELECT ia.remote_name FROM \(snapItems) ia
                     JOIN snap.editions ea ON ea.id = ia.edition_id
@@ -168,6 +148,54 @@ extension LibraryDatabase {
             }
             return r
     }
+
+    // Cada tipo de dano, por item do snapshot (alias ia). Contadas com
+    // count(*) e, quando ha dano, reusadas para saber QUAIS itens.
+    static let isbnChangedSQL = """
+        SELECT count(*) FROM snap.items ia
+        JOIN snap.editions ea ON ea.id = ia.edition_id
+        JOIN main.items ib ON ib.id = ia.id
+        JOIN main.editions eb ON eb.id = ib.edition_id
+        WHERE (COALESCE(ea.isbn13,'') <> '' AND COALESCE(eb.isbn13,'') <> ''
+               AND eb.isbn13 <> ea.isbn13)
+           OR (COALESCE(ea.isbn10,'') <> '' AND COALESCE(eb.isbn10,'') <> ''
+               AND eb.isbn10 <> ea.isbn10)
+        """
+    static let isbnLostSQL = """
+        SELECT count(*) FROM snap.items ia
+        JOIN snap.editions ea ON ea.id = ia.edition_id
+        JOIN main.items ib ON ib.id = ia.id
+        LEFT JOIN main.editions eb ON eb.id = ib.edition_id
+        WHERE (COALESCE(ea.isbn13,'') <> '' AND COALESCE(eb.isbn13,'') = '')
+           OR (COALESCE(ea.isbn10,'') <> '' AND COALESCE(eb.isbn10,'') = '')
+        """
+    // por item: a obra pode ter sido trocada por outra (merge)
+    static let authorLostSQL = """
+        SELECT count(*) FROM snap.items ia
+        JOIN snap.editions ea ON ea.id = ia.edition_id
+        JOIN main.items ib ON ib.id = ia.id
+        LEFT JOIN main.editions eb ON eb.id = ib.edition_id
+        WHERE EXISTS (SELECT 1 FROM snap.work_authors x WHERE x.work_id = ea.work_id)
+          AND NOT EXISTS (SELECT 1 FROM main.work_authors y WHERE y.work_id = eb.work_id)
+        """
+    static let descriptionLostSQL = """
+        SELECT count(*) FROM snap.items ia
+        JOIN snap.editions ea ON ea.id = ia.edition_id
+        JOIN snap.works wa ON wa.id = ea.work_id
+        JOIN main.items ib ON ib.id = ia.id
+        LEFT JOIN main.editions eb ON eb.id = ib.edition_id
+        LEFT JOIN main.works wb ON wb.id = eb.work_id
+        WHERE COALESCE(wa.description,'') <> ''
+          AND COALESCE(wb.description,'') = ''
+        """
+    static let editionLostSQL = """
+        SELECT count(*) FROM snap.items ia JOIN main.items ib ON ib.id = ia.id
+        WHERE ia.edition_id IS NOT NULL AND ib.edition_id IS NULL
+        """
+    static let itemsGoneSQL = """
+        SELECT count(*) FROM snap.items ia
+        WHERE NOT EXISTS (SELECT 1 FROM main.items ib WHERE ib.id = ia.id)
+        """
 
     // ISBN da edicao: '' em isbn13 nao pode esconder o isbn10
     private static let isbnA = "COALESCE(NULLIF(ea.isbn13,''), NULLIF(ea.isbn10,''), '')"
@@ -240,7 +268,10 @@ extension LibraryDatabase {
             var rev: (undone: Int, kept: [String]) = (0, [])
             try d.inTransaction(.immediate) {
                 dmg = try Self.damageQueries(d, onlyTouched: true)
-                if !dmg.isClean { rev = try Self.revertRows(d) }
+                // desfaz SO o que liga aos livros danificados: um livro ruim
+                // nao joga fora a noite inteira de enriquecimento (e nao repete
+                // o mesmo desfazer toda noite)
+                if !dmg.isClean { rev = try Self.revertRows(d, scopedToDamage: true) }
                 return .commit
             }
             return (dmg, rev)
@@ -310,8 +341,33 @@ extension LibraryDatabase {
     /// O que nao pode voltar vai em `kept` (e no log), em vez de abortar.
     /// Triggers de proveniencia saem durante a volta — o proprio log
     /// devolve as linhas antigas de field_sources.
-    static func revertRows(_ d: Database) throws -> (undone: Int, kept: [String]) {
+    static func revertRows(_ d: Database, scopedToDamage: Bool = false) throws -> (undone: Int, kept: [String]) {
         try d.execute(sql: "PRAGMA defer_foreign_keys = ON")
+        // escopo: so linhas ligadas aos livros danificados (tabelas temp
+        // preenchidas por damageQueries); autores/series sao compartilhados
+        // e uma linha nova deles nao estraga nada — ficam
+        var scope: (items: Set<Int64>, editions: Set<Int64>, works: Set<Int64>)?
+        if scopedToDamage {
+            func ids(_ t: String) throws -> Set<Int64> {
+                Set(try Int64.fetchAll(d, sql: "SELECT id FROM temp.\(t) WHERE id IS NOT NULL"))
+            }
+            scope = (try ids("damaged_items"), try ids("damaged_editions"), try ids("damaged_works"))
+        }
+        func inScope(_ t: String, rid: Int64, row: [String: Any]?) -> Bool {
+            guard let s = scope else { return true }
+            func n(_ k: String) -> Int64? { (row?[k] as? NSNumber)?.int64Value }
+            switch t {
+            case "items": return s.items.contains(rid)
+            case "editions": return s.editions.contains(rid)
+            case "works": return s.works.contains(rid)
+            case "work_authors", "work_series": return n("work_id").map(s.works.contains) ?? false
+            case "edition_covers": return n("edition_id").map(s.editions.contains) ?? false
+            case "field_sources":
+                guard let id = n("subject_id") else { return false }
+                return (row?["subject"] as? String) == "work" ? s.works.contains(id) : s.editions.contains(id)
+            default: return false
+            }
+        }
         let triggers = try String.fetchAll(d, sql: """
             SELECT name FROM temp.sqlite_master
             WHERE type='trigger' AND (name LIKE 'undo\\_%' ESCAPE '\\' OR name LIKE 'prov\\_%' ESCAPE '\\')
@@ -339,6 +395,18 @@ extension LibraryDatabase {
                 cols[t] = try String.fetchAll(d, sql: "SELECT name FROM pragma_table_info(?)", arguments: [t])
             }
             let c = cols[t]!
+            if scope != nil {
+                // linha como era (U/D) ou como esta (I) — para achar a que
+                // livro ela pertence
+                var json = r["old"] as String?
+                if json == nil {
+                    json = try String.fetchOne(d, sql: "SELECT json_object("
+                        + c.map { "'\($0)', \"\($0)\"" }.joined(separator: ", ")
+                        + ") FROM main.\(t) WHERE rowid = ?", arguments: [rid])
+                }
+                let row = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+                guard inScope(t, rid: rid, row: row) else { continue }
+            }
             let old = { (col: String) in "json_extract(:old, '$.\"\(col)\"')" }
             let new = { (col: String) in "json_extract(:new, '$.\"\(col)\"')" }
             switch r["op"] as String {
