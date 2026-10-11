@@ -184,6 +184,8 @@ private struct OrganizeSection: View {
                         Task { await folder.apply(model.db) }
                     }
                     .buttonStyle(.borderedProminent)
+                    // nome editado a mao pode colidir: so aplica sem problema
+                    .disabled(!BookOrganizer.validate(moves, root: folder.settings.root).isEmpty)
                 }
                 if let last = folder.lastBatch {
                     Button("Desfazer última organização (\(last.files))") {
@@ -200,7 +202,14 @@ private struct OrganizeSection: View {
                 if moves.isEmpty {
                     Text("Nada a mudar: a pasta já está nesse formato.").font(uiStyle(.callout))
                 } else {
-                    PreviewList(moves: moves, root: folder.settings.root)
+                    let problems = BookOrganizer.validate(moves, root: folder.settings.root)
+                    ForEach(problems, id: \.self) {
+                        Label($0, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange).font(uiStyle(.caption))
+                    }
+                    PreviewTree(moves: Binding(get: { folder.preview ?? [] },
+                                               set: { folder.preview = $0 }),
+                                root: folder.settings.root)
                 }
             }
         }
@@ -208,29 +217,71 @@ private struct OrganizeSection: View {
     }
 }
 
-private struct PreviewList: View {
-    let moves: [FileMove]
+/// Previa em arvore: pasta de destino → arquivos (de onde vem → nome
+/// novo). O nome e editavel; vale ao apertar Enter ou sair do campo.
+private struct PreviewTree: View {
+    @Binding var moves: [FileMove]
     let root: String
-    @State private var shown = 50
 
     private func rel(_ p: String) -> String {
         p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : p
     }
 
+    /// Pasta relativa do destino ("" = raiz) → indices em `moves`.
+    private var groups: [(folder: String, idx: [Int])] {
+        var by: [String: [Int]] = [:]
+        for (i, m) in moves.enumerated() {
+            let dir = (rel(m.to) as NSString).deletingLastPathComponent
+            by[dir, default: []].append(i)
+        }
+        return by.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { ($0, by[$0]!) }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(moves.prefix(shown), id: \.from) { m in
-                HStack(spacing: 6) {
-                    Text(rel(m.from)).foregroundStyle(.secondary).lineLimit(1)
-                    Image(systemName: "arrow.right").foregroundStyle(.tertiary)
-                    Text(rel(m.to)).lineLimit(1)
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(groups, id: \.folder) { g in
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(g.idx, id: \.self) { i in
+                            PreviewRow(move: $moves[i])
+                        }
+                    }
+                    .padding(.leading, 8)
+                } label: {
+                    Label("\(g.folder.isEmpty ? "(pasta principal)" : g.folder) — \(g.idx.count)",
+                          systemImage: "folder")
+                        .font(uiStyle(.callout, weight: .medium))
                 }
-                .font(uiStyle(.caption))
-            }
-            if moves.count > shown {
-                Button("Exibir mais 50 (de \(moves.count))") { shown += 50 }
-                    .buttonStyle(.link).font(uiStyle(.caption))
             }
         }
+    }
+}
+
+private struct PreviewRow: View {
+    @Binding var move: FileMove
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(URL(fileURLWithPath: move.from).lastPathComponent)
+                .foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 320, alignment: .leading)
+            Image(systemName: "arrow.right").foregroundStyle(.tertiary)
+            TextField("nome", text: $text)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .onSubmit(commit)
+                .onChange(of: focused) { _, f in if !f { commit() } }
+        }
+        .font(uiStyle(.caption))
+        .onAppear { text = URL(fileURLWithPath: move.to).lastPathComponent }
+        .onChange(of: move.to) { _, t in text = URL(fileURLWithPath: t).lastPathComponent }
+    }
+
+    /// Nome higienizado so ao confirmar — por tecla, espaco no fim sumia
+    private func commit() {
+        move = BookOrganizer.renamed(move, to: text)
+        text = URL(fileURLWithPath: move.to).lastPathComponent
     }
 }

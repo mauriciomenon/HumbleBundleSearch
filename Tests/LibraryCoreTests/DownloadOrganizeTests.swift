@@ -229,6 +229,26 @@ private actor Gauge {
     #expect(extras?.contains("payee_humble") == true)
 }
 
+@Test func previewRenameAndValidation() throws {
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let r = root.path
+    let a = FileMove(from: "\(r)/a.pdf", to: "\(r)/Packt/Livro A.pdf", downloadIds: [1])
+    let b = FileMove(from: "\(r)/b.pdf", to: "\(r)/Packt/Livro B.pdf", downloadIds: [2])
+    // extensao preservada, digitada ou nao; ":" higienizado
+    #expect(BookOrganizer.renamed(a, to: "Meu: livro").to == "\(r)/Packt/Meu- livro.pdf")
+    #expect(BookOrganizer.renamed(a, to: "Meu livro.PDF").to == "\(r)/Packt/Meu livro.pdf")
+    #expect(BookOrganizer.validate([a, b], root: r).isEmpty)
+    // renomear B pro nome de A: conflito (sem diferenciar caixa — APFS)
+    let clash = BookOrganizer.renamed(b, to: "livro a")
+    #expect(BookOrganizer.validate([a, clash], root: r) == ["livro a.pdf: dois arquivos com o mesmo nome",
+                                                            "Livro A.pdf: dois arquivos com o mesmo nome"].sorted())
+    // arquivo que fica ocupa o nome
+    try Data().write(to: root.appendingPathComponent("fica.pdf"))
+    let onto = FileMove(from: "\(r)/a.pdf", to: "\(r)/fica.pdf", downloadIds: [1])
+    #expect(BookOrganizer.validate([onto], root: r) == ["fica.pdf: já existe um arquivo com esse nome"])
+}
+
 @Test func organizerNamesFromPattern() {
     let s = OrganizeSource(path: "/r/gobook.pdf", downloadIds: [1], title: "Go: The Book",
                            authors: ["Ann Lee", "Bo"], publisher: "O’Reilly Media, Inc.",

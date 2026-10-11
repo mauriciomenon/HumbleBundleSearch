@@ -83,11 +83,51 @@ public enum BookOrganizer {
         return ext.isEmpty ? base : "\(base).\(ext)"
     }
 
+    /// Nome editado a mao na previa: mesma pasta de destino, nome
+    /// higienizado e a extensao do arquivo preservada (digitar sem ".pdf"
+    /// nao muda o tipo do arquivo).
+    public static func renamed(_ m: FileMove, to name: String) -> FileMove {
+        let to = URL(fileURLWithPath: m.to)
+        let ext = to.pathExtension
+        var base = name.trimmingCharacters(in: .whitespaces)
+        if !ext.isEmpty, base.lowercased().hasSuffix("." + ext.lowercased()) {
+            base = String(base.dropLast(ext.count + 1))
+        }
+        let clean = LibraryDatabase.sanitize(base.isEmpty ? to.deletingPathExtension().lastPathComponent : base)
+        var out = m
+        out.to = to.deletingLastPathComponent()
+            .appendingPathComponent(ext.isEmpty ? clean : "\(clean).\(ext)").path
+        return out
+    }
+
+    /// Problemas que impedem aplicar o plano (vazio = pode aplicar):
+    /// dois arquivos pro mesmo destino, destino ja ocupado por arquivo que
+    /// fica, ou fora da pasta de livros.
+    public static func validate(_ moves: [FileMove], root: String) -> [String] {
+        let fm = FileManager.default
+        let prefix = URL(fileURLWithPath: root).standardizedFileURL.path + "/"
+        let leaving = Set(moves.map(\.from))
+        var seen: [String: Int] = [:]
+        for m in moves { seen[m.to.lowercased(), default: 0] += 1 }
+        var problems: [String] = []
+        for m in moves {
+            let name = URL(fileURLWithPath: m.to).lastPathComponent
+            if !URL(fileURLWithPath: m.to).standardizedFileURL.path.hasPrefix(prefix) {
+                problems.append("\(name): fora da pasta de livros")
+            } else if seen[m.to.lowercased(), default: 0] > 1 {
+                problems.append("\(name): dois arquivos com o mesmo nome")
+            } else if m.to != m.from, fm.fileExists(atPath: m.to), !leaving.contains(m.to) {
+                problems.append("\(name): já existe um arquivo com esse nome")
+            }
+        }
+        return Array(Set(problems)).sorted()
+    }
+
     /// Plano de movimentacoes. Nada e tocado; `apply` executa.
     static func plan(_ sources: [OrganizeSource], root: URL,
                      options: OrganizeOptions) -> [FileMove] {
         let fm = FileManager.default
-        var taken = Set<String>()   // destinos ja reservados neste plano
+        var taken = Set<String>()   // destinos ja reservados (minusculo: APFS nao diferencia caixa)
         let leaving = Set(sources.map(\.path))
         var moves: [FileMove] = []
         for s in sources.sorted(by: { $0.path < $1.path }) {
@@ -98,18 +138,18 @@ public enum BookOrganizer {
                             : name(for: s, pattern: options.pattern)
             let dir = folder.map { root.appendingPathComponent($0, isDirectory: true) } ?? root
             var dest = dir.appendingPathComponent(file)
-            if dest.path == s.path { taken.insert(dest.path); continue }
+            if dest.path == s.path { taken.insert(dest.path.lowercased()); continue }
             let base = (file as NSString).deletingPathExtension
             let ext = (file as NSString).pathExtension
             var n = 2
             // ocupado: por outro destino do plano, ou por arquivo que fica
-            while taken.contains(dest.path)
+            while taken.contains(dest.path.lowercased())
                     || (fm.fileExists(atPath: dest.path) && !leaving.contains(dest.path)) {
                 let alt = ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)"
                 dest = dir.appendingPathComponent(alt)
                 n += 1
             }
-            taken.insert(dest.path)
+            taken.insert(dest.path.lowercased())
             if dest.path != s.path {
                 moves.append(FileMove(from: s.path, to: dest.path, downloadIds: s.downloadIds))
             }
