@@ -49,7 +49,7 @@ public enum SourceArchive {
     /// Resposta arquivada e ainda valida pra esta URL, se houver.
     static func lookup(_ url: URL, now: Date = Date()) -> Hit? {
         guard let q = attached else { return nil }
-        return try? q.read { d -> Hit? in
+        return Log.reading("arquivo de respostas") { try q.read { d -> Hit? in
             guard let row = try Row.fetchOne(d, sql: """
                     SELECT status, body, fetched_at FROM source_records WHERE key=?
                     """, arguments: [key(url)]),
@@ -58,7 +58,7 @@ public enum SourceArchive {
             let age = now.timeIntervalSince(at)
             guard age < (status == 200 ? okMaxAge : notFoundMaxAge) else { return nil }
             return Hit(status: status, body: row["body"] ?? Data())
-        }
+        } } ?? nil
     }
 
     /// Guarda 200 (so texto) e 404/410. Bloqueio/erro nao e resposta.

@@ -1477,7 +1477,7 @@ struct ItemDetailView: View {
         guard p.runModal() == .OK, let url = p.url else { return }
         Task {
             await model.linkLocalFolder(url, onlyItem: onlyItem ? row.id : nil)
-            downloads = (try? await model.db?.downloads(itemId: row.id)) ?? []
+            downloads = await model.read("arquivos do livro") { try await model.db?.downloads(itemId: row.id) } ?? []
         }
     }
 
@@ -1494,8 +1494,7 @@ struct ItemDetailView: View {
                                       // sobrescrever com "Sem resultado")
                                       guard let ok = await model
                                           .enrichItem(row.id) else { return }
-                                      edition = try? await model.db?
-                                          .editionInfo(itemId: row.id)
+                                      edition = await model.read("edição do livro") { try await model.db?.editionInfo(itemId: row.id) }
                                       if !ok {
                                           Log.write("enrich",
                                               "item \(row.id) '\(row.remoteName)': "
@@ -1512,8 +1511,7 @@ struct ItemDetailView: View {
                               onLinkAll: {
                                   Task {
                                       await model.linkConfiguredFolders()
-                                      downloads = (try? await model.db?
-                                          .downloads(itemId: row.id)) ?? []
+                                      downloads = await model.read("arquivos do livro") { try await model.db?.downloads(itemId: row.id) } ?? []
                                   }
                               },
                               loaded: loaded)
@@ -1528,16 +1526,14 @@ struct ItemDetailView: View {
                         await model.setCover(eid, imageData: data)
                         let vs = await model.coverVersions(eid)
                         coverVersions = vs
-                        edition = try? await model.db?
-                            .editionInfo(itemId: row.id)
+                        edition = await model.read("edição do livro") { try await model.db?.editionInfo(itemId: row.id) }
                         return vs
                     },
                     coverVersions: coverVersions,
                     onSelectCover: { url in
                         await model.selectCover(eid, url: url)
                         let vs = await model.coverVersions(eid)
-                        edition = try? await model.db?
-                            .editionInfo(itemId: row.id)
+                        edition = await model.read("edição do livro") { try await model.db?.editionInfo(itemId: row.id) }
                         return vs
                     },
                     // botao "Do arquivo…" so aparece com arquivo vinculado
@@ -1545,8 +1541,7 @@ struct ItemDetailView: View {
                         $0.localPath != nil }) ? {
                             _ = await model.extractCover(eid)
                             let vs = await model.coverVersions(eid)
-                            edition = try? await model.db?
-                                .editionInfo(itemId: row.id)
+                            edition = await model.read("edição do livro") { try await model.db?.editionInfo(itemId: row.id) }
                             return vs
                         } : nil) { pub, date, i13, i10, pg, pl, lang, kd in
                     Task {
@@ -1554,7 +1549,7 @@ struct ItemDetailView: View {
                             eid, publisher: pub, pubDate: date,
                             isbn13: i13, isbn10: i10, pages: pg,
                             place: pl, language: lang, kind: kd)
-                        edition = try? await model.db?.editionInfo(itemId: row.id)
+                        edition = await model.read("edição do livro") { try await model.db?.editionInfo(itemId: row.id) }
                     }
                 }
             }
@@ -1564,20 +1559,20 @@ struct ItemDetailView: View {
         .task(id: "\(row.id)-\(model.dataVersion)") {
             loaded = false
             let db = model.db
-            let dl = (try? await db?.downloads(itemId: row.id)) ?? []
+            let dl = await model.read("arquivos do livro") { try await db?.downloads(itemId: row.id) } ?? []
             guard !Task.isCancelled else { return }
             downloads = dl
-            let ed = try? await db?.editionInfo(itemId: row.id)
+            let ed = await model.read("edição do livro") { try await db?.editionInfo(itemId: row.id) }
             guard !Task.isCancelled else { return }
             edition = ed
             if let eid = edition?.id {
-                coverVersions = (try? await db?.editionCovers(eid)) ?? []
+                coverVersions = await model.read("capas") { try await db?.editionCovers(eid) } ?? []
                 guard !Task.isCancelled else { return }
             } else {
                 coverVersions = []
             }
             if let wid = edition?.workId {
-                let sibs = ((try? await db?.copiesOfWork(wid)) ?? [])
+                let sibs = (await model.read("outras cópias") { try await db?.copiesOfWork(wid) } ?? [])
                     .filter { $0.id != row.id }
                 guard !Task.isCancelled else { return }
                 siblings = sibs

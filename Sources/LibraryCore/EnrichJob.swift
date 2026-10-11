@@ -71,7 +71,7 @@ public enum EnrichJob {
     /// Execucao em curso mais recente (de qualquer processo).
     public static func read() -> Status? {
         guard let q = SharedDatabase.queue else { return nil }
-        return try? q.read { d -> Status? in
+        return Log.reading("status do enriquecimento") { try q.read { d -> Status? in
             guard let r = try Row.fetchOne(d, sql: """
                     SELECT pid, phase, updated_at FROM job_runs
                     WHERE kind='enrich' AND finished_at IS NULL
@@ -80,7 +80,7 @@ public enum EnrichJob {
             let at: Date = r["updated_at"]
             return Status(pid: r["pid"], phase: r["phase"] ?? "",
                           updated: at.timeIntervalSince1970)
-        }
+        } } ?? nil
     }
 
     /// O filho grava o resumo final e fecha a execucao.
@@ -98,7 +98,7 @@ public enum EnrichJob {
     /// Ultimo resumo (sobrevive ao processo — o app mostra num box).
     public static func lastResult() -> Result? {
         guard let q = SharedDatabase.queue else { return nil }
-        return try? q.read { d -> Result? in
+        return Log.reading("resultado do enriquecimento") { try q.read { d -> Result? in
             guard let r = try Row.fetchOne(d, sql: """
                     SELECT finished_at, summary FROM job_runs
                     WHERE kind='enrich' AND summary IS NOT NULL
@@ -106,7 +106,7 @@ public enum EnrichJob {
                     """) else { return nil }
             let at: Date = r["finished_at"]
             return Result(updated: at.timeIntervalSince1970, summary: r["summary"])
-        }
+        } } ?? nil
     }
 
     /// Fecha execucoes abertas sem processo vivo (crash, kill, Cancelar)

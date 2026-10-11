@@ -25,14 +25,22 @@ private func runEnrichJob(_ db: LibraryDatabase) async throws -> Bool {
         ?? FileManager.default.temporaryDirectory
     // copia do dia antes de mexer + guarda: se o enrich perder/trocar
     // dado bom, o banco volta sozinho ao estado de antes
-    try? await db.dailyBackup(dir: dir)
+    // sem copia o guarda ainda protege (snapshot proprio), mas a falha
+    // precisa aparecer no log — antes sumia
+    do { try await db.dailyBackup(dir: dir) } catch {
+        Log.write("backup", "copia diaria do agente falhou: \(error)")
+    }
     let (out, damage) = try await db.guarded(snapshotDir: dir) {
         try await db.enrichAll { phase in
             // cada fase vai pro status file — o app lê e mostra
             EnrichJob.update(phase)
         }
     }
-    let pend = (try? await db.pendingCount()) ?? -1
+    let pend: Int
+    do { pend = try await db.pendingCount() } catch {
+        Log.write("enrich", "contar pendentes falhou: \(error)")
+        pend = -1
+    }
     let summary: String
     if let (r, covers, ol, descs) = out {
         summary = "\(r.matched)/\(r.checked) com metadados"
@@ -235,7 +243,10 @@ struct HumbleBundleSearchApp: App {
                 for it in bad {
                     print("  \(it.id) \(it.name)")
                     if dry { continue }
-                    _ = try? await db.enrichItemCore(it.id)
+                    do { _ = try await db.enrichItemCore(it.id) } catch {
+                        print("  falhou: \(error)")
+                        Log.write("enrich", "reenrich \(it.id) falhou: \(error)")
+                    }
                     try? await Task.sleep(for: .milliseconds(250)) // educado com a API
                 }
                 if !dry {

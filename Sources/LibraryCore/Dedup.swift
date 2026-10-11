@@ -197,8 +197,10 @@ extension LibraryDatabase {
         try db.write { d in
             let eid = try Int64.fetchOne(d, sql:
                 "SELECT edition_id FROM items WHERE id=?", arguments: [itemId])
-            let users = eid.flatMap {
-                try? Int.fetchOne(d, sql:
+            // try (nao try?): contagem que falhava virava 0 e a edicao
+            // COMPARTILHADA migrava inteira, levando as outras copias junto
+            let users = try eid.flatMap {
+                try Int.fetchOne(d, sql:
                     "SELECT COUNT(*) FROM items WHERE edition_id=?",
                     arguments: [$0])
             } ?? 0

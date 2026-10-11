@@ -31,6 +31,15 @@ public enum Log {
     }()
 
     /// Anexa uma linha `timestamp categoria: mensagem`.
+    /// Leitura cuja falha devolve nil MAS fica no log — em vez de try?,
+    /// que fazia erro de banco parecer "nao tem".
+    public static func reading<T>(_ what: String, _ f: () throws -> T) -> T? {
+        do { return try f() } catch {
+            write("db", "ler \(what) falhou: \(error)")
+            return nil
+        }
+    }
+
     public static func write(_ category: String, _ message: String) {
         writeLine(to: url, maxBytes: maxBytes,
                   category: category, message: message)

@@ -206,7 +206,7 @@ struct WorkDetailView: View {
                  + "e séries migram. Não tem desfazer.")
         }
         .task(id: model.dataVersion) {
-            copies = (try? await model.db?.copiesOfWork(work.id)) ?? []
+            copies = await model.read("cópias da obra") { try await model.db?.copiesOfWork(work.id) } ?? []
             if seriesName.isEmpty, let s = await model.workSeries(work.id).first {
                 seriesName = s.name
                 seriesVolume = s.volume ?? "" // volume guardado — sem isso salvar apagava

@@ -211,6 +211,22 @@ final class LibraryModel {
         if backStack.count > 30 { backStack.removeFirst() }
     }
 
+    /// Leitura do banco pra tela. Falha nao vira "vazio" calado (detalhe
+    /// sem arquivos, lista sem bundles): vai pro log e avisa — uma vez por
+    /// tipo de leitura, pra nao empilhar alertas.
+    func read<T>(_ what: String, _ f: () async throws -> T?) async -> T? {
+        do { return try await f() } catch {
+            Log.write("ui", "ler \(what) falhou: \(error)")
+            if !reportedReads.contains(what) {
+                reportedReads.insert(what)
+                alertTitle = "Erro ao ler a biblioteca"
+                alertMessage = "Não foi possível ler \(what): \(error.localizedDescription)"
+            }
+            return nil
+        }
+    }
+    private var reportedReads = Set<String>()
+
     /// Opcoes do app no banco. Chaves que ainda estao no UserDefaults (versao
     /// anterior) entram no banco e saem de la, uma vez.
     static let prefKeys = ["search.query", "search.saved", "books.download", "books.organize"]
@@ -367,9 +383,9 @@ final class LibraryModel {
     /// escreve no banco por fora; com o app aberto, lastSync/syncRuns/
     /// pendingCount ficavam velhos até alguém mexer num filtro.
     func refreshSyncStatus() async {
-        syncRuns = (try? await db?.syncRuns()) ?? syncRuns
-        if let s = try? await db?.lastSync() { lastSync = s.finishedAt }
-        pendingCount = (try? await db?.pendingCount()) ?? pendingCount
+        syncRuns = await read("histórico de sync") { try await db?.syncRuns() } ?? syncRuns
+        if let s = await read("último sync", { try await db?.lastSync() }) { lastSync = s.finishedAt }
+        pendingCount = await read("pendentes") { try await db?.pendingCount() } ?? pendingCount
     }
 
     func load() async {
@@ -449,7 +465,7 @@ final class LibraryModel {
             // morre AQUI no sleep — com try? cada tecla dispararia reload
             if debounced { try await Task.sleep(for: .milliseconds(150)) }
             pendingCount = (try await db?.pendingCount()) ?? 0
-            purchases = (try? await db?.purchaseRows(sort: purchaseSort)) ?? purchases
+            purchases = await read("bundles") { try await db?.purchaseRows(sort: purchaseSort) } ?? purchases
             switch selection {
             case .works:
                 var rows = (try await db?.workRows(
@@ -913,7 +929,7 @@ final class LibraryModel {
     /// ou sem sinopse).
     func enrichPending() {
         startEnrich {
-            let ids = (try? await self.db?.pendingItemIds()) ?? []
+            let ids = await self.read("livros pendentes") { try await self.db?.pendingItemIds() } ?? []
             await self.enrichItems(Set(ids))
         }
     }

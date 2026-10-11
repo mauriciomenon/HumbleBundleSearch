@@ -75,7 +75,9 @@ extension LibraryDatabase {
 
             if machineOwners[purchaseId] == nil {
                 machineOwners[purchaseId] = Dictionary(
-                    ((try? items(purchaseId: purchaseId)) ?? [])
+                    // leitura que falha nao pode virar "bundle vazio": sem os
+                    // donos, homonimos do mesmo bundle colidiam no machine_name
+                    try items(purchaseId: purchaseId)
                         .map { ($0.machineName, $0.remoteName) },
                     uniquingKeysWith: { a, _ in a })
             }

@@ -945,7 +945,9 @@ extension LibraryDatabase {
         pubFetch: @Sendable (String) async -> PublisherMeta.Result
             = PublisherMeta.fetch
     ) async -> Bool {
-        guard let pub = try? await db.read({ d in
+        let row: (eid: Int64, wid: Int64, url: String?, cover: String, wdesc: String)?
+        do {
+            row = try await db.read({ d in
             try Row.fetchOne(d, sql: """
                 SELECT e.id AS eid, e.work_id AS wid,
                        json_extract(i.extras,'$.url') AS url,
@@ -958,8 +960,14 @@ extension LibraryDatabase {
             .map { (eid: $0["eid"] as Int64, wid: $0["wid"] as Int64,
                     url: $0["url"] as String?, cover: $0["cover"] as String,
                     wdesc: $0["wdesc"] as String) }
-        }), let url = pub.url, !url.isEmpty,
-           pub.cover.isEmpty || pub.wdesc.isEmpty else { return false }
+            })
+        } catch {
+            // leitura que falha nao e "sem pagina": registra
+            Log.write("enrich", "ler item \(itemId) pra pagina da editora falhou: \(error)")
+            return false
+        }
+        guard let pub = row, let url = pub.url, !url.isEmpty,
+              pub.cover.isEmpty || pub.wdesc.isEmpty else { return false }
         let m = await pubFetch(url)
         do {
             try await db.write { d in
