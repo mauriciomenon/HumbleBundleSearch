@@ -1,4 +1,5 @@
 import SwiftUI
+import LibraryCore
 
 /// Faixa de filtros ativos no topo da lista do meio. Antes, clicar numa
 /// barra das estatisticas (editora, ano, formato…) filtrava a lista sem
@@ -7,6 +8,8 @@ import SwiftUI
 /// que ja aparece no proprio campo).
 struct ActiveFiltersBar: View {
     @Bindable var model: LibraryModel
+    @State private var editing = false
+    @State private var draft = SearchQuery()
 
     private var isWorks: Bool { model.selection == .works }
 
@@ -28,6 +31,10 @@ struct ActiveFiltersBar: View {
                         model.enrichPending()
                     }
                     .disabled(model.isBusy)
+                }
+                Button("Condições avançadas (regex, não contém…)…") {
+                    draft = model.listConditions ?? SearchQuery()
+                    editing = true
                 }
             }
             Divider()
@@ -87,6 +94,11 @@ struct ActiveFiltersBar: View {
         if isWorks && model.dupOnly {
             c.append(("Só duplicadas", { model.dupOnly = false }))
         }
+        if !isWorks, let q = model.listConditions {
+            let label = model.listConditionsError.map { "Condições: \($0)" }
+                ?? "Condições (\(q.rules.count))"
+            c.append((label, { model.listConditions = nil }))
+        }
         if !isWorks && model.fuzzyMode {
             c.append(("Busca fuzzy", { model.fuzzyMode = false }))
         }
@@ -130,6 +142,27 @@ struct ActiveFiltersBar: View {
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
+        }
+        .sheet(isPresented: $editing) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Condições avançadas na lista").font(uiStyle(.headline))
+                RuleEditor(query: $draft)
+                HStack {
+                    if model.listConditions != nil {
+                        Button("Remover", role: .destructive) {
+                            model.listConditions = nil; editing = false
+                        }
+                    }
+                    Spacer()
+                    Button("Cancelar", role: .cancel) { editing = false }
+                    Button("Aplicar") {
+                        model.listConditions = draft; editing = false
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding()
+            .frame(minWidth: 720)
         }
         Divider()
     }

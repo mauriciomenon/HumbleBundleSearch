@@ -49,6 +49,10 @@ final class LibraryModel {
     }
     var searchBooks: [SearchBook] = []
     var searchOffset: CGFloat = 0
+    /// Condicoes avancadas aplicadas a lista de livros (Filtrar), nil = sem.
+    var listConditions: SearchQuery?
+    /// Regex invalida etc. — mostrado no chip em vez de filtrar errado.
+    var listConditionsError: String?
     let booksFolder = BooksFolderModel()
     var formats: [String] = []
     var publishers: [String] = []
@@ -164,7 +168,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(purchaseSort.rawValue)"
+        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(purchaseSort.rawValue)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -180,6 +184,7 @@ final class LibraryModel {
         var search: String, fuzzy: Bool
         var format, publisher, year, pubYear, author, store: String?
         var pendingOnly: Bool, dupOnly: Bool
+        var conditions: SearchQuery?
     }
     var backStack: [NavSnap] = []
 
@@ -189,7 +194,8 @@ final class LibraryModel {
                 format: formatFilter, publisher: publisherFilter,
                 year: yearFilter, pubYear: pubYearFilter,
                 author: authorFilter, store: storeFilter,
-                pendingOnly: pendingOnly, dupOnly: dupOnly)
+                pendingOnly: pendingOnly, dupOnly: dupOnly,
+                conditions: listConditions)
     }
 
     /// Empilha o estado atual (teto de 30 — historico infinito nao ajuda).
@@ -222,6 +228,21 @@ final class LibraryModel {
     }
 
     private static let savedKey = "search.saved"
+
+    /// Filtra a lista pelas condicoes avancadas (mesma regra da Pesquisa).
+    /// Condicao invalida nao filtra: o erro aparece no chip.
+    func applyConditions(_ rows: [ItemRow]) async throws -> [ItemRow] {
+        listConditionsError = nil
+        guard let q = listConditions else { return rows }
+        let books = try await db?.searchBooks() ?? []
+        do {
+            let ok = Set(try AdvancedSearch.filter(books, q).map(\.id))
+            return rows.filter { ok.contains($0.id) }
+        } catch {
+            listConditionsError = error.localizedDescription
+            return rows
+        }
+    }
 
     static func loadSaved() -> [String: SearchQuery] {
         guard let data = UserDefaults.standard.data(forKey: savedKey) else { return [:] }
@@ -273,6 +294,7 @@ final class LibraryModel {
         yearFilter = s.year; pubYearFilter = s.pubYear
         authorFilter = s.author; storeFilter = s.store
         pendingOnly = s.pendingOnly; dupOnly = s.dupOnly
+        listConditions = s.conditions
         return s
     }
 
@@ -330,6 +352,7 @@ final class LibraryModel {
         formatFilter = nil; publisherFilter = nil; yearFilter = nil
         pubYearFilter = nil; authorFilter = nil
         storeFilter = nil; pendingOnly = false; dupOnly = false
+        listConditions = nil
     }
 
     /// Status de sync/pendência sem reload pesado — o AGENTE diário
@@ -459,6 +482,7 @@ final class LibraryModel {
                         .sorted { $0.1 < $1.1 }
                         .map(\.0)
                 }
+                rows = try await applyConditions(rows)
                 items = rows
             }
         } catch {
