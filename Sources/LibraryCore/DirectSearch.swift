@@ -53,21 +53,34 @@ public enum DirectSearch {
             if c == ")" { out.append(.rparen); i = text.index(after: i); continue }
             if peek("&&") { out.append(.and); i = text.index(i, offsetBy: 2); continue }
             if peek("||") { out.append(.or); i = text.index(i, offsetBy: 2); continue }
-            if c == "!" || c == "-" { out.append(.not); i = text.index(after: i); continue }
-            // termo: [campo:]valor
+            // "-" so e NAO colado ao termo ("-packt"); sozinho e texto
+            // ("Python - Data Science")
+            if c == "!" || (c == "-" && text.index(after: i) < text.endIndex
+                                     && !text[text.index(after: i)].isWhitespace) {
+                out.append(.not); i = text.index(after: i); continue
+            }
+            // termo: [campo:]valor — so campo conhecido; "Course:" de um
+            // titulo colado continua texto
             var field: String?
             var j = i
             while j < text.endIndex, text[j].isLetter { j = text.index(after: j) }
-            if j < text.endIndex, j > i, text[j] == ":" {
+            // campo desconhecido colado ao valor ("cor:azul") segue como
+            // campo (e da o erro); seguido de espaco/fim e palavra de titulo
+            let afterColon = j < text.endIndex ? text.index(after: j) : j
+            if j < text.endIndex, j > i, text[j] == ":",
+               fields[String(text[i..<j]).lowercased()] != nil
+                || (afterColon < text.endIndex && !text[afterColon].isWhitespace) {
                 field = String(text[i..<j]).lowercased()
                 i = text.index(after: j)
+                // editora:!packt = NAO editora contem packt
+                if i < text.endIndex, text[i] == "!" { out.append(.not); i = text.index(after: i) }
             }
             let (value, quoted, regex, next) = try readValue(text, from: i)
             i = next
             if field == nil, !quoted, !regex {
-                switch value.uppercased() {
-                // so os operadores em ingles: "e"/"ou" sao palavras comuns
-                // em titulos ("Python e Dados") e nao podem virar operador
+                switch value {
+                // so em ingles e MAIUSCULAS: "e"/"ou" e "not"/"or" minusculos
+                // sao palavras de titulo ("Things Not Seen")
                 case "AND": out.append(.and); continue
                 case "OR": out.append(.or); continue
                 case "NOT": out.append(.not); continue
@@ -106,7 +119,9 @@ public enum DirectSearch {
             return (v, c == "\"", c == "/", text.index(after: j))
         }
         var j = start
-        while j < text.endIndex, !text[j].isWhitespace, text[j] != "(", text[j] != ")" {
+        // para tambem em && e || colados: "python&&rust"
+        while j < text.endIndex, !text[j].isWhitespace, text[j] != "(", text[j] != ")",
+              !text[j...].hasPrefix("&&"), !text[j...].hasPrefix("||") {
             j = text.index(after: j)
         }
         return (String(text[start..<j]), false, false, j)
@@ -126,35 +141,51 @@ public enum DirectSearch {
 
         mutating func orExpr() throws -> SearchItem {
             var left = try andExpr()
+            var chainingNor = false
             while !atEnd, tokens[pos] == .or || tokens[pos] == .nor {
                 let nor = tokens[pos] == .nor
                 pos += 1
                 guard !atEnd else { throw SearchError.parse("\(nor ? "NOR" : "OR") sem termo à direita") }
                 let right = try andExpr()
-                left = nor ? .group(SearchGroup(logic: .nor, items: [left, right]))
-                           : join(.or, left, right)
+                // a NOR b NOR c = nenhuma das tres (como o bloco NOR), nao
+                // NOR(NOR(a,b),c)
+                left = nor ? chain(.nor, left, right, extend: chainingNor) : join(.or, left, right)
+                chainingNor = nor
             }
             return left
         }
 
         mutating func andExpr() throws -> SearchItem {
             var left = try unary()
+            var chainingNand = false
             while !atEnd {
                 let t = tokens[pos]
                 if t == .and || t == .nand {
                     pos += 1
                     guard !atEnd else { throw SearchError.parse("\(t == .nand ? "NAND" : "AND") sem termo à direita") }
                     let right = try unary()
-                    left = t == .nand ? .group(SearchGroup(logic: .nand, items: [left, right]))
+                    // a NAND b NAND c = nem todas as tres
+                    left = t == .nand ? chain(.nand, left, right, extend: chainingNand)
                                       : join(.and, left, right)
+                    chainingNand = t == .nand
                 } else if t == .rparen || t == .or || t == .nor {
                     break
                 } else {
                     // lado a lado = E
                     left = join(.and, left, try unary())
+                    chainingNand = false
                 }
             }
             return left
+        }
+
+        /// NAND/NOR seguidos do mesmo operador acumulam no mesmo grupo.
+        func chain(_ logic: SearchLogic, _ l: SearchItem, _ r: SearchItem, extend: Bool) -> SearchItem {
+            if extend, case .group(var g) = l, g.logic == logic {
+                g.items.append(r)
+                return .group(g)
+            }
+            return .group(SearchGroup(logic: logic, items: [l, r]))
         }
 
         mutating func unary() throws -> SearchItem {
@@ -210,6 +241,10 @@ public enum DirectSearch {
         }
         if !quoted, let first = value.first, "><=".contains(first) {
             let rest = String(value.dropFirst())
+            // "ano:> 2020" deixava o 2020 virar texto solto, sem aviso
+            guard !rest.isEmpty else {
+                throw SearchError.parse("campo \(field): falta o valor depois de \(first) (sem espaço: \(field):\(first)2020)")
+            }
             switch first {
             case ">": return .rule(SearchRule(field: f, op: .greater, value: rest))
             case "<": return .rule(SearchRule(field: f, op: .less, value: rest))

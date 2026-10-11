@@ -289,7 +289,7 @@ struct StatsContent: View {
 
             if !stats.editionsPerPubYear.isEmpty {
                 let n = stats.editionsPerPubYear.count
-                SectionCard(title: "Edições por ano de publicação — clique filtra",
+                SectionCard(title: "Livros por ano de publicação — clique filtra",
                             icon: "books.vertical") {
                     // mesmo espaço, 1/3 a menos de barras: o terço mais
                     // antigo fica na rolagem

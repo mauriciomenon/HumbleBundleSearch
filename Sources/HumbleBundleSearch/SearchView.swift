@@ -9,6 +9,15 @@ struct SearchView: View {
     @Bindable var model: LibraryModel
     var onOpenItem: (Int64) -> Void
 
+    /// Livros que passam pela barra direta (todos, se vazia ou invalida —
+    /// o erro aparece embaixo).
+    private var directBooks: [SearchBook] {
+        guard let d = try? DirectSearch.parse(model.directQuery),
+              let hits = try? AdvancedSearch.filter(model.searchBooks, SearchQuery(root: d))
+        else { return model.searchBooks }
+        return hits
+    }
+
     var body: some View {
         // direta E avancada: as duas valem juntas
         let outcome = Result { () throws -> [SearchBook] in
@@ -26,7 +35,9 @@ struct SearchView: View {
                         SavedSearchesMenu(model: model)
                     }
                 } content: {
-                    RuleEditor(query: $model.searchQuery, books: model.searchBooks)
+                    // contagens do editor ja sobre o que a barra direta deixou
+                    // passar: "Resultado" bate com a lista (direta AND avancada)
+                    RuleEditor(query: $model.searchQuery, books: directBooks)
                 }
                 switch outcome {
                 case .failure(let e):
@@ -128,8 +139,9 @@ private struct DirectSearchBar: View {
             Group {
                 Text("`&&` `AND` — os dois").font(uiStyle(.callout))
                 Text("`||` `OR` — qualquer um")
-                Text("`!` `-` `NOT` — negação (prefixo)")
-                Text("`NAND` — não os dois juntos · `NOR` — nenhum dos dois")
+                Text("`!termo` `-termo` `NOT` — negação (colado ao termo; `editora:!packt`)")
+                Text("`a NAND b NAND c` — nem todos · `a NOR b NOR c` — nenhum")
+                Text("operadores só em MAIÚSCULAS: not, or minúsculos são texto")
                 Text("`( )` agrupa · termos lado a lado = AND")
                 Text("termo solto procura em título, autor e editora")
                 Text("`autor:\"Zed Shaw\"` `editora:packt` (contém) · `ano:=2022` (igual)")
@@ -149,6 +161,9 @@ private struct DirectSearchBar: View {
 struct RuleEditor: View {
     @Binding var query: SearchQuery
     var books: [SearchBook] = []
+    /// true: conta obras (Pesquisa); false: conta copias, como a lista
+    /// "Todos os livros" que as condicoes filtram
+    var distinct = true
 
     /// Letra de cada condicao, na ordem em que aparecem (A, B, …, Z, AA…).
     private var letters: [UUID: String] {
@@ -195,7 +210,7 @@ struct RuleEditor: View {
             .padding(12)
             .background(Palette.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
 
-            GroupEditor(group: $query.root, books: books, letters: letters, depth: 0, onRemove: nil)
+            GroupEditor(group: $query.root, books: books, distinct: distinct, letters: letters, depth: 0, onRemove: nil)
         }
     }
 }
@@ -228,6 +243,7 @@ private extension SearchLogic {
 private struct GroupEditor: View {
     @Binding var group: SearchGroup
     let books: [SearchBook]
+    let distinct: Bool
     let letters: [UUID: String]
     let depth: Int
     /// nil no grupo raiz (não se remove)
@@ -279,7 +295,7 @@ private struct GroupEditor: View {
             }
             .font(uiStyle(.callout))
             .padding(.top, 14)
-            GroupOutput(count: Result { try AdvancedSearch.count(books, group) },
+            GroupOutput(count: Result { try AdvancedSearch.count(books, group, distinct: distinct) },
                         root: onRemove == nil)
                 .padding(.top, 14)
         }
@@ -306,13 +322,13 @@ private struct GroupEditor: View {
                     canRemove: group.items.count > 1 || onRemove != nil) {
                     group.items.removeAll { $0.id == item.id }
                 }
-                RuleOutput(count: Result { try AdvancedSearch.count(books, r) })
+                RuleOutput(count: Result { try AdvancedSearch.count(books, r, distinct: distinct) })
             }
         case .group:
             AnyView(GroupEditor(group: Binding(
                 get: { if case .group(let g) = group.items[i] { g } else { SearchGroup() } },
                 set: { group.items[i] = .group($0) }),
-                books: books, letters: letters, depth: depth + 1,
+                books: books, distinct: distinct, letters: letters, depth: depth + 1,
                 onRemove: { group.items.removeAll { $0.id == item.id } }))
                 .padding(.leading, 38)
         }

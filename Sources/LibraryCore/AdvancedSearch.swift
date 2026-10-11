@@ -235,9 +235,10 @@ public enum AdvancedSearch {
 
     /// Quantos livros saem de um grupo (indicador de saida no editor).
     /// nil = grupo sem nada ativo (nao filtra) — distinto de 0.
-    public static func count(_ books: [SearchBook], _ g: SearchGroup) throws -> Int? {
+    public static func count(_ books: [SearchBook], _ g: SearchGroup, distinct: Bool = true) throws -> Int? {
         guard let test = try compile(g) else { return nil }
-        return distinctCount(books.filter(test))
+        let hits = books.filter(test)
+        return distinct ? distinctCount(hits) : hits.count
     }
 
     /// Livros distintos (copias da mesma obra contam uma vez) — o mesmo
@@ -247,9 +248,10 @@ public enum AdvancedSearch {
     }
 
     /// Idem, uma condicao sozinha; nil quando falta valor.
-    public static func count(_ books: [SearchBook], _ r: SearchRule) throws -> Int? {
-        guard !r.op.needsValue || !r.value.isEmpty else { return nil }
-        return distinctCount(books.filter(try compile(r)))
+    public static func count(_ books: [SearchBook], _ r: SearchRule, distinct: Bool = true) throws -> Int? {
+        guard r.isActive else { return nil }
+        let hits = books.filter(try compile(r))
+        return distinct ? distinctCount(hits) : hits.count
     }
 
     /// Grupo → predicado; nil quando nao tem nada ativo (regra sem valor
@@ -259,7 +261,7 @@ public enum AdvancedSearch {
         var tests: [(SearchBook) -> Bool] = []
         for item in g.items {
             switch item {
-            case .rule(let r) where !r.op.needsValue || !r.value.isEmpty:
+            case .rule(let r) where r.isActive:
                 tests.append(try compile(r))
             case .rule: continue
             case .group(let sub):
@@ -305,13 +307,21 @@ public enum AdvancedSearch {
                 }
             }
         case .regex, .notRegex:
+            // sem diferenciar = como os outros operadores: caixa, acento e
+            // ’/' — acento sai do texto E do padrao; caixa fica com a opcao
+            // da regex (dobrar caixa no padrao viraria \D em \d)
+            let fold: (String) -> String = r.caseSensitive ? { $0 } : {
+                $0.replacingOccurrences(of: "\u{2019}", with: "'")
+                    .folding(options: .diacriticInsensitive, locale: nil)
+            }
             let re: NSRegularExpression
             do {
                 re = try NSRegularExpression(
-                    pattern: r.value, options: r.caseSensitive ? [] : [.caseInsensitive])
+                    pattern: fold(r.value), options: r.caseSensitive ? [] : [.caseInsensitive])
             } catch { throw SearchError.badRegex(r.value) }
             let one: (String) -> Bool = {
-                re.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil
+                let s = fold($0)
+                return re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
             }
             return predicate(field, negative: r.op.isNegative, one)
         default:
@@ -383,5 +393,15 @@ extension LibraryDatabase {
                     description: r["description"], language: r["language"])
             }
         }
+    }
+}
+
+extension SearchRule {
+    /// Regra que filtra: sem valor (ou so espacos — que viravam "" e
+    /// casavam com tudo) nao conta. Na regex o espaco e padrao valido.
+    var isActive: Bool {
+        guard op.needsValue else { return true }
+        return op == .regex || op == .notRegex
+            ? !value.isEmpty : !value.trimmingCharacters(in: .whitespaces).isEmpty
     }
 }

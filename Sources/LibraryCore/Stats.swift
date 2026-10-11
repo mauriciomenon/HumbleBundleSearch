@@ -134,10 +134,12 @@ extension LibraryDatabase {
                 GROUP BY a.id ORDER BY value DESC, label
                 """)
             s.editionsPerPubYear = try StatPoint.fetchAll(d, sql: """
-                SELECT substr(pub_date,1,4) AS label, COUNT(DISTINCT id) AS value
-                FROM editions
-                WHERE pub_date IS NOT NULL
-                  AND substr(pub_date,1,4) GLOB '[0-9][0-9][0-9][0-9]'
+                -- livros (itens), a mesma unidade da lista que o clique abre;
+                -- edicao sem copia nao conta
+                SELECT substr(e.pub_date,1,4) AS label, COUNT(i.id) AS value
+                FROM items i JOIN editions e ON e.id = i.edition_id
+                WHERE e.pub_date IS NOT NULL
+                  AND substr(e.pub_date,1,4) GLOB '[0-9][0-9][0-9][0-9]'
                 GROUP BY label ORDER BY label
                 """)
             s.filesPerFormat = try StatPoint.fetchAll(d, sql: """
@@ -153,7 +155,12 @@ extension LibraryDatabase {
                 """)
             s.totalPurchases = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM purchases") ?? 0
             s.totalItems = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM items") ?? 0
-            s.totalWorks = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM works") ?? 0
+            // mesma unidade da Pesquisa e da saude: obra com copia, e livro
+            // ainda sem edicao conta como obra propria (obra sem copia nao)
+            s.totalWorks = try Int.fetchOne(d, sql: """
+                SELECT COUNT(DISTINCT COALESCE(e.work_id, -i.id))
+                FROM items i LEFT JOIN editions e ON e.id = i.edition_id
+                """) ?? 0
             s.totalDownloads = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM downloads") ?? 0
             s.totalBytes = try Int64.fetchOne(d,
                 sql: "SELECT COALESCE(SUM(size_bytes),0) FROM downloads") ?? 0

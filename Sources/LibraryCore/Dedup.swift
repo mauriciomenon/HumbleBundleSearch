@@ -49,7 +49,12 @@ extension LibraryDatabase {
                      WHERE ws.work_id = w.id) AS series,
                   MIN(COALESCE(e.publisher,
                      json_extract(i.extras,'$.payee'))) AS publisher,
-                  COUNT(DISTINCT i.id) AS copies,
+                  -- todas as copias da obra, nao so as que passaram nos filtros
+                  -- (com Formato=PDF, a copia so-EPUB sumia e "so duplicadas"
+                  -- escondia duplicata real)
+                  (SELECT COUNT(DISTINCT i2.id) FROM items i2
+                     JOIN editions e2 ON e2.id = i2.edition_id
+                     WHERE e2.work_id = w.id) AS copies,
                   COALESCE(MAX(json_extract(e.extras,'$.skeleton')),0) AS pending,
                   GROUP_CONCAT(DISTINCT p.title) AS bundles,
                   (SELECT json_extract(e2.extras,'$.cover') FROM editions e2

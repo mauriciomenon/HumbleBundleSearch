@@ -60,3 +60,39 @@ private func hits(_ text: String) throws -> [Int64] {
     #expect(AdvancedSearch.describe(g, rule: AdvancedSearch.phrase)
             == "(autor está vazio OR formato contém “mobi”) AND NOT editora contém “packt”")
 }
+
+/// Achados da auditoria: cadeias NOR/NAND n-arias, operadores colados,
+/// palavras de titulo que nao sao operador, ano:> com espaco, titulo
+/// colado com ":", regex sem acento e valor so com espacos.
+@Test func directSearchAuditFixes() throws {
+    // a NOR b NOR c = nenhuma das tres (Learning Go so tem "go")
+    #expect(try hits("python NOR rust NOR go") == [])
+    #expect(try hits("python NOR rust NOR fluent") == [1])
+    // a NAND b NAND c = nem todas (Fluent Python casa as tres → fora)
+    #expect(try hits("python NAND fluent NAND editora:reilly") == [1, 3, 4])
+    // operadores colados
+    #expect(try hits("python&&crash") == [4])
+    #expect(try hits("go||rust") == [1, 3])
+    #expect(try hits("python editora:!reilly") == [4])
+    // minusculas e "-" solto sao texto
+    #expect(try hits("crash not") == [])        // "not" e termo: nenhum titulo tem
+    #expect(try hits("python - crash") == [])   // "-" sozinho e termo
+    // ano:> com espaco: erro claro, nao texto solto
+    #expect(throws: SearchError.self) { try hits("ano:> 2020") }
+    // titulo colado com ":" (campo desconhecido) e texto
+    #expect(try hits("Python Crash Course: A") == [])
+    #expect(try hits("Course:") == []) // termo com ":", sem erro
+}
+
+@Test func regexIgnoresAccentsAndBlankValueDoesNotFilter() throws {
+    let b = [SearchBook(id: 9, title: "Casa do Código", authors: [], publisher: "O’Reilly",
+                        pubYear: nil, formats: [])]
+    func n(_ r: SearchRule) throws -> Int { try AdvancedSearch.filter(b, SearchQuery(rules: [r])).count }
+    #expect(try n(SearchRule(field: .title, op: .regex, value: "codigo")) == 1)
+    #expect(try n(SearchRule(field: .publisher, op: .regex, value: "^o'reilly")) == 1)
+    #expect(try n(SearchRule(field: .title, op: .regex, value: "codigo", caseSensitive: true)) == 0)
+    // so espacos = sem valor: nao filtra (antes "comeca com \" \"" casava tudo e
+    // "nao contem" zerava)
+    #expect(try n(SearchRule(field: .title, op: .notContains, value: "  ")) == 1)
+    #expect(try AdvancedSearch.count(b, SearchRule(field: .title, op: .startsWith, value: " ")) == nil)
+}

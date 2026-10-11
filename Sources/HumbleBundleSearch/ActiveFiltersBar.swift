@@ -146,7 +146,7 @@ struct ActiveFiltersBar: View {
         .sheet(isPresented: $editing) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Condições avançadas na lista").font(uiStyle(.headline))
-                RuleEditor(query: $draft, books: model.searchBooks)
+                RuleEditor(query: $draft, books: model.searchBooks, distinct: false)
                 HStack {
                     if model.listConditions != nil {
                         Button("Remover", role: .destructive) {
