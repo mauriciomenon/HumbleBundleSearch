@@ -192,6 +192,9 @@ extension LibraryDatabase {
             // antes de registrar a versao)
             let becomesSelected = select || hasCover.isEmpty || hasCover == url
             if becomesSelected {
+                // a fonte da capa e conhecida: declarada aqui, nao herdada de
+                // outra gravacao que esteja com fonte ativa na mesma conexao
+                try Self.setSource(d, src)
                 try d.execute(sql: """
                     UPDATE editions SET extras =
                         json_set(COALESCE(extras,'{}'),'$.cover',?)

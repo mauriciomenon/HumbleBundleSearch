@@ -14,12 +14,26 @@ import GRDB
 public enum SharedDatabase {
     /// Escrita so no inicio do processo (load/runCLI); unsafe = sem lock.
     nonisolated(unsafe) public private(set) static var queue: DatabaseQueue?
+    /// Conexao SO DE LEITURA, separada: leituras rapidas da UI (status do
+    /// enriquecimento a cada 2 s) na `queue` esperavam a transacao longa do
+    /// ator (import, rebuildFTS, exclusao) e travavam a janela. Em WAL a
+    /// leitura numa conexao propria nao espera escrita.
+    nonisolated(unsafe) public private(set) static var reader: DatabaseQueue?
+
+    /// Para leitura: a conexao propria quando ha, senao a principal.
+    static var readQueue: DatabaseQueue? { reader ?? queue }
 
     public static func attach(_ lib: LibraryDatabase) {
         queue = lib.db
+        reader = nil
         // so o banco real (com arquivo) aposenta os JSON da versao antiga
         // e carrega as opcoes (banco em memoria de teste nao mexe nelas)
-        guard lib.path != nil else { return }
+        guard let path = lib.path else { return }
+        var cfg = Configuration()
+        cfg.readonly = true
+        do { reader = try DatabaseQueue(path: path, configuration: cfg) } catch {
+            Log.write("db", "conexao de leitura nao abriu (segue na principal): \(error)")
+        }
         EnrichJob.removeLegacyFiles()
         // HBS_DB = copia de teste: nao pode levar (e apagar) as opcoes
         // antigas da biblioteca real

@@ -2191,3 +2191,36 @@ import GRDB
         .allSatisfy { !$0.contains(".bak-") })
     #expect(!files.contains { $0.hasSuffix("-wal") })
 }
+
+/// ISBN da URL do Humble que ja pertence a edicao de OUTRA obra nao liga o
+/// item a ela (o item ficava preso ao livro errado, fora da fila).
+@Test func skeletonIgnoresURLISBNOfAnotherWork() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var docker = Item(purchaseId: p, remoteName: "The Docker Workshop", machineName: "dw")
+    docker.id = try await lib.upsertItem(docker)
+    var d = EditionDraft(); d.title = "The Docker Workshop"; d.isbn13 = "9781838983444"
+    try await lib.apply(d, to: docker)
+    let azure = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Microsoft Azure Fundamentals",
+        machineName: "az", extras: #"{"url":"https://www.packtpub.com/product/x/9781838983444","payee":"Packt"}"#))
+    _ = try await lib.upsertDownload(Download(itemId: azure, format: "pdf")) // e livro
+    _ = try await lib.createSkeletalEditions()
+    let a = try #require(try await lib.editionInfo(itemId: azure))
+    let dk = try #require(try await lib.editionInfo(itemId: docker.id!))
+    #expect(a.id != dk.id)
+    #expect(a.isbn13 == nil)
+    #expect(try await lib.pendingItemIds().contains(azure))
+}
+
+/// Copia digital nao funde no livro impresso de mesmo ISBN.
+@Test func isbnMergeSkipsPrintEditions() async throws {
+    let lib = try LibraryDatabase()
+    let w = try await lib.upsertWork(title: "Livro", subtitle: nil, language: nil, description: nil)
+    _ = try await lib.insertEdition(Edition(workId: w, publisher: nil, pubDate: nil, isbn10: nil,
+        isbn13: "9781593278557", pages: nil, place: nil, kind: "print", language: nil, extras: nil))
+    #expect(try await lib.editionIdByISBN(isbn13: "9781593278557", isbn10: nil) == nil)
+    let dig = try await lib.insertEdition(Edition(workId: w, publisher: nil, pubDate: nil, isbn10: nil,
+        isbn13: "9781593278557", pages: nil, place: nil, kind: "digital", language: nil, extras: nil))
+    #expect(try await lib.editionIdByISBN(isbn13: "9781593278557", isbn10: nil) == dig)
+}

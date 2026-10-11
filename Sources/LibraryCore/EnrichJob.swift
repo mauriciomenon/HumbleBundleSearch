@@ -70,7 +70,7 @@ public enum EnrichJob {
 
     /// Execucao em curso mais recente (de qualquer processo).
     public static func read() -> Status? {
-        guard let q = SharedDatabase.queue else { return nil }
+        guard let q = SharedDatabase.readQueue else { return nil }
         return Log.reading("status do enriquecimento") { try q.read { d -> Status? in
             guard let r = try Row.fetchOne(d, sql: """
                     SELECT pid, phase, updated_at FROM job_runs
@@ -97,7 +97,7 @@ public enum EnrichJob {
 
     /// Ultimo resumo (sobrevive ao processo — o app mostra num box).
     public static func lastResult() -> Result? {
-        guard let q = SharedDatabase.queue else { return nil }
+        guard let q = SharedDatabase.readQueue else { return nil }
         return Log.reading("resultado do enriquecimento") { try q.read { d -> Result? in
             guard let r = try Row.fetchOne(d, sql: """
                     SELECT finished_at, summary FROM job_runs

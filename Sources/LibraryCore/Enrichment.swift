@@ -1188,9 +1188,18 @@ extension LibraryDatabase {
             for (_, sub) in subgroups {
                 guard let first = sub.first else { continue }
                 let payee = Self.payeeInExtras(first.extras)
-                let isbn = Self.isbnInExtras(first.extras)
+                var isbn = Self.isbnInExtras(first.extras)
                 let workId = try upsertWork(title: first.remoteName, subtitle: nil,
                                             language: nil, description: nil)
+                // ISBN da URL do Humble nao e conferido (as vezes e de outro
+                // livro). Ja sendo de edicao de OUTRA obra, esta contradito:
+                // sem ele, o item nao e ligado ao livro errado e segue
+                // pendente pro enriquecimento, que confere titulo
+                if let i = isbn, let other = try editionIdByISBN(isbn13: i, isbn10: nil),
+                   try workIdOfEdition(other) != workId {
+                    Log.write("enrich", "ISBN \(i) da URL de \"\(first.remoteName)\" é de outra obra — ignorado")
+                    isbn = nil
+                }
                 var extrasDict: [String: Any] = ["source": "humble_payload",
                                                  "skeleton": 1,
                                                  "source_id": first.machineName]
@@ -1707,17 +1716,24 @@ extension LibraryDatabase {
         }
     }
 
-    /// Edição existente com esse ISBN (qualquer uma das duas formas).
+    /// Edição DIGITAL existente com esse ISBN (qualquer uma das duas formas).
+    /// Impressa fica de fora: a copia digital do Humble fundia no livro
+    /// fisico cadastrado a mao (a mesma regra de `editionId`).
     func editionIdByISBN(isbn13: String?, isbn10: String?) throws -> Int64? {
         guard isbn13 != nil || isbn10 != nil else { return nil }
         return try db.read { d in
             try Int64.fetchOne(d, sql: """
                 SELECT id FROM editions WHERE
-                  (isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?)
-                  OR (isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?)
+                  ((isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?)
+                   OR (isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?))
+                  AND COALESCE(kind,'') <> 'print'
                 LIMIT 1
                 """, arguments: [isbn13, isbn10, isbn10, isbn13])
         }
+    }
+
+    func workIdOfEdition(_ id: Int64) throws -> Int64? {
+        try db.read { try Int64.fetchOne($0, sql: "SELECT work_id FROM editions WHERE id=?", arguments: [id]) }
     }
 
     /// Move os items de uma edição duplicada pra canônica e apaga a dup.
