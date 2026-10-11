@@ -11,6 +11,8 @@ public struct WorkRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var series: String?
     public var copies: Int
     public var bundles: String?
+    /// Formatos de todas as copias (pdf,epub…) — mesmos chips da lista Todos.
+    public var formats: String?
     public var cover: String?
     /// Alguma edicao esqueletica — candidata a "Tentar de novo".
     public var pending: Bool
@@ -41,7 +43,7 @@ extension LibraryDatabase {
         return try db.read { d in
             var sql = """
                 SELECT w.id, w.title,
-                  (SELECT GROUP_CONCAT(a.name, ', ') FROM work_authors wa
+                  (SELECT GROUP_CONCAT(a.name, '; ') FROM work_authors wa
                      JOIN authors a ON a.id = wa.author_id
                      WHERE wa.work_id = w.id) AS authors,
                   (SELECT GROUP_CONCAT(s.name, ', ') FROM work_series ws
@@ -57,6 +59,10 @@ extension LibraryDatabase {
                      WHERE e2.work_id = w.id) AS copies,
                   COALESCE(MAX(json_extract(e.extras,'$.skeleton')),0) AS pending,
                   GROUP_CONCAT(DISTINCT p.title) AS bundles,
+                  (SELECT GROUP_CONCAT(DISTINCT dl.format) FROM items i3
+                     JOIN editions e3 ON e3.id = i3.edition_id
+                     JOIN downloads dl ON dl.item_id = i3.id
+                     WHERE e3.work_id = w.id) AS formats,
                   (SELECT json_extract(e2.extras,'$.cover') FROM editions e2
                      WHERE e2.work_id = w.id
                        AND json_extract(e2.extras,'$.cover') IS NOT NULL

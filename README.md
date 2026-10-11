@@ -11,7 +11,7 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   pela API com seu cookie) — idempotente, reimportar nunca duplica
 - **Outras lojas via CSV** (Amazon, Fanatical, Casa do Código…) — linhas com
   ISBN criam edição de verdade e já deduplicam
-- **Todos os livros × Obras (dedup)**: "Todos" lista cada cópia comprada
+- **Todos os livros × Livros (Obras)**: "Todos" lista cada cópia comprada
   (o mesmo livro em 2 bundles = 2 linhas, cada uma com bundle, data e
   arquivos); "Obras" junta as cópias numa linha por livro e é onde se junta,
   separa ou move cópia entre obras

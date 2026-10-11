@@ -1262,7 +1262,7 @@ import GRDB
 
     let w = try await lib.workRows()[0]
     #expect(w.title == "Título Certo")
-    #expect(w.authors == "Autor C, Autor D")
+    #expect(w.authors == "Autor C; Autor D")
 }
 
 @Test func manualBookCreatesOwnPurchaseAndKind() async throws {

@@ -549,9 +549,11 @@ struct LibraryView: View {
                 // monocromático no accent do tema — rótulo azul/índigo/
                 // rosa competia com a identidade laranja da biblioteca
                 sideLabel("Todos os livros", "books.vertical.fill")
+                    .help("Cada compra conta: o mesmo livro comprado em dois bundles aparece duas vezes")
                     .badge(model.stats?.totalItems ?? model.items.count)
                     .tag(SidebarSel.all)
-                sideLabel("Obras (dedup)", "square.on.square")
+                sideLabel("Livros (Obras)", "square.on.square")
+                    .help("Livros comprados mais de uma vez aparecem uma única vez")
                     .badge(model.stats?.totalWorks ?? model.works.count)
                     .tag(SidebarSel.works)
                 sideLabel("Pesquisa", "magnifyingglass")
@@ -1070,36 +1072,65 @@ extension View {
 }
 
 /// Linha de obra (dedup) na coluna do meio.
-struct WorkRowView: View {
-    let work: WorkRow
+/// Linha de livro — a MESMA nas listas "Todos os livros" e "Livros
+/// (Obras)": capa, título, autores, rodapé e chips de formato com a mesma
+/// altura. Antes cada lista tinha a sua (chip × menor, autores separados
+/// por ", " numa e "; " na outra, linha de autor que sumia) e a coluna
+/// parecia mudar de tamanho ao trocar de aba.
+struct BookRowLayout: View {
+    let cover: String?
+    let coverFormat: String
+    let pending: Bool
+    let title: String
+    let subtitle: String?
+    let footer: String
+    let formats: [String]
+    var copies = 1
+
     var body: some View {
-        // mesma capa/caixa da linha de item — as duas listas carregam
-        // a mesma informação, só mudam os chips de formato → badge ×N
         HStack(alignment: .top, spacing: 10) {
-            CoverBadge(cover: work.cover.flatMap(URL.init(string:)),
-                       format: "work")
-                .pendingDot(work.pending)
+            CoverBadge(cover: cover.flatMap(URL.init(string:)), format: coverFormat)
+                .pendingDot(pending)
             VStack(alignment: .leading, spacing: 3) {
-                Text(work.title).font(rounded(.callout, weight: .semibold))
-                    .lineLimit(2)
-                Text(work.authors ?? work.publisher.map(canonicalPublisher)
-                     ?? work.series ?? "")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                Text(title).font(rounded(.callout, weight: .semibold)).lineLimit(2)
+                // a linha existe sempre (mesma altura com ou sem autor)
+                Text(subtitle ?? "sem autor")
+                    .font(uiStyle(.caption))
+                    .foregroundStyle(subtitle == nil ? .tertiary : .secondary)
+                    .lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(work.bundles ?? "")
+                    Text(footer)
                         .font(uiStyle(.caption))
                         .foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)
                     Spacer(minLength: 4)
-                    Text("×\(work.copies)")
-                        .font(rounded(.caption2, weight: .bold)).monospacedDigit()
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Palette.accent.opacity(0.15), in: .capsule)
-                        .foregroundStyle(Palette.accent)
+                    ForEach(formats, id: \.self) { FormatChip(format: $0) }
+                    if copies > 1 {
+                        FormatChip(format: "×\(copies)")
+                            .help("Comprado \(copies) vezes")
+                    }
                 }
             }
         }
         .padding(.vertical, 3)
+    }
+}
+
+/// Formatos "pdf,epub" → ordem fixa (a mesma nas duas listas).
+func formatList(_ s: String?) -> [String] {
+    let order = ["pdf", "epub", "mobi"]
+    return Set((s ?? "").split(separator: ",").map { String($0) })
+        .sorted { (order.firstIndex(of: $0) ?? 9, $0) < (order.firstIndex(of: $1) ?? 9, $1) }
+}
+
+struct WorkRowView: View {
+    let work: WorkRow
+    var body: some View {
+        BookRowLayout(cover: work.cover, coverFormat: "work", pending: work.pending,
+                      title: work.title,
+                      subtitle: work.authors ?? work.publisher.map(canonicalPublisher) ?? work.series,
+                      footer: work.bundles?.replacingOccurrences(of: ",", with: " · ") ?? "",
+                      formats: formatList(work.formats), copies: work.copies)
     }
 }
 
@@ -1117,33 +1148,12 @@ struct ItemRowView: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            CoverBadge(cover: row.cover.flatMap(URL.init(string:)),
-                       format: row.formats?.split(separator: ",").first
-                        .map(String.init) ?? "book")
-                .pendingDot(row.needsEnrich)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.displayTitle ?? row.remoteName)
-                    .font(rounded(.callout, weight: .semibold))
-                    .lineLimit(2)
-                if let sub = row.authors ?? row.publisher.map(canonicalPublisher) {
-                    Text(sub).font(uiStyle(.caption))
-                        .foregroundStyle(.secondary).lineLimit(1)
-                }
-                HStack(spacing: 6) {
-                    Text(footer)
-                        .font(uiStyle(.caption))
-                        .foregroundStyle(.secondary).lineLimit(1)
-                        .layoutPriority(-1)
-                    Spacer(minLength: 4)
-                    ForEach(row.formats?.split(separator: ",")
-                        .map { String($0) } ?? [], id: \.self) {
-                        FormatChip(format: $0)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 3)
+        let formats = formatList(row.formats)
+        BookRowLayout(cover: row.cover, coverFormat: formats.first ?? "book",
+                      pending: row.needsEnrich,
+                      title: row.displayTitle ?? row.remoteName,
+                      subtitle: row.authors ?? row.publisher.map(canonicalPublisher),
+                      footer: footer, formats: formats)
     }
 }
 

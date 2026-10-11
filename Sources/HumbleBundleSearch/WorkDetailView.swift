@@ -215,10 +215,9 @@ struct WorkDetailView: View {
             }
             if editTitle.isEmpty {
                 editTitle = work.title
-                // authors vêm do GROUP_CONCAT em ", " — converte pra "; "
-                editAuthors = (work.authors ?? "")
-                    .components(separatedBy: ", ")
-                    .joined(separator: "; ")
+                // GROUP_CONCAT ja separa por "; " (o mesmo do campo): autor
+                // com virgula ("Smith, Jr.") nao vira dois
+                editAuthors = work.authors ?? ""
             }
         }
     }
