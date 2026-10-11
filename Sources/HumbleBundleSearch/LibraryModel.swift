@@ -896,11 +896,18 @@ final class LibraryModel {
         defer { enrichRunning = false }
         return await withBusy("enrich") {
             do {
-                let ok = try await db?.enrichItem(id) ?? false
-                // ok==false pode ter escrito mesmo assim (apply na edição
-                // já existente) — recarrega sempre pra não ficar stale
+                // livro por inteiro: edição, sinopse por ISBN, autor,
+                // página da editora, capa — e o que mudou, com a fonte
+                let changed = try await db?.enrichBook(id) ?? []
+                _ = await db?.prefetchCovers()
                 await load()
-                return ok
+                if !changed.isEmpty {
+                    alertTitle = "Enriquecimento"
+                    alertMessage = "Preenchido: " + changed
+                        .map { "\($0.field) (\($0.source))" }
+                        .joined(separator: ", ")
+                }
+                return !changed.isEmpty
             } catch {
                 alertTitle = "Falha ao enriquecer"
                 alertMessage = error.localizedDescription

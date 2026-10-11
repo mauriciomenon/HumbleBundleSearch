@@ -160,7 +160,10 @@ arquivo movido pela organização (`file_moves`, para desfazer) e **de qual
 fonte veio cada campo** (`field_sources`: editora, ano, ISBN, autor, sinopse,
 capa… — registrado por triggers do próprio banco; quem grava declara a fonte,
 sem declarar fica "desconhecida"; card "Origem dos dados" no detalhe do
-livro). Fora do banco
+livro). "Tentar de novo" num livro roda todas as etapas para ele
+(`enrichBook`: edição, sinopse/lugar por ISBN, autor, página da editora,
+capa) e mostra o que foi preenchido e de qual fonte; a rodada diária
+continua em passadas, cada uma com sua espera entre tentativas. Fora do banco
 ficam só: a sessão do Humble (Keychain + arquivo 0600 — credencial não vai
 pro banco), o `enrich.lock` (flock: o kernel solta se o processo morrer) e
 as cópias em `backups/`. Raw JSON de cada order fica

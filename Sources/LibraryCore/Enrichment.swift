@@ -811,6 +811,60 @@ extension LibraryDatabase {
         return ok
     }
 
+    /// Um livro por inteiro, na ordem: edicao (titulo/ISBN), sinopse e
+    /// lugar por ISBN, autor/sinopse que faltam na obra, pagina da editora,
+    /// capa. Pedido manual ("Tentar de novo"): ignora a espera entre
+    /// tentativas. Devolve o que mudou, com a fonte (field_sources), ou
+    /// nil se o item nao existe.
+    public func enrichBook(
+        _ itemId: Int64,
+        fetch: @Sendable (String, String?) async throws -> EditionDraft? = MetadataSources.byTitle(_:payee:),
+        isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN,
+        olFetch: @Sendable (String) async throws -> OpenLibraryData? = OpenLibrary.fetch,
+        pubFetch: @Sendable (String) async -> PublisherMeta.Result = PublisherMeta.fetch
+    ) async throws -> [FieldSource]? {
+        let exists = try await db.read { try Item.fetchOne($0, key: itemId) } != nil
+        guard exists else { return nil }
+        let before = Set(try fieldSources(itemId: itemId).map { "\($0.field)|\($0.source)|\($0.at)" })
+
+        // 1. edicao (acha/confere; preenche o esqueleto; pagina da editora se nada)
+        _ = try await enrichItemCore(itemId, fetch: fetch, isbnFetch: isbnFetch,
+                                     olFetch: olFetch, pubFetch: pubFetch)
+
+        // 2. sinopse/lugar/sumario pelo ISBN da edicao
+        struct Ed { var id: Int64; var wid: Int64; var isbn: String?; var needDesc: Bool; var needOL: Bool }
+        let ed: Ed? = try await db.read { d in
+            try Row.fetchOne(d, sql: """
+                SELECT e.id, e.work_id, COALESCE(NULLIF(e.isbn13,''), e.isbn10) AS isbn,
+                       (\(Self.needDescCond)) AS need_desc, (\(Self.needOLCond)) AS need_ol
+                FROM items i JOIN editions e ON e.id = i.edition_id
+                JOIN works w ON w.id = e.work_id WHERE i.id = ?
+                """, arguments: [itemId])
+            .map { Ed(id: $0["id"], wid: $0["work_id"], isbn: $0["isbn"],
+                      needDesc: $0["need_desc"], needOL: $0["need_ol"]) }
+        }
+        if let ed, let isbn = ed.isbn, !isbn.isEmpty, ed.needDesc || ed.needOL {
+            _ = try await enrichOneEdition(id: ed.id, workId: ed.wid, isbn: isbn,
+                                           needDesc: ed.needDesc, needOL: ed.needOL,
+                                           isbnFetch: isbnFetch, olFetch: olFetch)
+        }
+
+        // 3. autor/sinopse que ainda faltam na obra
+        if let ed {
+            _ = try await fillMissingWorkData(onlyWork: ed.wid, isbnFetch: isbnFetch, titleFetch: fetch)
+        }
+
+        // 4. pagina da editora (capa/sinopse oficiais, so o que falta)
+        _ = await tryPublisherPage(itemId, pubFetch: pubFetch)
+
+        // 5. capa e indice de busca
+        _ = try backfillCovers()
+        try rebuildFTS()
+
+        let after = try fieldSources(itemId: itemId)
+        return after.filter { !before.contains("\($0.field)|\($0.source)|\($0.at)") }
+    }
+
     /// Núcleo do re-enriquecimento sem rebuild de FTS nem prefetch — pra laços
     /// em lote (o chamador reconstrói o índice e baixa capas uma vez no fim).
     @discardableResult
@@ -818,6 +872,7 @@ extension LibraryDatabase {
         _ itemId: Int64,
         fetch: @Sendable (String, String?) async throws -> EditionDraft? = MetadataSources.byTitle(_:payee:),
         isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN,
+        olFetch: @Sendable (String) async throws -> OpenLibraryData? = OpenLibrary.fetch,
         pubFetch: @Sendable (String) async -> PublisherMeta.Result
             = PublisherMeta.fetch
     ) async throws -> Bool {
@@ -926,7 +981,7 @@ extension LibraryDatabase {
                 _ = try await enrichOneEdition(
                     id: link.0, workId: link.1, isbn: isbn,
                     needDesc: true, needOL: true, prefetched: resolved,
-                    isbnFetch: isbnFetch, olFetch: OpenLibrary.fetch)
+                    isbnFetch: isbnFetch, olFetch: olFetch)
             } catch {
                 // a edicao ja foi gravada; so sinopse/sumario ficam pra depois
                 Log.write("enrich", "sinopse/sumario do item \(itemId) falhou: \(error)")
@@ -1518,6 +1573,7 @@ extension LibraryDatabase {
     @discardableResult
     public func fillMissingWorkData(
         limit: Int = 800,
+        onlyWork: Int64? = nil,
         isbnFetch: @Sendable (String) async throws -> EditionDraft?
             = MetadataSources.byISBN,
         titleFetch: @Sendable (String, String?) async throws -> EditionDraft?
@@ -1541,7 +1597,9 @@ extension LibraryDatabase {
                                    WHERE wa.work_id = w.id)
                        OR COALESCE(w.description,'') = '')
                   AND \(Self.isBookSQL(item: "i"))
-                  AND \(Self.dueSQL(subject: "work", id: "w.id", step: .workFill))
+                  AND \(onlyWork == nil
+                         ? Self.dueSQL(subject: "work", id: "w.id", step: .workFill)
+                         : "w.id = \(onlyWork!)")
                 GROUP BY w.id ORDER BY w.id LIMIT ?
                 """, arguments: [limit])
             .map { W(wid: $0["wid"], title: $0["title"], isbn: $0["isbn"],
@@ -1782,6 +1840,10 @@ extension LibraryDatabase {
     /// Preenche extras.cover onde ainda não tem. Retorna nº de edições.
     @discardableResult
     public func backfillCovers() throws -> Int {
+        try withSource("melhor capa candidata") { try backfillCoversUntagged() }
+    }
+
+    private func backfillCoversUntagged() throws -> Int {
         try db.write { d in
             try d.execute(sql: """
                 UPDATE editions SET extras = json_set(COALESCE(extras,'{}'),'$.cover',
@@ -1867,7 +1929,11 @@ extension LibraryDatabase {
         }
         if let o = olAnswer ?? nil {
             ol = o
-            if mDesc?.isEmpty ?? true { mDesc = o.description }
+            if mDesc?.isEmpty ?? true, let od = o.description, !od.isEmpty {
+                // sinopse veio do OL: a gravacao registra o OL, nao a fonte
+                // que achou a edicao
+                mDesc = od; mSource = "openlibrary"
+            }
             if mCats.isEmpty { mCats = o.subjects }
             if mSid?.isEmpty ?? true, let k = o.key {
                 mSid = k; mSource = "openlibrary"
@@ -1956,6 +2022,18 @@ extension LibraryDatabase {
 
     /// Passada de metadados por ISBN, escopo parametrizado por `mode`.
     /// Um fetch de OL por edição cobre descrição/assuntos E lugar/sumário.
+    /// Edicao ainda sem sinopse (e sem tentativa marcada) / sem lugar ou
+    /// sumario do OpenLibrary — usadas pela passada e pelo enrichBook.
+    static let needDescCond = """
+        COALESCE(w.description,'') = ''
+        AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.desc'),0) = 0
+        """
+    static let needOLCond = """
+        (e.place IS NULL
+         OR json_extract(COALESCE(e.extras,'{}'),'$.toc') IS NULL)
+        AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.ol'),0) = 0
+        """
+
     private func metaPass(
         _ mode: MetaPass,
         limit: Int = 50,
@@ -1966,15 +2044,8 @@ extension LibraryDatabase {
             var id: Int64; var workId: Int64; var isbn: String
             var needDesc: Bool; var needOL: Bool
         }
-        let needDescCond = """
-            COALESCE(w.description,'') = ''
-            AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.desc'),0) = 0
-            """
-        let needOLCond = """
-            (e.place IS NULL
-             OR json_extract(COALESCE(e.extras,'{}'),'$.toc') IS NULL)
-            AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.ol'),0) = 0
-            """
+        let needDescCond = Self.needDescCond
+        let needOLCond = Self.needOLCond
         let whereExtra: String
         switch mode {
         case .descriptions: whereExtra = needDescCond

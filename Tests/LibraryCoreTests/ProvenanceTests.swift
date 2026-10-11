@@ -40,6 +40,41 @@ private func sources(_ lib: LibraryDatabase, _ itemId: Int64) async throws -> [S
     #expect(src["local"] == "desconhecida")
 }
 
+/// Um livro por inteiro: edicao pelo titulo, sinopse pelo ISBN, autor
+/// pela busca da obra, capa pela pagina da editora — e o retorno diz o
+/// que mudou e de onde veio, sem "desconhecida".
+@Test func enrichBookRunsAllStepsWithSources() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    let id = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Learning Go", machineName: "lg",
+        extras: #"{"payee":"O'Reilly"}"#))
+    _ = try await lib.upsertDownload(Download(itemId: id, format: "pdf"))
+    let changed = try #require(try await lib.enrichBook(id,
+        fetch: { title, _ in
+            var d = EditionDraft(); d.title = "Learning Go"; d.publisher = "O'Reilly Media"
+            d.pubDate = "2021"; d.isbn13 = "9781492077213"; d.source = "openlibrary"
+            // titulo sozinho nao traz autor: a etapa de obra completa
+            return title.lowercased().contains("learning go") ? d : nil
+        },
+        isbnFetch: { _ in
+            var d = EditionDraft(); d.title = "Learning Go"; d.authors = ["Jon Bodner"]
+            d.description = "Go idiomatico"; d.source = "google_books"
+            return d
+        },
+        olFetch: { _ in nil },
+        pubFetch: { _ in PublisherMeta.Result(cover: "https://cdn.oreilly.com/x.jpg") }))
+    let bySource = Dictionary(changed.map { ($0.field, $0.source) }, uniquingKeysWith: { a, _ in a })
+    #expect(bySource["editora"] == "openlibrary")
+    #expect(bySource["isbn13"] == "openlibrary")
+    #expect(bySource["sinopse"] == "google_books")
+    #expect(bySource["autor"] == "google_books")
+    #expect(!changed.contains { $0.source == "desconhecida" }, "\(changed)")
+    let info = try #require(try await lib.editionInfo(itemId: id))
+    #expect(info.authors == "Jon Bodner")
+    #expect(try await lib.enrichBook(9999) == nil)
+}
+
 /// Fonte declarada numa transacao que falha some com o rollback.
 @Test func provenanceSourceRollsBack() async throws {
     let lib = try LibraryDatabase()
