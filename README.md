@@ -180,10 +180,16 @@ reprocessar com regra nova não volta à rede.
 
 **Durabilidade** — WAL com `synchronous=FULL` (fsync por commit). Cópia
 diária em `backups/` (7 guardadas) ao abrir o app e antes de cada
-enriquecimento; Ajustes → Cópias de segurança restaura. Todo
-enriquecimento roda sobre um snapshot e é **desfeito sozinho** se perder ou
-trocar dado bom (ISBN, autor, sinopse, edição, itens). Cópia
-`backups/pre-migracao-<data>-<id>.sqlite` antes de cada migração de schema.
+enriquecimento; Ajustes → Cópias de segurança restaura (espera um
+enriquecimento em andamento; cópia de esquema antigo é migrada). Todo
+enriquecimento que perder ou trocar dado bom (ISBN-13/10, autor, sinopse,
+edição, itens) é **desfeito sozinho** — só o que ELE gravou: triggers TEMP
+da conexão dele guardam o valor anterior de cada linha que muda (undo log),
+o dano é medido só nesses livros e só essas mudanças voltam. O que o app
+gravou no meio (edições, merges, opções, arquivos organizados) fica. Erro ou
+Cancelar no meio também passam pela conferência. Cópia
+`backups/pre-migracao-<data>-<id>.sqlite` antes de cada migração de schema
+(com lock: app e agente abrindo juntos não migram duas vezes).
 Leitura do banco que falha aparece como aviso (e no log) — nunca como lista
 vazia.
 
