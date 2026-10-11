@@ -53,6 +53,44 @@ private func ids(_ q: SearchQuery) throws -> [Int64] {
     #expect(try ids(SearchQuery(rules: [SearchRule(field: .title, op: .contains, value: "")])) == [1, 2, 3, 4])
 }
 
+/// E/OU/NÃO E/NÃO OU misturados em grupos aninhados.
+@Test func searchMixesLogicInNestedGroups() throws {
+    let oreilly = SearchItem.rule(SearchRule(field: .publisher, op: .contains, value: "reilly"))
+    let y2022 = SearchItem.rule(SearchRule(field: .pubYear, op: .equals, value: "2022"))
+    let noAuthor = SearchItem.rule(SearchRule(field: .author, op: .isEmpty))
+    let mobi = SearchItem.rule(SearchRule(field: .format, op: .equals, value: "mobi"))
+    func q(_ logic: SearchLogic, _ items: [SearchItem]) -> SearchQuery {
+        SearchQuery(root: SearchGroup(logic: logic, items: items))
+    }
+    // livros: 1 O'Reilly 2022 sem autor pdf/epub; 2 O'Reilly 2022 com autor
+    // pdf; 3 Manning 2021 sem autor epub; 4 sem editora/ano, com autor, mobi
+    #expect(try ids(q(.and, [oreilly, y2022])) == [1, 2])
+    #expect(try ids(q(.nand, [oreilly, y2022])) == [3, 4])
+    #expect(try ids(q(.nor, [noAuthor, mobi])) == [2])
+    // (O'Reilly E 2022) OU NENHUMA(sem autor, mobi)
+    let mixed = q(.or, [.group(SearchGroup(logic: .and, items: [oreilly, y2022])),
+                        .group(SearchGroup(logic: .nor, items: [noAuthor, mobi]))])
+    #expect(try ids(mixed) == [1, 2])
+    // NEM TODAS(O'Reilly, NENHUMA(mobi)) = nao O'Reilly OU mobi
+    let deep = q(.nand, [oreilly, .group(SearchGroup(logic: .nor, items: [mobi]))])
+    #expect(try ids(deep) == [3, 4])
+    // grupo/regra vazios sao neutros: nao invertem um NÃO nem zeram
+    let empty = q(.nor, [.group(SearchGroup()), .rule(SearchRule())])
+    #expect(try ids(empty) == [1, 2, 3, 4])
+    #expect(mixed.root.ruleCount == 4)
+}
+
+/// Pesquisa salva no formato antigo (rules + matchAll) continua abrindo.
+@Test func searchDecodesOldFormat() throws {
+    let old = #"{"rules":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","field":"title","op":"regex","value":"^rust","caseSensitive":false}],"matchAll":false}"#
+    let q = try JSONDecoder().decode(SearchQuery.self, from: Data(old.utf8))
+    #expect(q.root.logic == .or)
+    #expect(q.root.ruleCount == 1)
+    // e regrava no formato novo
+    let again = try JSONDecoder().decode(SearchQuery.self, from: JSONEncoder().encode(q))
+    #expect(again == q)
+}
+
 /// Pesquisas salvas vao pra UserDefaults como JSON — ida e volta exata.
 @Test func savedSearchesRoundTrip() throws {
     let saved = ["O'Reilly sem autor": SearchQuery(rules: [

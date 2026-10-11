@@ -1392,6 +1392,7 @@ struct ItemDetailContent: View {
                                           systemImage: "folder.badge.gearshape")
                                 }
                             }
+                            DownloadShortcut()
                             Divider()
                             FontSizeMenuItems()
                         } label: {

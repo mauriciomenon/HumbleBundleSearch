@@ -96,7 +96,7 @@ struct ActiveFiltersBar: View {
         }
         if !isWorks, let q = model.listConditions {
             let label = model.listConditionsError.map { "Condições: \($0)" }
-                ?? "Condições (\(q.rules.count))"
+                ?? "Condições (\(q.root.ruleCount))"
             c.append((label, { model.listConditions = nil }))
         }
         if !isWorks && model.fuzzyMode {

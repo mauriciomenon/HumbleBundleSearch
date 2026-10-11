@@ -387,6 +387,11 @@ struct StatsView: View {
 
     var body: some View {
         ScrollView {
+            HStack {
+                Spacer()
+                DownloadShortcut().buttonStyle(.link).font(uiStyle(.caption))
+            }
+            .padding([.horizontal, .top])
             if let s = model.stats {
                 StatsContent(stats: s, ui: $model.statsUI, onFilter: onFilter,
                              onGap: { model.showHealth($0, limit: $1) },

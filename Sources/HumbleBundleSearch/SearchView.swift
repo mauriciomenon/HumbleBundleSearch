@@ -14,7 +14,10 @@ struct SearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 SectionCard(title: "Pesquisa avançada", icon: "magnifyingglass") {
-                    SavedSearchesMenu(model: model)
+                    HStack(spacing: 12) {
+                        DownloadShortcut().buttonStyle(.link).font(uiStyle(.caption))
+                        SavedSearchesMenu(model: model)
+                    }
                 } content: {
                     RuleEditor(query: $model.searchQuery)
                 }
@@ -83,25 +86,65 @@ struct RuleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $query.matchAll) {
-                Text("Todas as condições (E)").tag(true)
-                Text("Qualquer condição (OU)").tag(false)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            GroupEditor(group: $query.root, onRemove: nil)
+            Button("Limpar tudo") { query = SearchQuery() }
+                .font(uiStyle(.callout))
+        }
+    }
+}
 
-            ForEach($query.rules) { $rule in
-                RuleRow(rule: $rule, canRemove: query.rules.count > 1) {
-                    query.rules.removeAll { $0.id == rule.id }
+/// Um grupo: lógica (E, OU, NÃO E, NÃO OU) + condições e subgrupos.
+/// Recursivo — subgrupo recuado com barra à esquerda.
+private struct GroupEditor: View {
+    @Binding var group: SearchGroup
+    /// nil no grupo raiz (não se remove)
+    let onRemove: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(onRemove == nil ? "Livros que satisfazem" : "Grupo:")
+                    .foregroundStyle(.secondary)
+                Picker("", selection: $group.logic) {
+                    ForEach(SearchLogic.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .labelsHidden().fixedSize()
+                Text("destas condições:").foregroundStyle(.secondary)
+                Spacer()
+                if let onRemove {
+                    Button(action: onRemove) { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
+                        .help("Remover o grupo inteiro")
                 }
             }
-
+            ForEach($group.items) { $item in
+                switch item {
+                case .rule:
+                    RuleRow(rule: Binding(
+                        get: { if case .rule(let r) = item { r } else { SearchRule() } },
+                        set: { item = .rule($0) }),
+                        canRemove: group.items.count > 1 || onRemove != nil) {
+                        group.items.removeAll { $0.id == item.id }
+                    }
+                case .group:
+                    AnyView(GroupEditor(group: Binding(
+                        get: { if case .group(let g) = item { g } else { SearchGroup() } },
+                        set: { item = .group($0) }),
+                        onRemove: { group.items.removeAll { $0.id == item.id } }))
+                        .padding(.leading, 14)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Palette.accent.opacity(0.35)).frame(width: 2)
+                        }
+                }
+            }
             HStack {
-                Button {
-                    query.rules.append(SearchRule())
-                } label: { Label("Condição", systemImage: "plus") }
-                Button("Limpar") { query = SearchQuery() }
+                Button { group.items.append(.rule(SearchRule())) } label: {
+                    Label("Condição", systemImage: "plus")
+                }
+                Button { group.items.append(.group(SearchGroup())) } label: {
+                    Label("Grupo", systemImage: "plus.square.on.square")
+                }
+                .help("Subgrupo com lógica própria — misture E, OU, NÃO E, NÃO OU")
             }
             .font(uiStyle(.callout))
         }

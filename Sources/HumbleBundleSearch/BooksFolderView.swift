@@ -392,3 +392,16 @@ private struct BookChooser: View {
         }
     }
 }
+
+/// Atalho pra janela "Baixar livros" nas outras telas. So abre a janela —
+/// nao leva selecao/pesquisa junto (download e pesquisa ficam separados).
+struct DownloadShortcut: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button { openWindow(id: "books") } label: {
+            Label("Baixar livros…", systemImage: "arrow.down.circle")
+        }
+        .help("Abre a janela de baixar e organizar os livros (⌘⇧D)")
+    }
+}

@@ -72,12 +72,90 @@ public struct SearchRule: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Como um grupo combina o que tem dentro.
+public enum SearchLogic: String, Codable, Sendable, CaseIterable {
+    case and, or, nand, nor
+
+    public var label: String {
+        switch self {
+        case .and: "Todas (E)"
+        case .or: "Qualquer uma (OU)"
+        case .nand: "Nem todas (NÃO E)"
+        case .nor: "Nenhuma (NÃO OU)"
+        }
+    }
+
+    func combine(_ results: [Bool]) -> Bool {
+        switch self {
+        case .and: results.allSatisfy { $0 }
+        case .or: results.contains(true)
+        case .nand: !results.allSatisfy { $0 }
+        case .nor: !results.contains(true)
+        }
+    }
+}
+
+/// Item de um grupo: uma condicao ou outro grupo (aninhamento livre:
+/// "(A E B) OU NENHUMA(C, D)").
+public indirect enum SearchItem: Codable, Sendable, Equatable, Identifiable {
+    case rule(SearchRule)
+    case group(SearchGroup)
+
+    public var id: UUID {
+        switch self {
+        case .rule(let r): r.id
+        case .group(let g): g.id
+        }
+    }
+}
+
+public struct SearchGroup: Codable, Sendable, Equatable, Identifiable {
+    public var id = UUID()
+    public var logic: SearchLogic
+    public var items: [SearchItem]
+    public init(logic: SearchLogic = .and, items: [SearchItem] = [.rule(SearchRule())]) {
+        self.logic = logic; self.items = items
+    }
+
+    /// Condicoes contadas em todos os niveis (chip do Filtrar).
+    public var ruleCount: Int {
+        items.reduce(0) {
+            switch $1 {
+            case .rule: $0 + 1
+            case .group(let g): $0 + g.ruleCount
+            }
+        }
+    }
+}
+
 public struct SearchQuery: Codable, Sendable, Equatable {
-    public var rules: [SearchRule]
-    /// true = todas as regras (E); false = qualquer uma (OU).
-    public var matchAll: Bool
-    public init(rules: [SearchRule] = [SearchRule()], matchAll: Bool = true) {
-        self.rules = rules; self.matchAll = matchAll
+    public var root: SearchGroup
+
+    public init(root: SearchGroup = SearchGroup()) { self.root = root }
+
+    /// Atalho: um grupo so, E (matchAll) ou OU.
+    public init(rules: [SearchRule], matchAll: Bool = true) {
+        root = SearchGroup(logic: matchAll ? .and : .or, items: rules.map { .rule($0) })
+    }
+
+    private enum Keys: String, CodingKey { case root, rules, matchAll }
+
+    /// Formato antigo (rules + matchAll, antes dos grupos) continua lendo:
+    /// pesquisa salva antes da mudanca nao se perde.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        if let root = try c.decodeIfPresent(SearchGroup.self, forKey: .root) {
+            self.root = root
+        } else {
+            let rules = try c.decode([SearchRule].self, forKey: .rules)
+            let all = try c.decodeIfPresent(Bool.self, forKey: .matchAll) ?? true
+            root = SearchGroup(logic: all ? .and : .or, items: rules.map { .rule($0) })
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(root, forKey: .root)
     }
 }
 
@@ -148,12 +226,27 @@ public enum AdvancedSearch {
     /// Livros que satisfazem a consulta. Regra sem valor (e que precisa
     /// de valor) e ignorada — linha recem-adicionada nao zera o resultado.
     public static func filter(_ books: [SearchBook], _ q: SearchQuery) throws -> [SearchBook] {
-        let active = q.rules.filter { !$0.op.needsValue || !$0.value.isEmpty }
-        guard !active.isEmpty else { return books }
-        let tests = try active.map(compile)
-        return books.filter { b in
-            q.matchAll ? tests.allSatisfy { $0(b) } : tests.contains { $0(b) }
+        guard let test = try compile(q.root) else { return books }
+        return books.filter(test)
+    }
+
+    /// Grupo → predicado; nil quando nao tem nada ativo (regra sem valor
+    /// ou grupo vazio nao conta — linha recem-adicionada nao zera nem
+    /// inverte o resultado de um NÃO).
+    static func compile(_ g: SearchGroup) throws -> ((SearchBook) -> Bool)? {
+        var tests: [(SearchBook) -> Bool] = []
+        for item in g.items {
+            switch item {
+            case .rule(let r) where !r.op.needsValue || !r.value.isEmpty:
+                tests.append(try compile(r))
+            case .rule: continue
+            case .group(let sub):
+                if let t = try compile(sub) { tests.append(t) }
+            }
         }
+        guard !tests.isEmpty else { return nil }
+        let logic = g.logic
+        return { b in logic.combine(tests.map { $0(b) }) }
     }
 
     /// Uma linha por obra, com o numero de copias que casaram — o mesmo
