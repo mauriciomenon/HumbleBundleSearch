@@ -230,6 +230,25 @@ public enum AdvancedSearch {
         return books.filter(test)
     }
 
+    /// Quantos livros saem de um grupo (indicador de saida no editor).
+    /// nil = grupo sem nada ativo (nao filtra) — distinto de 0.
+    public static func count(_ books: [SearchBook], _ g: SearchGroup) throws -> Int? {
+        guard let test = try compile(g) else { return nil }
+        return distinctCount(books.filter(test))
+    }
+
+    /// Livros distintos (copias da mesma obra contam uma vez) — o mesmo
+    /// numero que a lista de resultados mostra.
+    static func distinctCount(_ hits: [SearchBook]) -> Int {
+        Set(hits.map { $0.workId ?? -$0.id }).count
+    }
+
+    /// Idem, uma condicao sozinha; nil quando falta valor.
+    public static func count(_ books: [SearchBook], _ r: SearchRule) throws -> Int? {
+        guard !r.op.needsValue || !r.value.isEmpty else { return nil }
+        return distinctCount(books.filter(try compile(r)))
+    }
+
     /// Grupo → predicado; nil quando nao tem nada ativo (regra sem valor
     /// ou grupo vazio nao conta — linha recem-adicionada nao zera nem
     /// inverte o resultado de um NÃO).

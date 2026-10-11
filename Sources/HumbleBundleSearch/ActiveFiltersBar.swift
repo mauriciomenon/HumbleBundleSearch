@@ -146,7 +146,7 @@ struct ActiveFiltersBar: View {
         .sheet(isPresented: $editing) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Condições avançadas na lista").font(uiStyle(.headline))
-                RuleEditor(query: $draft)
+                RuleEditor(query: $draft, books: model.searchBooks)
                 HStack {
                     if model.listConditions != nil {
                         Button("Remover", role: .destructive) {
@@ -162,7 +162,8 @@ struct ActiveFiltersBar: View {
                 }
             }
             .padding()
-            .frame(minWidth: 720)
+            .frame(minWidth: 860, minHeight: 420)
+            .task { await model.loadSearchBooks() } // contagens de saida
         }
         Divider()
     }

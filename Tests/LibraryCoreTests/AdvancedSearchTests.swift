@@ -78,6 +78,11 @@ private func ids(_ q: SearchQuery) throws -> [Int64] {
     let empty = q(.nor, [.group(SearchGroup()), .rule(SearchRule())])
     #expect(try ids(empty) == [1, 2, 3, 4])
     #expect(mixed.root.ruleCount == 4)
+    // indicador de saida: por grupo e por condicao; vazio = nil, nao 0
+    #expect(try AdvancedSearch.count(books, mixed.root) == 2)
+    #expect(try AdvancedSearch.count(books, SearchRule(field: .author, op: .isEmpty)) == 2)
+    #expect(try AdvancedSearch.count(books, SearchGroup()) == nil)
+    #expect(try AdvancedSearch.count(books, SearchRule(field: .title, op: .contains)) == nil)
 }
 
 /// Pesquisa salva no formato antigo (rules + matchAll) continua abrindo.
@@ -118,6 +123,8 @@ private func ids(_ q: SearchQuery) throws -> [Int64] {
     let d = AdvancedSearch.distinctWorks(hits)
     #expect(d.map(\.book.id) == [1, 2, 4, 5]) // sem obra nunca funde
     #expect(d.map(\.copies) == [2, 1, 1, 1])
+    // indicador de saida conta livros, nao copias (bate com a lista)
+    #expect(AdvancedSearch.distinctCount(hits) == 4)
 }
 
 /// Os campos saem do banco: autores multiplos, formatos, editora do payee.

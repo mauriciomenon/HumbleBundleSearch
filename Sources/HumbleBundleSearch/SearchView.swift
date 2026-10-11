@@ -19,7 +19,7 @@ struct SearchView: View {
                         SavedSearchesMenu(model: model)
                     }
                 } content: {
-                    RuleEditor(query: $model.searchQuery)
+                    RuleEditor(query: $model.searchQuery, books: model.searchBooks)
                 }
                 switch outcome {
                 case .failure(let e):
@@ -81,61 +81,68 @@ private struct SavedSearchesMenu: View {
 }
 
 /// Editor de condicoes — usado na Pesquisa e no "Filtrar" da lista.
+/// `books` alimenta os indicadores de saida (quantos livros passam em
+/// cada condicao e em cada grupo).
 struct RuleEditor: View {
     @Binding var query: SearchQuery
+    var books: [SearchBook] = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            GroupEditor(group: $query.root, onRemove: nil)
+        VStack(alignment: .leading, spacing: 12) {
+            GroupEditor(group: $query.root, books: books, depth: 0, onRemove: nil)
             Button("Limpar tudo") { query = SearchQuery() }
                 .font(uiStyle(.callout))
         }
     }
 }
 
-/// Um grupo: lógica (E, OU, NÃO E, NÃO OU) + condições e subgrupos.
-/// Recursivo — subgrupo recuado com barra à esquerda.
+private extension SearchLogic {
+    /// Rotulo curto do conector entre dois itens.
+    var short: String {
+        switch self {
+        case .and: "E"
+        case .or: "OU"
+        case .nand: "NÃO E"
+        case .nor: "NÃO OU"
+        }
+    }
+
+    /// O que o grupo exige, em linguagem direta.
+    var explain: String {
+        switch self {
+        case .and: "o livro precisa atender a todas"
+        case .or: "basta atender a uma"
+        case .nand: "não pode atender a todas ao mesmo tempo"
+        case .nor: "não pode atender a nenhuma"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .and: "arrow.triangle.merge"
+        case .or: "arrow.triangle.branch"
+        case .nand: "xmark.circle"
+        case .nor: "nosign"
+        }
+    }
+}
+
+/// Um grupo como cartão: cabeçalho com a lógica, itens separados por
+/// conectores (seta + E/OU/NÃO E/NÃO OU) e a saída do grupo no pé.
+/// Recursivo — subgrupo é outro cartão, recuado, em tom mais forte.
 private struct GroupEditor: View {
     @Binding var group: SearchGroup
+    let books: [SearchBook]
+    let depth: Int
     /// nil no grupo raiz (não se remove)
     let onRemove: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(onRemove == nil ? "Livros que satisfazem" : "Grupo:")
-                    .foregroundStyle(.secondary)
-                Picker("", selection: $group.logic) {
-                    ForEach(SearchLogic.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .labelsHidden().fixedSize()
-                Text("destas condições:").foregroundStyle(.secondary)
-                Spacer()
-                if let onRemove {
-                    Button(action: onRemove) { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless)
-                        .help("Remover o grupo inteiro")
-                }
-            }
-            ForEach($group.items) { $item in
-                switch item {
-                case .rule:
-                    RuleRow(rule: Binding(
-                        get: { if case .rule(let r) = item { r } else { SearchRule() } },
-                        set: { item = .rule($0) }),
-                        canRemove: group.items.count > 1 || onRemove != nil) {
-                        group.items.removeAll { $0.id == item.id }
-                    }
-                case .group:
-                    AnyView(GroupEditor(group: Binding(
-                        get: { if case .group(let g) = item { g } else { SearchGroup() } },
-                        set: { item = .group($0) }),
-                        onRemove: { group.items.removeAll { $0.id == item.id } }))
-                        .padding(.leading, 14)
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(Palette.accent.opacity(0.35)).frame(width: 2)
-                        }
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            header.padding(.bottom, 12)
+            ForEach(Array(group.items.enumerated()), id: \.element.id) { i, item in
+                if i > 0 { Connector(logic: group.logic) }
+                itemView(i, item)
             }
             HStack {
                 Button { group.items.append(.rule(SearchRule())) } label: {
@@ -147,6 +154,134 @@ private struct GroupEditor: View {
                 .help("Subgrupo com lógica própria — misture E, OU, NÃO E, NÃO OU")
             }
             .font(uiStyle(.callout))
+            .padding(.top, 12)
+            GroupOutput(count: Result { try AdvancedSearch.count(books, group) },
+                        root: onRemove == nil)
+                .padding(.top, 14)
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 12)
+            .fill(Palette.accent.opacity(0.04 + 0.04 * Double(depth))))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(Palette.accent.opacity(0.22), lineWidth: 1))
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: group.logic.icon).foregroundStyle(Palette.accent)
+            Text(onRemove == nil ? "Livros que atendem a" : "Grupo:")
+                .font(uiStyle(.callout, weight: .semibold))
+            Picker("", selection: $group.logic) {
+                ForEach(SearchLogic.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .labelsHidden().fixedSize()
+            Text("— \(group.logic.explain)")
+                .font(uiStyle(.caption)).foregroundStyle(.secondary)
+            Spacer()
+            if let onRemove {
+                Button(action: onRemove) { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .help("Remover o grupo inteiro")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func itemView(_ i: Int, _ item: SearchItem) -> some View {
+        switch item {
+        case .rule(let r):
+            HStack(spacing: 10) {
+                RuleRow(rule: Binding(
+                    get: { if case .rule(let r) = group.items[i] { r } else { SearchRule() } },
+                    set: { group.items[i] = .rule($0) }),
+                    canRemove: group.items.count > 1 || onRemove != nil) {
+                    group.items.removeAll { $0.id == item.id }
+                }
+                RuleOutput(count: Result { try AdvancedSearch.count(books, r) })
+            }
+        case .group:
+            AnyView(GroupEditor(group: Binding(
+                get: { if case .group(let g) = group.items[i] { g } else { SearchGroup() } },
+                set: { group.items[i] = .group($0) }),
+                books: books, depth: depth + 1,
+                onRemove: { group.items.removeAll { $0.id == item.id } }))
+                .padding(.leading, 18)
+        }
+    }
+}
+
+/// Entre dois itens: linha, seta e a lógica do grupo — a relação fica
+/// visível em vez de implícita numa chave lá no topo.
+private struct Connector: View {
+    let logic: SearchLogic
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Rectangle().fill(Palette.accent.opacity(0.35)).frame(width: 24, height: 1)
+            Image(systemName: "arrow.down").foregroundStyle(Palette.accent.opacity(0.7))
+            Text(logic.short)
+                .font(uiStyle(.caption, weight: .bold))
+                .padding(.horizontal, 10).padding(.vertical, 3)
+                .background(Palette.accent.opacity(0.14), in: .capsule)
+                .foregroundStyle(Palette.accent)
+            Rectangle().fill(Palette.accent.opacity(0.35)).frame(height: 1)
+        }
+        .padding(.vertical, 10)
+    }
+}
+
+/// "→ N" à direita de cada condição: quantos livros ela sozinha deixa passar.
+private struct RuleOutput: View {
+    let count: Result<Int?, Error>
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.right")
+            switch count {
+            case .success(let n?): Text("\(n)")
+            case .success(nil): Text("—")
+            case .failure: Image(systemName: "exclamationmark.triangle")
+            }
+        }
+        .font(uiStyle(.caption, weight: .semibold))
+        .foregroundStyle({ if case .failure = count { Color.orange } else { Color.secondary } }())
+        .frame(minWidth: 56, alignment: .leading)
+        .help({
+            switch count {
+            case .success(let n?): "\(n) livros atendem a esta condição sozinha"
+            case .success(nil): "Condição sem valor — não filtra"
+            case .failure(let e): e.localizedDescription
+            }
+        }())
+    }
+}
+
+/// Pé do grupo: seta de saída e quantos livros saem dele.
+private struct GroupOutput: View {
+    let count: Result<Int?, Error>
+    let root: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.turn.down.right")
+                .font(uiStyle(.callout, weight: .bold))
+                .foregroundStyle(Palette.accent)
+            Text(root ? "Resultado:" : "Saída do grupo:")
+                .font(uiStyle(.callout, weight: .semibold))
+            switch count {
+            case .success(let n?):
+                Text("\(n) livros")
+                    .font(uiStyle(.callout, weight: .bold))
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(Palette.accent, in: .capsule)
+                    .foregroundStyle(.white)
+            case .success(nil):
+                Text("sem condição preenchida — não filtra")
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+            case .failure(let e):
+                Label(e.localizedDescription, systemImage: "exclamationmark.triangle")
+                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+            }
         }
     }
 }
