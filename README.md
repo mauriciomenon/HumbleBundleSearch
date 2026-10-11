@@ -35,7 +35,8 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   contém, não contém, igual, diferente, começa/termina, regex, vazio,
   maior/menor — por E ou OU, diferenciando maiúsculas/acentos por
   condição. A consulta fica salva entre aberturas
-- **Baixar livros** (barra lateral): baixa os formatos escolhidos para
+- **Baixar livros** (janela própria: botão na barra de ferramentas ou
+  Arquivo > Baixar livros…, ⌘⇧D): baixa os formatos escolhidos para
   `~/Downloads/LivrosComprados` (ou outra pasta). Cada arquivo passa pela
   pasta interna `.baixando/` e só aparece depois do md5 do Humble
   conferido; link vencido é renovado no Humble; o mesmo arquivo em dois
