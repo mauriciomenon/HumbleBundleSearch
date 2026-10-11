@@ -34,16 +34,20 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **Pesquisa avançada** (barra lateral): condições campo/operador/valor —
   contém, não contém, igual, diferente, começa/termina, regex, vazio,
   maior/menor — por E ou OU, diferenciando maiúsculas/acentos por
-  condição. A consulta fica salva entre aberturas
+  condição. A consulta fica salva entre aberturas; menu **Salvas** guarda
+  pesquisas com nome. As mesmas condições valem no **Filtrar** da lista de
+  livros ("Condições avançadas…", chip removível)
 - **Baixar livros** (janela própria: botão na barra de ferramentas ou
   Arquivo > Baixar livros…, ⌘⇧D): baixa os formatos escolhidos para
   `~/Downloads/LivrosComprados` (ou outra pasta). Cada arquivo passa pela
   pasta interna `.baixando/` e só aparece depois do md5 do Humble
   conferido; link vencido é renovado no Humble; o mesmo arquivo em dois
-  bundles baixa uma vez; rodar de novo baixa só o que falta.
+  bundles baixa uma vez; 3 downloads em paralelo; "Só os escolhidos"
+  baixa apenas os livros marcados; rodar de novo baixa só o que falta.
   **Organizar**: nome por padrão (`{titulo} - {autor} ({ano})`, tokens de
   metadados), uma pasta por editora, editoras que mantêm o nome original,
-  prévia antes de aplicar e **desfazer** (tabela `file_moves`)
+  prévia em árvore (pasta → arquivos) com nome editável antes de aplicar
+  e **desfazer** (tabela `file_moves`)
 - **"Devo comprar?"**: cole o link de um bundle (ou os títulos) e veja o que
   você já tem, edições que possui, títulos parecidos e assuntos próximos
 - **Arquivos locais**: até 3 pastas globais de busca + vinculação por
