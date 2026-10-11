@@ -2014,7 +2014,16 @@ import GRDB
         #expect(try await lib.dailyBackup(dir: dir, now: when) == nil) // mesmo dia
     }
     let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
-    #expect(files.count == 7)
+    // 7 mais recentes + a primeira do mes (ultima copia antiga nao some)
+    #expect(files.count == 8)
+    #expect(files.first == "library-2026-09-21.sqlite")
+    // 200 dias: 7 diarias + no maximo 6 mensais; nada de arquivo temporario
+    for day in 10..<200 {
+        _ = try await lib.dailyBackup(dir: dir, now: Date(timeIntervalSince1970: 1_790_000_000 + Double(day) * 86400))
+    }
+    let all = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+    #expect(all.count <= 13 && all.count >= 7 + 5, "\(all.sorted())")
+    #expect(!all.contains { $0.hasPrefix(".tmp-") })
 }
 
 /// Disco externo desplugado nao e "arquivo sumido".

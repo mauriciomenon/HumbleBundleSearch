@@ -154,6 +154,8 @@ final class LibraryModel {
         didSet { PrefStore.shared.set("purchaseSort", purchaseSort.rawValue) }
     }
     var pendingOnly = false
+    /// ordem com que `purchases` foi lida (recarrega so se mudar)
+    private var purchasesSortedBy: LibraryDatabase.PurchaseSort?
     var dupOnly = false
     var selection: SidebarSel = .all
 
@@ -463,6 +465,7 @@ final class LibraryModel {
             }
         }
         purchases = await read("compras", purchases) { try await db.purchaseRows(sort: purchaseSort) }
+        purchasesSortedBy = purchaseSort
         works = await read("obras", works) { try await db.workRows() }
         formats = await read("formatos", formats) { try await db.distinctFormats() }
         publishers = await read("editoras", publishers) { try await db.distinctPublishers() }
@@ -497,7 +500,12 @@ final class LibraryModel {
             // morre AQUI no sleep — com try? cada tecla dispararia reload
             if debounced { try await Task.sleep(for: .milliseconds(150)) }
             pendingCount = (try await db?.pendingCount()) ?? 0
-            purchases = await read("bundles") { try await db?.purchaseRows(sort: purchaseSort) } ?? purchases
+            // bundles nao dependem de busca/filtro: so quando a ordem deles muda
+            // (antes: a cada tecla na busca)
+            if purchaseSort != purchasesSortedBy {
+                purchases = await read("bundles") { try await db?.purchaseRows(sort: purchaseSort) } ?? purchases
+                purchasesSortedBy = purchaseSort
+            }
             switch selection {
             case .works:
                 var rows = (try await db?.workRows(
@@ -772,7 +780,11 @@ final class LibraryModel {
                     seen = true
                     let pend = (try? await self.db?.pendingCount())
                         ?? self.pendingCount
+                    // a fila andou: a lista mostra o que o filho ja gravou
+                    // (antes ficava velha ate o fim do processo)
+                    let moved = pend != self.pendingCount
                     self.pendingCount = pend
+                    if moved { await self.reloadItems(debounced: false) }
                     self.enrichProgress = st.phase.isEmpty
                         ? "Enriquecendo em segundo plano (restam \(pend))…"
                         : "\(st.phase) — restam \(pend)"

@@ -17,6 +17,7 @@ public enum LookupStep: String, Sendable, CaseIterable {
     case meta = "meta"                          // sinopse/sumario por ISBN
     case publisher = "publisher"                // pagina da editora
     case corroborate = "corroborate"            // todas as fontes por ISBN (refinamento)
+    case cover = "cover"                        // baixar a capa da URL gravada
 }
 
 extension LibraryDatabase {

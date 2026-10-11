@@ -123,3 +123,55 @@ private func c(_ s: String, _ v: String) -> Refinement.Candidate { .init(source:
     _ = try await lib.refineAll()
     #expect(try await lib.editionInfo(itemId: it.id!)?.pubDate == "2023")
 }
+
+/// "Tentar de novo" num livro corrigido a mao nao troca a edicao (antes a
+/// poda apagava a edicao com as correcoes).
+@Test func retryKeepsManuallyCorrectedEdition() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var it = Item(purchaseId: p, remoteName: "Learning Go", machineName: "lg")
+    it.id = try await lib.upsertItem(it)
+    _ = try await lib.upsertDownload(Download(itemId: it.id!, format: "pdf"))
+    var d = EditionDraft(); d.title = "Learning Go"; d.isbn13 = "9781492077213"; d.source = "openlibrary"
+    try await lib.apply(d, to: it)
+    let eid = try #require(try await lib.editionInfo(itemId: it.id!)?.id)
+    try await lib.updateEdition(eid, publisher: "O Reilly", pubDate: "2021", isbn13: "", isbn10: "",
+                                pages: 375, place: "Sebastopol", language: "", kind: "digital")
+    _ = try await lib.enrichItemCore(it.id!, fetch: { _, _ in
+        var x = EditionDraft(); x.title = "Learning Go"; x.isbn13 = "9781098139292"
+        x.pubDate = "2024"; x.source = "google_books"; return x
+    }, isbnFetch: { _ in nil }, olFetch: { _ in nil }, pubFetch: { _ in PublisherMeta.Result() })
+    let info = try #require(try await lib.editionInfo(itemId: it.id!))
+    #expect(info.id == eid, "edicao corrigida a mao continua a mesma")
+    #expect(info.pages == 375 && info.place == "Sebastopol" && info.pubDate == "2021")
+}
+
+/// Fundir o esqueleto na edicao com o mesmo ISBN leva a capa oficial e a
+/// editora que so ele tinha (antes iam embora no DELETE em cascata).
+@Test func relinkKeepsSkeletonCoverAndPublisher() async throws {
+    let lib = try LibraryDatabase()
+    let w = try await lib.upsertWork(title: "Livro", subtitle: nil, language: nil, description: nil)
+    let skel = try await lib.insertEdition(Edition(workId: w, publisher: "Packt", pubDate: nil, isbn10: nil,
+        isbn13: nil, pages: nil, place: nil, kind: "digital", language: nil,
+        extras: #"{"skeleton":1,"cover":"https://hb.imgix.net/c.png"}"#))
+    let dup = try await lib.insertEdition(Edition(workId: w, publisher: nil, pubDate: "2024", isbn10: nil,
+        isbn13: "9781805125068", pages: nil, place: nil, kind: "digital", language: nil, extras: nil))
+    try await lib.db.write { d in
+        try d.execute(sql: "INSERT INTO edition_covers(edition_id, source, url, selected) VALUES(?,?,?,1)",
+                      arguments: [skel, "humble", "https://hb.imgix.net/c.png"])
+    }
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    let item = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Livro", machineName: "l"))
+    try await lib.db.write { try $0.execute(sql: "UPDATE items SET edition_id=? WHERE id=?", arguments: [skel, item]) }
+    try await lib.relinkItems(fromEdition: skel, to: dup)
+    let (pub, cover, regs) = try await lib.db.read { d in
+        (try String.fetchOne(d, sql: "SELECT publisher FROM editions WHERE id=?", arguments: [dup]),
+         try String.fetchOne(d, sql: "SELECT json_extract(extras,?) FROM editions WHERE id=?", arguments: ["$.cover", dup]),
+         try Int.fetchOne(d, sql: "SELECT count(*) FROM edition_covers WHERE edition_id=?", arguments: [dup]))
+    }
+    #expect(pub == "Packt")
+    #expect(cover == "https://hb.imgix.net/c.png")
+    #expect(regs == 1)
+}

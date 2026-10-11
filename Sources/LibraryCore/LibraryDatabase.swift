@@ -658,8 +658,17 @@ public actor LibraryDatabase {
 
     /// Quantos itens ainda faltam metadados — mesmo critério do
     /// `pendingItemIds` (sem edição, esquelética ou sem sinopse buscável).
+    /// COUNT no banco: antes carregava todos os ids so para contar — e o app
+    /// chama isto a cada recarga da lista e a cada 2 s durante o enrich.
     public func pendingCount() throws -> Int {
-        try pendingItemIds().count
+        try db.read { d in
+            try Int.fetchOne(d, sql: """
+                SELECT COUNT(*) FROM items i
+                LEFT JOIN editions e ON e.id = i.edition_id
+                LEFT JOIN works w ON w.id = e.work_id
+                WHERE \(Self.pendingSQL(item: "i", edition: "e", work: "w"))
+                """) ?? 0
+        }
     }
 
     /// Termos do usuário → query FTS5: cada termo vira "token"* com AND implícito.

@@ -974,6 +974,26 @@ extension LibraryDatabase {
                 return await tryPublisherPage(itemId, pubFetch: pubFetch)
             }
         }
+        // edicao CORRIGIDA A MAO (proveniencia manual): nao e trocada — o
+        // apply religava o item e a poda apagava a edicao com as correcoes.
+        // O que a fonte trouxe vira candidato e o refinamento decide (manual
+        // vence o que ele corrigiu; o resto pode ser preenchido)
+        if let eid = cur.editionId, let manual = try await db.read({ d in
+            try Row.fetchOne(d, sql: """
+                SELECT e.work_id AS wid,
+                       EXISTS(SELECT 1 FROM field_sources fs WHERE fs.source LIKE '%manual%'
+                              AND ((fs.subject='edition' AND fs.subject_id=e.id)
+                                OR (fs.subject='work' AND fs.subject_id=e.work_id))) AS m
+                FROM editions e WHERE e.id = ?
+                """, arguments: [eid]).map { ($0["wid"] as Int64, $0["m"] as Bool) }
+        }), manual.1 {
+            try recordCandidates(editionId: eid, workId: manual.0, from: resolved,
+                                 source: resolved.source.isEmpty ? "desconhecida" : resolved.source)
+            try seedLocalCandidates(editionIds: [eid])
+            try refine(editionId: eid)
+            Log.write("enrich", "item \(itemId): edição corrigida à mão mantida; resultado novo vira candidato")
+            return await tryPublisherPage(itemId, pubFetch: pubFetch)
+        }
         try apply(resolved, to: item)
         try await db.write { d in
             try Self.setSource(d, resolved.source)
@@ -1800,6 +1820,32 @@ extension LibraryDatabase {
         try db.write { d in
             try d.execute(sql: "UPDATE items SET edition_id=? WHERE edition_id=?",
                           arguments: [to, from])
+            // o que so a edicao que sai tinha passa para a que fica antes do
+            // DELETE (que levava em cascata as capas registradas — a oficial
+            // da Humble — e o que cada fonte disse dela)
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO edition_covers(edition_id, source, url, selected)
+                SELECT ?, source, url, 0 FROM edition_covers WHERE edition_id = ?
+                """, arguments: [to, from])
+            try d.execute(sql: """
+                UPDATE editions SET
+                  publisher = COALESCE(NULLIF(publisher,''), (SELECT publisher FROM editions WHERE id = :from)),
+                  pub_date = COALESCE(NULLIF(pub_date,''), (SELECT pub_date FROM editions WHERE id = :from)),
+                  pages = COALESCE(pages, (SELECT pages FROM editions WHERE id = :from)),
+                  extras = CASE WHEN COALESCE(json_extract(extras,'$.cover'),'') = ''
+                                 AND COALESCE((SELECT json_extract(extras,'$.cover') FROM editions WHERE id = :from),'') <> ''
+                           THEN json_set(COALESCE(extras,'{}'), '$.cover',
+                                         (SELECT json_extract(extras,'$.cover') FROM editions WHERE id = :from))
+                           ELSE extras END
+                WHERE id = :to
+                """, arguments: ["from": from, "to": to])
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO field_candidates(subject, subject_id, field, source, value, at)
+                SELECT subject, ?, field, source, value, at FROM field_candidates
+                WHERE subject = 'edition' AND subject_id = ?
+                """, arguments: [to, from])
+            try d.execute(sql: "DELETE FROM field_candidates WHERE subject = 'edition' AND subject_id = ?",
+                          arguments: [from])
             try d.execute(sql: "DELETE FROM editions WHERE id=?", arguments: [from])
             try Self.pruneOrphans(d)
         }

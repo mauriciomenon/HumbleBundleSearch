@@ -450,18 +450,46 @@ extension LibraryDatabase {
     /// nada. Retorna a copia criada (nil se a do dia ja existia).
     @discardableResult
     public func dailyBackup(dir: URL, keep: Int = 7, now: Date = Date()) throws -> URL? {
+        let fm = FileManager.default
         let day = now.formatted(.iso8601.year().month().day())
         let url = dir.appendingPathComponent("library-\(day).sqlite")
-        guard !FileManager.default.fileExists(atPath: url.path) else { return nil }
-        try snapshot(to: url)
-        let olds = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
-            .filter { $0.hasPrefix("library-") && $0.hasSuffix(".sqlite") }
-            .sorted()
-        for old in olds.dropLast(keep) {
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent(old))
+        guard !fm.fileExists(atPath: url.path) else { return nil }
+        // grava num nome so seu e move pronto: app e agente fazendo a copia do
+        // dia juntos apagavam o arquivo pela metade um do outro
+        let tmp = dir.appendingPathComponent(".tmp-\(UUID().uuidString).sqlite")
+        try snapshot(to: tmp)
+        do { try fm.moveItem(at: tmp, to: url) } catch {
+            try? fm.removeItem(at: tmp)
+            // o outro processo terminou primeiro: a copia do dia existe
+            if fm.fileExists(atPath: url.path) { return nil }
+            throw error
         }
+        Self.rotateBackups(in: dir, keepDaily: keep)
         Log.write("backup", "copia diaria: \(url.lastPathComponent)")
         return url
+    }
+
+    /// As `keepDaily` mais recentes + a mais antiga de cada um dos ultimos 6
+    /// meses: so por quantidade, dano que o guarda nao ve (ou que levou uma
+    /// semana para ser notado) entrava nas 7 e a ultima copia boa sumia.
+    /// Copias "pre-enrich-NAO-CONFERIDO" ficam as 3 mais recentes.
+    static func rotateBackups(in dir: URL, keepDaily: Int) {
+        let fm = FileManager.default
+        let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+        let daily = names.filter { $0.hasPrefix("library-") && $0.hasSuffix(".sqlite") }.sorted()
+        var keep = Set(daily.suffix(keepDaily))
+        // "library-AAAA-MM-DD": primeira de cada mes, 6 meses
+        let byMonth = Dictionary(grouping: daily) { String($0.dropFirst("library-".count).prefix(7)) }
+        for month in byMonth.keys.sorted().suffix(6) {
+            if let first = byMonth[month]?.min() { keep.insert(first) }
+        }
+        var drop = daily.filter { !keep.contains($0) }
+        drop += names.filter { $0.hasPrefix("pre-enrich-NAO-CONFERIDO-") }.sorted().dropLast(3)
+        for old in drop {
+            do { try fm.removeItem(at: dir.appendingPathComponent(old)) } catch {
+                Log.write("backup", "copia antiga nao removida \(old): \(error)")
+            }
+        }
     }
 
     /// Copias antigas `library.sqlite.bak-<ts>` (ao lado do banco) vao pra

@@ -244,25 +244,41 @@ extension LibraryDatabase {
     /// a view não depende de rede pra exibir. Re-rodável.
     @discardableResult
     public func prefetchCovers() async -> Int {
-        let urls: [URL] = (try? await db.read { d in
+        // capa que falhou (404, branco do OL) espera como as outras buscas
+        // (7→30→90 dias): imagem nao entra no arquivo de respostas, entao
+        // antes cada capa morta era baixada de novo em toda rodada e a cada
+        // "Tentar de novo" — gastando a cota do OpenLibrary
+        let rows: [(Int64, URL)] = (try? await db.read { d in
             try Row.fetchAll(d, sql: """
-                SELECT DISTINCT json_extract(extras,'$.cover') AS c
-                FROM editions WHERE c IS NOT NULL AND c != ''
-                """).compactMap { URL(string: $0["c"] as String) }
+                SELECT e.id, json_extract(e.extras,'$.cover') AS c FROM editions e
+                WHERE c IS NOT NULL AND c != ''
+                  AND \(LibraryDatabase.dueSQL(subject: "edition", id: "e.id", step: .cover))
+                """).compactMap { r in URL(string: r["c"] as String).map { (r["id"] as Int64, $0) } }
         }) ?? []
         var fetched = 0
-        for url in urls where url.scheme == "https" {
+        var tried = Set<URL>()
+        for (eid, url) in rows where url.scheme == "https" {
             if Task.isCancelled { break }
+            guard tried.insert(url).inserted else { continue }
             if (try? await db.read({ try CoverStore.exists($0, url) })) == true {
                 continue
             }
             // pelo RateGate: antes saía em rajada sem pausa — 287 capas do
             // covers.openlibrary.org (limite ~100/5 min por IP) de uma vez.
             // Host barrado recusa sem rede, o laço segue pros outros hosts
-            guard let (data, _) = try? await RateGate.shared.data(from: url),
-                  // OL /b/isbn/ devolve JPEG em branco de 43B quando o ISBN
-                  // não tem capa — abaixo de ~500B não é capa de verdade
-                  data.count > 500 else { continue }
+            let data: Data
+            do { (data, _) = try await RateGate.shared.data(from: url) } catch is RateGate.Blocked {
+                continue // host barrado: nao e falha da capa
+            } catch {
+                try? await db.write { try LibraryDatabase.noteMiss($0, subject: "edition", id: eid, step: .cover) }
+                continue
+            }
+            // OL /b/isbn/ devolve JPEG em branco de 43B quando o ISBN
+            // não tem capa — abaixo de ~500B não é capa de verdade
+            guard data.count > 500 else {
+                try? await db.write { try LibraryDatabase.noteMiss($0, subject: "edition", id: eid, step: .cover) }
+                continue
+            }
             do {
                 try await db.write { try CoverStore.put($0, data, url) }
                 fetched += 1
