@@ -343,6 +343,16 @@ enum Schema {
                                arguments: [String(base), r["id"] as Int64])
             }
         }
+        // opcoes do app (pesquisa atual e salvas, download, organizacao) no
+        // proprio banco — entram no backup diario e nao ficam espalhadas em
+        // ~/Library/Preferences
+        m.registerMigration("v13-app-prefs") { db in
+            try db.create(table: "app_prefs") { t in
+                t.primaryKey("key", .text)
+                t.column("value", .text).notNull()
+                t.column("updated_at", .datetime).notNull()
+            }
+        }
         return m
     }()
 }

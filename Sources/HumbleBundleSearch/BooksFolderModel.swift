@@ -1,16 +1,31 @@
 import Foundation
 import LibraryCore
 
-/// Estado da tela "Baixar livros": opcoes gravadas em UserDefaults, o
+/// Estado da tela "Baixar livros": opcoes gravadas no banco (app_prefs), o
 /// download roda numa Task do modelo (sair da tela nao para) e a previa da
 /// organizacao fica aqui ate aplicar.
 @Observable @MainActor
 final class BooksFolderModel {
-    var settings: DownloadSettings = load("books.download") ?? DownloadSettings() {
-        didSet { save(settings, "books.download") }
+    var settings = DownloadSettings() {
+        didSet { persist("books.download", settings) }
     }
-    var options: OrganizeOptions = load("books.organize") ?? OrganizeOptions() {
-        didSet { save(options, "books.organize") }
+    var options = OrganizeOptions() {
+        didSet { persist("books.organize", options) }
+    }
+    /// Banco onde as opcoes ficam — so depois de lidas (LibraryModel.loadPrefs).
+    private var prefsDB: LibraryDatabase?
+    var saveError: String?
+
+    func attach(_ db: LibraryDatabase) { prefsDB = db }
+
+    private func persist<T: Encodable & Sendable>(_ key: String, _ value: T) {
+        guard let db = prefsDB else { return }
+        Task {
+            do { try await db.setPref(key, value) } catch {
+                Log.write("download", "opcao \(key) nao gravada: \(error)")
+                saveError = "Opção não gravada: \(error.localizedDescription)"
+            }
+        }
     }
 
     var summary: (files: Int, have: Int, bytesMissing: Int64)?
@@ -98,19 +113,5 @@ final class BooksFolderModel {
         }
         preview = nil
         await refresh(db)
-    }
-}
-
-private func load<T: Decodable>(_ key: String) -> T? {
-    guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
-    do { return try JSONDecoder().decode(T.self, from: data) } catch {
-        Log.write("ui", "opcao \(key) ilegivel, usando padrao: \(error)")
-        return nil
-    }
-}
-
-private func save<T: Encodable>(_ value: T, _ key: String) {
-    do { UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: key) } catch {
-        Log.write("ui", "opcao \(key) nao gravada: \(error)")
     }
 }

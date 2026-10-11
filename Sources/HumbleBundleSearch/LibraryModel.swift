@@ -38,15 +38,18 @@ final class LibraryModel {
     /// de um livro aberto de la recria a view e devolve lista aberta,
     /// "exibir mais" e rolagem como estavam.
     var statsUI = StatsUI()
-    /// Pesquisa avancada: consulta gravada em UserDefaults (sobrevive a
+    /// Pesquisa avancada: consulta gravada no banco (app_prefs) — sobrevive a
     /// fechar o app), livros carregados uma vez por abertura da tela.
-    var searchQuery: SearchQuery = LibraryModel.loadSearchQuery() {
-        didSet { Self.saveSearchQuery(searchQuery) }
+    var searchQuery = SearchQuery() {
+        didSet { persist("search.query", searchQuery) }
     }
-    /// Pesquisas salvas com nome (nome → consulta), tambem em UserDefaults.
-    var savedSearches: [String: SearchQuery] = LibraryModel.loadSaved() {
-        didSet { Self.saveSaved(savedSearches) }
+    /// Pesquisas salvas com nome (nome → consulta), tambem no banco.
+    var savedSearches: [String: SearchQuery] = [:] {
+        didSet { persist("search.saved", savedSearches) }
     }
+    /// So grava depois de ler do banco — senao o valor padrao do inicio
+    /// sobrescreveria o salvo antes de ser lido.
+    private var prefsLoaded = false
     var searchBooks: [SearchBook] = []
     var searchOffset: CGFloat = 0
     /// Condicoes avancadas aplicadas a lista de livros (Filtrar), nil = sem.
@@ -204,30 +207,44 @@ final class LibraryModel {
         if backStack.count > 30 { backStack.removeFirst() }
     }
 
-    private static let searchKey = "search.query"
+    /// Opcoes do app no banco. Chaves que ainda estao no UserDefaults (versao
+    /// anterior) entram no banco e saem de la, uma vez.
+    static let prefKeys = ["search.query", "search.saved", "books.download", "books.organize"]
 
-    static func loadSearchQuery() -> SearchQuery {
-        guard let data = UserDefaults.standard.data(forKey: searchKey) else {
-            return SearchQuery()
-        }
+    func loadPrefs(_ db: LibraryDatabase) async {
+        var old: [String: Data] = [:]
+        for k in Self.prefKeys { if let d = UserDefaults.standard.data(forKey: k) { old[k] = d } }
         do {
-            return try JSONDecoder().decode(SearchQuery.self, from: data)
+            if !old.isEmpty {
+                try await db.adoptPrefs(old)
+                for k in old.keys { UserDefaults.standard.removeObject(forKey: k) }
+                Log.write("ui", "opcoes movidas do UserDefaults pro banco: \(old.keys.sorted())")
+            }
+            searchQuery = try await db.pref("search.query", as: SearchQuery.self) ?? SearchQuery()
+            savedSearches = try await db.pref("search.saved", as: [String: SearchQuery].self) ?? [:]
+            booksFolder.settings = try await db.pref("books.download", as: DownloadSettings.self)
+                ?? DownloadSettings()
+            booksFolder.options = try await db.pref("books.organize", as: OrganizeOptions.self)
+                ?? OrganizeOptions()
         } catch {
-            // formato antigo/corrompido: comeca do zero, mas registra
-            Log.write("ui", "pesquisa salva ilegivel, descartada: \(error)")
-            return SearchQuery()
+            Log.write("ui", "opcoes do app ilegiveis: \(error)")
+            alertMessage = "Não foi possível ler as opções salvas (pesquisas, download): "
+                + error.localizedDescription
         }
+        prefsLoaded = true
+        booksFolder.attach(db)
     }
 
-    static func saveSearchQuery(_ q: SearchQuery) {
-        do {
-            UserDefaults.standard.set(try JSONEncoder().encode(q), forKey: searchKey)
-        } catch {
-            Log.write("ui", "pesquisa nao gravada: \(error)")
+    /// Grava uma opcao no banco em segundo plano; falha aparece, nao some.
+    func persist<T: Encodable & Sendable>(_ key: String, _ value: T) {
+        guard prefsLoaded, let db else { return }
+        Task {
+            do { try await db.setPref(key, value) } catch {
+                Log.write("ui", "opcao \(key) nao gravada: \(error)")
+                alertMessage = "Não foi possível gravar a opção (\(key)): \(error.localizedDescription)"
+            }
         }
     }
-
-    private static let savedKey = "search.saved"
 
     /// Filtra a lista pelas condicoes avancadas (mesma regra da Pesquisa).
     /// Condicao invalida nao filtra: o erro aparece no chip.
@@ -241,20 +258,6 @@ final class LibraryModel {
         } catch {
             listConditionsError = error.localizedDescription
             return rows
-        }
-    }
-
-    static func loadSaved() -> [String: SearchQuery] {
-        guard let data = UserDefaults.standard.data(forKey: savedKey) else { return [:] }
-        do { return try JSONDecoder().decode([String: SearchQuery].self, from: data) } catch {
-            Log.write("ui", "pesquisas salvas ilegiveis: \(error)")
-            return [:]
-        }
-    }
-
-    static func saveSaved(_ s: [String: SearchQuery]) {
-        do { UserDefaults.standard.set(try JSONEncoder().encode(s), forKey: savedKey) } catch {
-            Log.write("ui", "pesquisas salvas nao gravadas: \(error)")
         }
     }
 
@@ -388,6 +391,7 @@ final class LibraryModel {
             self.db = opened
             // capas, respostas das fontes, bloqueios e jobs moram neste banco
             SharedDatabase.attach(opened)
+            await loadPrefs(opened)
             // copia do dia (7 guardadas) — em segundo plano, nao trava a UI
             let dir = LibraryDatabase.backupDir(for: path)
             Task.detached {
