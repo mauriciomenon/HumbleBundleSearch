@@ -129,7 +129,7 @@ extension LibraryDatabase {
     /// usa URLSession e rebusca o pedido no Humble quando o link expirou.
     public func downloadBooks(
         _ settings: DownloadSettings,
-        fetch: FileFetch = { try await URLSession.shared.download(from: $0) },
+        fetch: @escaping FileFetch = { try await URLSession.shared.download(from: $0) },
         refresh: OrderRefresh? = nil,
         progress: (@Sendable (DownloadProgress) -> Void)? = nil
     ) async throws -> DownloadReport {
@@ -159,91 +159,151 @@ extension LibraryDatabase {
 
         var r = DownloadReport()
         r.alreadyHad = plan.count - missing.count
-        var refreshed = Set<String>()
         let refreshOrder = refresh ?? Self.humbleRefresh(self)
-        var done = 0
+
+        // um download por md5: as outras copias (mesmo arquivo em outro
+        // bundle/formato repetido) so vinculam no fim
+        var primaries: [PlannedFile] = []
+        var copies: [PlannedFile] = []
+        var seen = Set(byMD5.keys)
         for f in missing {
-            if Task.isCancelled { r.cancelled = true; break }
-            progress?(DownloadProgress(done: done, total: missing.count,
-                                       bytesDone: r.bytes, bytesTotal: needed,
-                                       current: "\(f.title) (\(f.format.uppercased()))"))
-            done += 1
+            if let m = f.md5?.lowercased() {
+                if seen.contains(m) { copies.append(f); continue }
+                seen.insert(m)
+            }
+            primaries.append(f)
+        }
+
+        var done = 0
+        let total = missing.count
+        func tick(_ current: String) {
+            progress?(DownloadProgress(done: done, total: total, bytesDone: r.bytes,
+                                       bytesTotal: needed, current: current))
+        }
+
+        // links vencidos renovados ANTES, uma vez por pedido (os downloads
+        // em paralelo nao disputam o refresh do mesmo pedido)
+        var refreshed = Set<String>()
+        var queue = primaries
+        for key in Set(queue.filter { $0.url.map { Self.isExpired($0) } ?? true }.map(\.gamekey)) {
+            if Task.isCancelled { break }
+            tick("Renovando links do pedido…")
+            try await refreshOrder(key)
+            refreshed.insert(key)
+        }
+        queue = try queue.map { f in var f = f; f.url = try urlOf(f.downloadId); return f }
+
+        // ate 2 rodadas: a 2a so com os que voltaram 403/410 e cujo pedido
+        // ainda nao tinha sido renovado
+        for round in 0..<2 where !queue.isEmpty && !r.cancelled {
+            var retry: [PlannedFile] = []
+            try await withThrowingTaskGroup(of: (PlannedFile, FetchOutcome).self) { group in
+                var it = queue.makeIterator()
+                func launch() {
+                    guard !Task.isCancelled, let f = it.next() else { return }
+                    group.addTask { (f, await Self.fetchVerified(f, staging: staging, fetch: fetch)) }
+                }
+                for _ in 0..<Self.parallelDownloads { launch() }
+                while let (f, outcome) = try await group.next() {
+                    switch outcome {
+                    case .ok(let part):
+                        // nome final escolhido aqui, um por vez (o ator
+                        // serializa): dois downloads nunca pegam o mesmo nome
+                        let dest = Self.freeName(in: root, Self.fileName(for: f, url: part.url))
+                        try FileManager.default.moveItem(at: part.file, to: dest)
+                        try FileManager.default.setAttributes([.posixPermissions: 0o644],
+                                                              ofItemAtPath: dest.path)
+                        try setLocalPath(f.downloadId, dest.path)
+                        if let m = f.md5?.lowercased() { byMD5[m] = dest.path }
+                        r.downloaded += 1
+                        r.bytes += f.sizeBytes ?? 0
+                        done += 1
+                    case .expired where round == 0 && !refreshed.contains(f.gamekey):
+                        retry.append(f)
+                    case .expired:
+                        r.failures.append("\(f.title) (\(f.format)): link recusado mesmo renovado")
+                        done += 1
+                    case .cancelled:
+                        r.cancelled = true
+                    case .failed(let why):
+                        let msg = "\(f.title) (\(f.format)): \(why)"
+                        r.failures.append(msg)
+                        Log.write("download", "falhou \(msg)")
+                        done += 1
+                    }
+                    progress?(DownloadProgress(done: done, total: total, bytesDone: r.bytes,
+                                               bytesTotal: needed,
+                                               current: "\(f.title) (\(f.format.uppercased()))"))
+                    if Task.isCancelled { r.cancelled = true; group.cancelAll() } else { launch() }
+                }
+            }
+            for key in Set(retry.map(\.gamekey)) where !r.cancelled {
+                try await refreshOrder(key)
+                refreshed.insert(key)
+            }
+            queue = try retry.map { f in var f = f; f.url = try urlOf(f.downloadId); return f }
+        }
+
+        // copias: vinculam ao arquivo ja baixado do mesmo md5
+        for f in copies {
             if let m = f.md5?.lowercased(), let path = byMD5[m] {
                 try setLocalPath(f.downloadId, path)
                 r.linked += 1
-                continue
+            } else if !r.cancelled {
+                r.failures.append("\(f.title) (\(f.format)): o arquivo igual de outro bundle falhou")
             }
-            do {
-                let path = try await downloadOne(f, root: root, staging: staging,
-                                                 fetch: fetch, refreshed: &refreshed,
-                                                 refresh: refreshOrder)
-                try setLocalPath(f.downloadId, path.path)
-                if let m = f.md5?.lowercased() { byMD5[m] = path.path }
-                r.downloaded += 1
-                r.bytes += f.sizeBytes ?? 0
-            } catch is CancellationError {
-                r.cancelled = true; break
-            } catch let e as DownloadError {
-                throw e // sem sessao: o resto falharia igual
-            } catch {
-                let msg = "\(f.title) (\(f.format)): \(error.localizedDescription)"
-                r.failures.append(msg)
-                Log.write("download", "falhou \(msg)")
-            }
+            done += 1
         }
-        progress?(DownloadProgress(done: done, total: missing.count, bytesDone: r.bytes,
-                                   bytesTotal: needed, current: ""))
+        if Task.isCancelled { r.cancelled = true }
+        tick("")
         Log.write("download", "baixados \(r.downloaded), vinculados \(r.linked), "
-                  + "ja havia \(r.alreadyHad), falhas \(r.failures.count)")
+                  + "ja havia \(r.alreadyHad), falhas \(r.failures.count)"
+                  + (r.cancelled ? " (parado)" : ""))
         return r
     }
 
-    /// Um arquivo: link valido (rebusca o pedido se expirou ou 403/410),
-    /// download pra `.baixando/`, md5 conferido, rename pro nome final.
-    private func downloadOne(_ f: PlannedFile, root: URL, staging: URL,
-                             fetch: FileFetch, refreshed: inout Set<String>,
-                             refresh: OrderRefresh) async throws -> URL {
+    /// Downloads simultaneos. ponytail: fixo; o CDN do Humble aguenta 3
+    /// sem 429, configuravel se alguem precisar menos.
+    static let parallelDownloads = 3
+
+    enum FetchOutcome: Sendable {
+        case ok((file: URL, url: URL))
+        /// 403/404/410: link vencido sem `exp` legivel — renova e tenta de novo
+        case expired
+        case cancelled
+        case failed(String)
+    }
+
+    /// Fora do ator (roda em paralelo): baixa pra `.baixando/<id>.part` e
+    /// confere o md5. Nao escolhe nome final nem toca no banco.
+    static func fetchVerified(_ f: PlannedFile, staging: URL,
+                              fetch: FileFetch) async -> FetchOutcome {
         let fm = FileManager.default
-        var urlString = f.url
-        if urlString == nil || Self.isExpired(urlString!), !refreshed.contains(f.gamekey) {
-            try await refresh(f.gamekey)
-            refreshed.insert(f.gamekey)
-            urlString = try urlOf(f.downloadId)
-        }
-        guard let s = urlString, let url = URL(string: s) else {
-            throw URLError(.badURL)
-        }
-        var (tmp, resp) = try await fetch(url)
-        if let code = (resp as? HTTPURLResponse)?.statusCode, [403, 404, 410].contains(code),
-           !refreshed.contains(f.gamekey) {
-            // link vencido sem exp legivel: rebusca uma vez e tenta de novo
+        guard let s = f.url, let url = URL(string: s) else { return .failed("sem link") }
+        let tmp: URL, resp: URLResponse
+        do { (tmp, resp) = try await fetch(url) }
+        catch is CancellationError { return .cancelled }
+        catch let e as URLError where e.code == .cancelled { return .cancelled }
+        catch { return .failed(error.localizedDescription) }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+        if [403, 404, 410].contains(code) { try? fm.removeItem(at: tmp); return .expired }
+        guard (200..<300).contains(code) else {
             try? fm.removeItem(at: tmp)
-            try await refresh(f.gamekey)
-            refreshed.insert(f.gamekey)
-            guard let s2 = try urlOf(f.downloadId), let u2 = URL(string: s2) else {
-                throw URLError(.badURL)
-            }
-            (tmp, resp) = try await fetch(u2)
-        }
-        if let code = (resp as? HTTPURLResponse)?.statusCode, !(200..<300).contains(code) {
-            try? fm.removeItem(at: tmp)
-            throw URLError(.badServerResponse,
-                           userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"])
+            return .failed("HTTP \(code)")
         }
         let part = staging.appendingPathComponent("\(f.downloadId).part")
-        try? fm.removeItem(at: part)
-        try fm.moveItem(at: tmp, to: part)
+        do {
+            if fm.fileExists(atPath: part.path) { try fm.removeItem(at: part) }
+            try fm.moveItem(at: tmp, to: part)
+        } catch {
+            try? fm.removeItem(at: tmp)
+            return .failed(error.localizedDescription)
+        }
         if let want = f.md5?.lowercased(), LibraryDatabase.md5Hex(of: part) != want {
             try? fm.removeItem(at: part)
-            throw URLError(.cannotDecodeContentData,
-                           userInfo: [NSLocalizedDescriptionKey: "md5 não confere (arquivo corrompido)"])
+            return .failed("md5 não confere (arquivo corrompido)")
         }
-        let dest = Self.freeName(in: root, Self.fileName(for: f, url: url))
-        try fm.moveItem(at: part, to: dest)
-        // temporario do URLSession nasce 0600; arquivo de livro e 0644
-        // como qualquer download (outro usuario/app de leitura abre)
-        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dest.path)
-        return dest
+        return .ok((part, url))
     }
 
     // MARK: - auxiliares

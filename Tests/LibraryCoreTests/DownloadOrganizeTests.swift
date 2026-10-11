@@ -114,6 +114,71 @@ private func seeded(urlExp: Int = 4_000_000_000) async throws -> (LibraryDatabas
     #expect(!LibraryDatabase.isExpired("https://x/a.pdf?t=st=1~exp=4000000000~hmac=a"))
 }
 
+private actor Gauge {
+    var now = 0, peak = 0
+    func enter() { now += 1; peak = max(peak, now) }
+    func leave() { now -= 1 }
+}
+
+/// Ate 3 simultaneos, nunca mais; todos os arquivos distintos baixados.
+@Test func downloadRunsInParallelBounded() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    for i in 0..<8 {
+        let id = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Book \(i)", machineName: "b\(i)"))
+        let name = "book\(i).pdf"
+        _ = try await lib.upsertDownload(Download(itemId: id, format: "pdf", sizeBytes: 9,
+            url: "https://cdn.humble.com/\(name)?t=st=1~exp=4000000000~hmac=z", md5: md5(name)))
+    }
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let gauge = Gauge()
+    let inner = fakeFetch()
+    let r = try await lib.downloadBooks(
+        DownloadSettings(root: root.path, formats: ["pdf"]),
+        fetch: { url in
+            await gauge.enter()
+            try await Task.sleep(for: .milliseconds(30))
+            let out = try await inner(url)
+            await gauge.leave()
+            return out
+        }, refresh: { _ in })
+    #expect(r.downloaded == 8 && r.failures.isEmpty)
+    let peak = await gauge.peak
+    #expect(peak > 1 && peak <= 3)
+}
+
+/// Link recusado (403) sem `exp` vencido: renova o pedido uma vez e baixa.
+@Test func downloadRetriesAfterForbidden() async throws {
+    let (lib, ids) = try await seeded()
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let refreshes = Log2()
+    let r = try await lib.downloadBooks(
+        DownloadSettings(root: root.path, formats: ["pdf"]),
+        fetch: { url in
+            // so o link "novo" funciona
+            guard url.absoluteString.contains("hmac=novo") else {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try Data().write(to: tmp)
+                return (tmp, HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!)
+            }
+            return try await fakeFetch()(url)
+        },
+        refresh: { key in
+            refreshes.add(key)
+            for id in ids {
+                try await lib.db.write { d in
+                    try d.execute(sql: "UPDATE downloads SET url=replace(url,'hmac=z','hmac=novo') WHERE id=?",
+                                  arguments: [id])
+                }
+            }
+        })
+    #expect(r.downloaded == 1 && r.linked == 1 && r.failures.isEmpty)
+    #expect(refreshes.all == ["k1"])
+}
+
 /// Fonte que da o distribuidor como editora: grava a editora da Humble.
 @Test func distributorPublisherReplacedByPayee() async throws {
     let lib = try LibraryDatabase()
