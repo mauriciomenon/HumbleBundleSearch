@@ -160,6 +160,7 @@ extension LibraryDatabase {
     /// migram ANTES do delete — mesclar não pode perder metadados.
     public func mergeWork(from: Int64, into: Int64) throws {
         try db.write { d in
+            try Self.setSource(d, "mescla manual")
             try d.execute(sql: """
                 UPDATE works SET
                   subtitle = COALESCE(NULLIF(subtitle,''),
@@ -195,6 +196,7 @@ extension LibraryDatabase {
     /// a cópia aponta pra primeira edição do destino. Órfãos são podados.
     public func moveItemToWork(_ itemId: Int64, workId: Int64) throws {
         try db.write { d in
+            try Self.setSource(d, "mescla manual")
             let eid = try Int64.fetchOne(d, sql:
                 "SELECT edition_id FROM items WHERE id=?", arguments: [itemId])
             // try (nao try?): contagem que falhava virava 0 e a edicao
@@ -223,6 +225,7 @@ extension LibraryDatabase {
     /// Edição/obra que ficarem sem nenhum item são podadas.
     public func unlinkItem(_ itemId: Int64) throws {
         try db.write { d in
+            try Self.setSource(d, "mescla manual")
             try d.execute(sql: "UPDATE items SET edition_id=NULL WHERE id=?",
                           arguments: [itemId])
             try Self.pruneOrphans(d)
@@ -236,6 +239,7 @@ extension LibraryDatabase {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         // uma transacao so — falha no meio nao deixa a obra sem autores
         try db.write { d in
+            try Self.setSource(d, "mescla manual")
             if !t.isEmpty {
                 try d.execute(sql: "UPDATE works SET title=? WHERE id=?",
                               arguments: [t, id])
@@ -264,6 +268,7 @@ extension LibraryDatabase {
     /// Define coleção/série de uma obra; nome vazio remove todas.
     public func assignSeries(workId: Int64, name: String, volume: String? = nil) throws {
         try db.write { d in
+            try Self.setSource(d, "mescla manual")
             let trimmed = name.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty {
                 try d.execute(sql: "DELETE FROM work_series WHERE work_id=?",

@@ -880,6 +880,7 @@ extension LibraryDatabase {
         }
         try apply(resolved, to: item)
         try await db.write { d in
+            try Self.setSource(d, resolved.source)
             // casou com a própria esquelética (mesmo ISBN)? preenche os
             // campos que faltam e desmarca — senão fica "resolvida" sem dados
             try d.execute(sql: """
@@ -1071,6 +1072,7 @@ extension LibraryDatabase {
     nonisolated private func applyPublisherMeta(_ m: PublisherMeta.Result,
                                                 eid: Int64, wid: Int64,
                                                 d: Database) throws {
+        try Self.setSource(d, "página da editora")
         if let cover = m.cover {
             try d.execute(sql: """
                 UPDATE editions SET extras = json_set(
@@ -1103,6 +1105,10 @@ extension LibraryDatabase {
     /// Re-rodável e idempotente.
     @discardableResult
     public func createSkeletalEditions() throws -> Int {
+        try withSource("humble") { try createSkeletalEditionsUntagged() }
+    }
+
+    private func createSkeletalEditionsUntagged() throws -> Int {
         var created = 0
         var cursor: Int64 = 0
         var groups: [String: [Item]] = [:]
@@ -1345,6 +1351,7 @@ extension LibraryDatabase {
                         continue
                     }
                     let did = try await db.write { db -> Bool in
+                        try Self.setSource(db, d.source)
                         // edicao pode ter sido podada (item/compra apagado)
                         // durante o await de rede — pula em vez de crashar
                         guard let workId = try Int64.fetchOne(db, sql:
@@ -1408,6 +1415,10 @@ extension LibraryDatabase {
     }
 
     func apply(_ d: EditionDraft, to item: Item, kind: String = "digital") throws {
+        try withSource(d.source.isEmpty ? nil : d.source) { try applyUntagged(d, to: item, kind: kind) }
+    }
+
+    private func applyUntagged(_ d: EditionDraft, to item: Item, kind: String) throws {
         var d = d
         // identificadores chegam crus da API — um ISBN inválido gravado
         // quebra dedup e a fila de enriquecimento
@@ -1571,13 +1582,16 @@ extension LibraryDatabase {
                 continue
             }
             if r.needAuthor {
-                for (i, name) in draft.authors.enumerated() {
-                    let a = try upsertAuthor(name: name)
-                    try linkWorkAuthor(workId: r.wid, authorId: a, position: i)
+                try withSource(draft.source) {
+                    for (i, name) in draft.authors.enumerated() {
+                        let a = try upsertAuthor(name: name)
+                        try linkWorkAuthor(workId: r.wid, authorId: a, position: i)
+                    }
                 }
             }
             if r.needDesc, let desc = draft.description, !desc.isEmpty {
                 try await db.write { d in
+                    try Self.setSource(d, draft.source)
                     try d.execute(sql: """
                         UPDATE works SET description = ?
                         WHERE id = ? AND COALESCE(description,'') = ''
@@ -1700,6 +1714,7 @@ extension LibraryDatabase {
             let t = s.trimmingCharacters(in: .whitespaces); return t.isEmpty ? nil : t
         }
         try db.write { d in
+            try Self.setSource(d, "manual")
             try d.execute(sql: """
                 UPDATE editions SET publisher=?, pub_date=?,
                     isbn13=COALESCE(?, isbn13), isbn10=COALESCE(?, isbn10),
@@ -1724,6 +1739,7 @@ extension LibraryDatabase {
                           categories: [String] = [], sourceId: String? = nil,
                           source: String? = nil) throws {
         try db.write { d in
+            try Self.setSource(d, source)
             let raw = try String.fetchOne(
                 d, sql: "SELECT extras FROM editions WHERE id=?", arguments: [id])
             var dict = raw.flatMap {
@@ -1859,6 +1875,7 @@ extension LibraryDatabase {
         }
         let desc = mDesc, cats = mCats, sid = mSid, src = mSource, olData = ol
         let wroteDesc = try await db.write { db -> Bool in
+            try Self.setSource(db, src)
             var u = false
             if needDesc, let desc, !desc.isEmpty {
                 try db.execute(sql: """
@@ -1918,6 +1935,7 @@ extension LibraryDatabase {
         // prevalece — mas só sobre ano solto, nunca sobre data completa.
         if let pd = olData?.pubDate {
             try await db.write { db in
+                try Self.setSource(db, "openlibrary")
                 try db.execute(sql: """
                     UPDATE editions SET pub_date = ? WHERE id = ?
                     AND (pub_date IS NULL OR length(pub_date) <= 4)

@@ -233,6 +233,8 @@ public actor LibraryDatabase {
             }
         }
         try Schema.migrator.migrate(db)
+        // registro de fonte por campo — triggers temporarios desta conexao
+        try db.write { try Self.installProvenanceTriggers($0) }
         // capas soltas em covers/ (formato antigo) entram no banco
         if let path { Self.importLegacyCoverFiles(db, dbPath: path) }
     }

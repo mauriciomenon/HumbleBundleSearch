@@ -353,6 +353,43 @@ enum Schema {
                 t.column("updated_at", .datetime).notNull()
             }
         }
+        // proveniencia por campo (ver Provenance.swift). Campos ja preenchidos
+        // antes do registro ganham "anterior (fonte da edicao)" — a fonte do
+        // casamento da edicao, sem garantia campo a campo
+        m.registerMigration("v14-field-sources") { db in
+            try db.create(table: "field_sources") { t in
+                t.column("subject", .text).notNull()      // edition | work
+                t.column("subject_id", .integer).notNull()
+                t.column("field", .text).notNull()
+                t.column("source", .text).notNull()
+                t.column("at", .datetime).notNull()
+                t.primaryKey(["subject", "subject_id", "field"])
+            }
+            for f in LibraryDatabase.trackedFields {
+                let src: String
+                if f.subject == "edition" {
+                    src = "'anterior (' || COALESCE(json_extract(extras,'$.source'),'?') || ')'"
+                } else {
+                    src = """
+                        'anterior (' || COALESCE((SELECT json_extract(e.extras,'$.source')
+                            FROM editions e WHERE e.work_id = works.id LIMIT 1),'?') || ')'
+                        """
+                }
+                try db.execute(sql: """
+                    INSERT OR IGNORE INTO field_sources(subject, subject_id, field, source, at)
+                    SELECT '\(f.subject)', id, '\(f.name)', \(src), datetime('now')
+                    FROM \(f.table) WHERE COALESCE(\(f.expr),'') <> ''
+                    """)
+            }
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO field_sources(subject, subject_id, field, source, at)
+                SELECT DISTINCT 'work', wa.work_id, 'autor',
+                    'anterior (' || COALESCE((SELECT json_extract(e.extras,'$.source')
+                        FROM editions e WHERE e.work_id = wa.work_id LIMIT 1),'?') || ')',
+                    datetime('now')
+                FROM work_authors wa
+                """)
+        }
         return m
     }()
 }

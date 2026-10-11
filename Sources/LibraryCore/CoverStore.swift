@@ -278,6 +278,7 @@ extension LibraryDatabase {
             .map { String(format: "%02x", $0) }.joined()
         let url = URL(string: "custom://cover/\(hash)")! // md5 hex = path sempre valido
         try db.write { d in
+            try Self.setSource(d, "manual")
             try CoverStore.put(d, imageData, url)
             try d.execute(sql: """
                 UPDATE editions SET extras =

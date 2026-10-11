@@ -1167,6 +1167,8 @@ struct ItemDetailContent: View {
     /// False até o primeiro fetch terminar — senão "Metadados pendentes"
     /// pisca no hero durante o carregamento de um livro completo.
     var loaded = true
+    /// De onde veio cada campo (field_sources).
+    var sources: [FieldSource] = []
 
     private var primaryFormat: String {
         row.formats?.split(separator: ",").first.map(String.init) ?? "book"
@@ -1330,6 +1332,23 @@ struct ItemDetailContent: View {
                     }
                 }
 
+                if !sources.isEmpty {
+                    SectionCard(title: "Origem dos dados", icon: "point.3.connected.trianglepath.dotted") {
+                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
+                            ForEach(sources, id: \.field) { s in
+                                GridRow {
+                                    Text(s.field).foregroundStyle(.secondary)
+                                    Text(s.source)
+                                        .foregroundStyle(s.source == "desconhecida"
+                                                         ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+                                    Text(String(s.at.prefix(10))).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                        .font(uiStyle(.caption))
+                    }
+                }
+
                 SectionCard(title: "Compra", icon: "bag") {
                     // Bundle fora da grade: títulos longos usavam só
                     // metade do card e quebravam com espaço sobrando
@@ -1463,6 +1482,7 @@ struct ItemDetailView: View {
     @State private var downloads: [Download] = []
     @State private var edition: EditionInfo?
     @State private var siblings: [CopyRow] = []
+    @State private var sources: [FieldSource] = []
     @State private var loaded = false
     @State private var editEdition = false
     @State private var coverVersions: [EditionCover] = []
@@ -1514,7 +1534,7 @@ struct ItemDetailView: View {
                                       downloads = await model.read("arquivos do livro") { try await model.db?.downloads(itemId: row.id) } ?? []
                                   }
                               },
-                              loaded: loaded)
+                              loaded: loaded, sources: sources)
                 .padding()
         }
         .sheet(isPresented: $editEdition) {
@@ -1579,6 +1599,7 @@ struct ItemDetailView: View {
             } else {
                 siblings = []
             }
+            sources = await model.read("origem dos dados") { try await db?.fieldSources(itemId: row.id) } ?? []
             loaded = true
         }
     }
