@@ -262,6 +262,8 @@ extension AdvancedSearch {
         describe(g, top: true, rule: rule)
     }
 
+    /// Com a operacao de CADA ligacao e a mesma precedencia do filtro: o
+    /// texto mostra exatamente como a pesquisa e avaliada.
     static func describe(_ g: SearchGroup, top: Bool, rule: (SearchRule) -> String) -> String {
         let parts = g.items.map { item -> String in
             switch item {
@@ -269,11 +271,28 @@ extension AdvancedSearch {
             case .group(let sub): describe(sub, top: false, rule: rule)
             }
         }
-        let joiner = (g.logic == .and || g.logic == .nand) ? " AND " : " OR "
-        let body = parts.count == 1 ? parts[0] : parts.joined(separator: joiner)
-        switch g.logic {
-        case .and, .or: return top || parts.count == 1 ? body : "(\(body))"
-        case .nand, .nor: return parts.count == 1 ? "NOT \(body)" : "NOT (\(body))"
+        guard !parts.isEmpty else { return "" }
+        if parts.count == 1 {
+            switch g.logic {
+            case .and, .or: return parts[0]
+            case .nand, .nor: return "NOT \(parts[0])"
+            }
+        }
+        let ops = (0..<parts.count - 1).map(g.link)
+        return render(precedence(parts, ops), top: top)
+    }
+
+    static func render(_ e: Expr<String>, top: Bool) -> String {
+        switch e {
+        case .leaf(let s): return s
+        case .node(let l, let xs):
+            let inner = xs.map { render($0, top: false) }
+            let joiner = (l == .and || l == .nand) ? " AND " : " OR "
+            let body = inner.joined(separator: joiner)
+            switch l {
+            case .and, .or: return top ? body : "(\(body))"
+            case .nand, .nor: return "NOT (\(body))"
+            }
         }
     }
 

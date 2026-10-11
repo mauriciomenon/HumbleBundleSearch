@@ -188,14 +188,12 @@ struct RuleEditor: View {
     var body: some View {
         let letters = letters
         VStack(alignment: .leading, spacing: 14) {
-            // linha 1: operação entre os blocos + construção
+            // linha 1: a construção inteira, com a operação de cada ligação
+            // (escolhida no conector entre os itens)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("Operação entre os blocos:").font(uiStyle(.callout, weight: .semibold))
-                    Picker("", selection: $query.root.logic) {
-                        ForEach(SearchLogic.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden().fixedSize()
+                    Text("Cada ligação tem sua operação — clique no AND/OR entre os itens")
+                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
                     Spacer()
                     Button("Limpar tudo") { query = SearchQuery() }.font(uiStyle(.callout))
                 }
@@ -267,12 +265,7 @@ private struct GroupEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             if let onRemove {
                 HStack(spacing: 8) {
-                    Text("Bloco \(span):").font(uiStyle(.callout, weight: .semibold))
-                    Picker("", selection: $group.logic) {
-                        ForEach(SearchLogic.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden().fixedSize()
-                    .help(group.logic.explain)
+                    Text("Bloco \(span)").font(uiStyle(.callout, weight: .semibold))
                     Spacer()
                     Button(action: onRemove) { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
@@ -281,17 +274,20 @@ private struct GroupEditor: View {
                 .padding(.bottom, 12)
             }
             ForEach(Array(group.items.enumerated()), id: \.element.id) { i, item in
-                if i > 0 { Connector(logic: group.logic) }
+                if i > 0 {
+                    Connector(logic: Binding(get: { group.link(i - 1) },
+                                             set: { group.setLink(i - 1, $0) }))
+                }
                 itemView(i, item)
             }
             HStack {
-                Button { group.items.append(.rule(SearchRule())) } label: {
+                Button { group.append(.rule(SearchRule())) } label: {
                     Label("Condição", systemImage: "plus")
                 }
-                Button { group.items.append(.group(SearchGroup())) } label: {
+                Button { group.append(.group(SearchGroup())) } label: {
                     Label("Bloco", systemImage: "plus.square.on.square")
                 }
-                .help("Bloco com operação própria — misture AND, OR, NAND, NOR")
+                .help("Bloco entre parênteses — cada ligação com sua operação (AND, OR, NAND, NOR)")
             }
             .font(uiStyle(.callout))
             .padding(.top, 14)
@@ -320,7 +316,7 @@ private struct GroupEditor: View {
                     get: { if case .rule(let r) = group.items[i] { r } else { SearchRule() } },
                     set: { group.items[i] = .rule($0) }),
                     canRemove: group.items.count > 1 || onRemove != nil) {
-                    group.items.removeAll { $0.id == item.id }
+                    group.remove(id: item.id)
                 }
                 RuleOutput(count: Result { try AdvancedSearch.count(books, r, distinct: distinct) })
             }
@@ -329,21 +325,34 @@ private struct GroupEditor: View {
                 get: { if case .group(let g) = group.items[i] { g } else { SearchGroup() } },
                 set: { group.items[i] = .group($0) }),
                 books: books, distinct: distinct, letters: letters, depth: depth + 1,
-                onRemove: { group.items.removeAll { $0.id == item.id } }))
+                onRemove: { group.remove(id: item.id) }))
                 .padding(.leading, 38)
         }
     }
 }
 
-/// Entre dois itens: só a operação do bloco, alinhada à coluna das letras.
+/// Entre dois itens: a operação DESTA ligação (cada uma a sua — A AND B
+/// OR C), alinhada à coluna das letras. Clique troca.
 private struct Connector: View {
-    let logic: SearchLogic
+    @Binding var logic: SearchLogic
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "arrow.down").font(uiStyle(.caption2))
-            Text(logic.short).font(uiStyle(.caption, weight: .bold))
+        Menu {
+            ForEach(SearchLogic.allCases, id: \.self) { l in
+                Button { logic = l } label: {
+                    if l == logic { Label(l.label, systemImage: "checkmark") } else { Text(l.label) }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down").font(uiStyle(.caption2))
+                Text(logic.short).font(uiStyle(.caption, weight: .bold))
+                Image(systemName: "chevron.down").font(uiStyle(.caption2))
+            }
         }
+        .menuStyle(.button).buttonStyle(.plain).fixedSize()
+        .help("Operação entre o item de cima e o de baixo: \(logic.explain). "
+              + "AND/NAND ligam antes de OR/NOR.")
         .foregroundStyle(Palette.accent)
         .padding(.horizontal, 8).padding(.vertical, 2)
         .background(Palette.accent.opacity(0.10), in: .capsule)

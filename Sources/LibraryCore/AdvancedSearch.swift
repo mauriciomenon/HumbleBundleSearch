@@ -109,12 +109,57 @@ public indirect enum SearchItem: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Bloco de itens com UMA OPERACAO POR LIGACAO: `links[i]` liga items[i] a
+/// items[i+1] — "A AND B OR C" e nao uma operacao so para o bloco todo.
+/// Precedencia (como na barra direta): AND/NAND antes de OR/NOR; NAND/NOR
+/// seguidos acumulam (nem todas / nenhuma). `logic`: operacao das ligacoes
+/// que ainda nao tem uma propria (formato antigo, ligacao nova) e, com um
+/// item so, NAND/NOR negam esse item.
 public struct SearchGroup: Codable, Sendable, Equatable, Identifiable {
     public var id = UUID()
     public var logic: SearchLogic
     public var items: [SearchItem]
-    public init(logic: SearchLogic = .and, items: [SearchItem] = [.rule(SearchRule())]) {
-        self.logic = logic; self.items = items
+    public var links: [SearchLogic] = []
+    public init(logic: SearchLogic = .and, items: [SearchItem] = [.rule(SearchRule())],
+                links: [SearchLogic] = []) {
+        self.logic = logic; self.items = items; self.links = links
+    }
+
+    private enum Keys: String, CodingKey { case id, logic, items, links }
+
+    /// Grupo salvo antes das ligacoes (sem `links`) le igual: todas as
+    /// ligacoes com a operacao do bloco.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        logic = try c.decode(SearchLogic.self, forKey: .logic)
+        items = try c.decode([SearchItem].self, forKey: .items)
+        links = try c.decodeIfPresent([SearchLogic].self, forKey: .links) ?? []
+    }
+
+    /// Operacao entre items[i] e items[i+1].
+    public func link(_ i: Int) -> SearchLogic { i < links.count ? links[i] : logic }
+
+    public mutating func setLink(_ i: Int, _ l: SearchLogic) {
+        while links.count <= i { links.append(link(links.count)) }
+        links[i] = l
+    }
+
+    /// Item novo no fim; a ligacao ate ele repete a ultima (ou a do bloco).
+    public mutating func append(_ item: SearchItem) {
+        if !items.isEmpty { setLink(items.count - 1, items.count > 1 ? link(items.count - 2) : logic) }
+        items.append(item)
+    }
+
+    /// Remove o item e a ligacao que o prendia ao anterior (ou ao
+    /// seguinte, se era o primeiro) — as outras ligacoes ficam onde estao.
+    public mutating func remove(id: UUID) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        let full = (0..<max(items.count - 1, 0)).map(link)
+        items.remove(at: i)
+        var l = full
+        if !l.isEmpty { l.remove(at: max(i - 1, 0)) }
+        links = l
     }
 
     /// Condicoes contadas em todos os niveis (chip do Filtrar).
@@ -259,18 +304,73 @@ public enum AdvancedSearch {
     /// inverte o resultado de um NÃO).
     static func compile(_ g: SearchGroup) throws -> ((SearchBook) -> Bool)? {
         var tests: [(SearchBook) -> Bool] = []
-        for item in g.items {
+        var ops: [SearchLogic] = []
+        for (i, item) in g.items.enumerated() {
+            let t: ((SearchBook) -> Bool)?
             switch item {
-            case .rule(let r) where r.isActive:
-                tests.append(try compile(r))
-            case .rule: continue
-            case .group(let sub):
-                if let t = try compile(sub) { tests.append(t) }
+            case .rule(let r): t = r.isActive ? try compile(r) : nil
+            case .group(let sub): t = try compile(sub)
             }
+            guard let t else { continue }
+            // item inativo no meio: vale a ligacao logo antes do ativo
+            if !tests.isEmpty { ops.append(g.link(i - 1)) }
+            tests.append(t)
         }
         guard !tests.isEmpty else { return nil }
-        let logic = g.logic
-        return { b in logic.combine(tests.map { $0(b) }) }
+        if tests.count == 1 {
+            let logic = g.logic, t = tests[0]
+            return { b in logic.combine([t(b)]) }
+        }
+        return evaluate(precedence(tests, ops))
+    }
+
+    /// Arvore de uma sequencia "x0 op0 x1 op1 x2…": AND/NAND ligam antes de
+    /// OR/NOR; AND/OR seguidos achatam, NAND/NOR seguidos acumulam (a NOR b
+    /// NOR c = nenhuma). Mesma regra da barra direta.
+    indirect enum Expr<T> {
+        case leaf(T)
+        case node(SearchLogic, [Expr<T>])
+    }
+
+    static func precedence<T>(_ xs: [T], _ ops: [SearchLogic]) -> Expr<T> {
+        func join(_ l: SearchLogic, _ a: Expr<T>, _ b: Expr<T>, chaining: Bool) -> Expr<T> {
+            if case .node(let la, var items) = a, la == l, l == .and || l == .or || chaining {
+                items.append(b)
+                return .node(l, items)
+            }
+            return .node(l, [a, b])
+        }
+        var segs: [Expr<T>] = [], segOps: [SearchLogic] = []
+        var cur = Expr.leaf(xs[0])
+        var prev: SearchLogic?
+        for (k, op) in ops.enumerated() {
+            let next = Expr.leaf(xs[k + 1])
+            switch op {
+            case .and, .nand:
+                cur = join(op, cur, next, chaining: prev == op)
+                prev = op
+            case .or, .nor:
+                segs.append(cur); segOps.append(op)
+                cur = next; prev = nil
+            }
+        }
+        segs.append(cur)
+        var res = segs[0]
+        var prevOr: SearchLogic?
+        for (k, op) in segOps.enumerated() {
+            res = join(op, res, segs[k + 1], chaining: prevOr == op)
+            prevOr = op
+        }
+        return res
+    }
+
+    static func evaluate(_ e: Expr<(SearchBook) -> Bool>) -> (SearchBook) -> Bool {
+        switch e {
+        case .leaf(let t): return t
+        case .node(let l, let xs):
+            let fs = xs.map(evaluate)
+            return { b in l.combine(fs.map { $0(b) }) }
+        }
     }
 
     /// Uma linha por obra, com o numero de copias que casaram — o mesmo
