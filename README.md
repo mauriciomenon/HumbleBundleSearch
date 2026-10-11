@@ -11,6 +11,10 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   pela API com seu cookie) — idempotente, reimportar nunca duplica
 - **Outras lojas via CSV** (Amazon, Fanatical, Casa do Código…) — linhas com
   ISBN criam edição de verdade e já deduplicam
+- **Todos os livros × Obras (dedup)**: "Todos" lista cada cópia comprada
+  (o mesmo livro em 2 bundles = 2 linhas, cada uma com bundle, data e
+  arquivos); "Obras" junta as cópias numa linha por livro e é onde se junta,
+  separa ou move cópia entre obras
 - **Obras ≠ edições ≠ cópias**: o mesmo livro em 2 bundles ou 2 lojas aparece
   como 1 obra com N cópias; edições BR/US diferentes ficam separadas
 - **Enriquecimento com fallback** (`MetadataSources`): uma cadeia única
@@ -150,7 +154,9 @@ Banco: `~/Library/Application Support/HumbleBundleSearch/library.sqlite` —
 **um arquivo contém tudo**: compras, metadados, capas (`cover_blobs`), as
 respostas cruas das fontes (`source_records`), buscas sem resultado com
 espera crescente (`lookups`), bloqueios de host (`host_blocks`) e cada
-execução de enriquecimento com fase e resultado (`job_runs`). Fora do banco
+execução de enriquecimento com fase e resultado (`job_runs`), as opções do
+app — pesquisa atual e salvas, download, organização (`app_prefs`) — e cada
+arquivo movido pela organização (`file_moves`, para desfazer). Fora do banco
 ficam só: a sessão do Humble (Keychain + arquivo 0600 — credencial não vai
 pro banco), o `enrich.lock` (flock: o kernel solta se o processo morrer) e
 as cópias em `backups/`. Raw JSON de cada order fica
@@ -162,11 +168,18 @@ reprocessar com regra nova não volta à rede.
 diária em `backups/` (7 guardadas) ao abrir o app e antes de cada
 enriquecimento; Ajustes → Cópias de segurança restaura. Todo
 enriquecimento roda sobre um snapshot e é **desfeito sozinho** se perder ou
-trocar dado bom (ISBN, autor, sinopse, edição, itens). Backup
-`library.sqlite.bak-<ts>` antes de cada migração de schema.
+trocar dado bom (ISBN, autor, sinopse, edição, itens). Cópia
+`backups/pre-migracao-<data>-<id>.sqlite` antes de cada migração de schema.
+Leitura do banco que falha aparece como aviso (e no log) — nunca como lista
+vazia.
 
-**Antes de instalar**: `swift test` e `bash Scripts/smoke.sh` (o app
-percorre todas as telas sozinho e sai 0; crash = falha).
+**Instalar**: `swift test`, `bash Scripts/package_app.sh`,
+`bash Scripts/smoke.sh` (o app percorre todas as telas sozinho e sai 0;
+crash = falha), depois copiar `HumbleBundleSearch.app` para `/Applications`
+(`ditto`). O agente diário (`Scripts/install_sync_agent.sh`) roda o binário
+de `/Applications` — sem o app lá, o sync/enriquecimento diário não roda.
+Testar a interface numa cópia: `HBS_DB=<copia>.sqlite` (banco e opções ficam
+na cópia).
 
 **Versões de capa** — cada fonte (Google, OpenLibrary, editora, Humble,
 extraída do arquivo, escolha manual) fica registrada em `edition_covers`
