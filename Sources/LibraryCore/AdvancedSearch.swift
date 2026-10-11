@@ -78,10 +78,10 @@ public enum SearchLogic: String, Codable, Sendable, CaseIterable {
 
     public var label: String {
         switch self {
-        case .and: "Todas (E)"
-        case .or: "Qualquer uma (OU)"
-        case .nand: "Nem todas (NÃO E)"
-        case .nor: "Nenhuma (NÃO OU)"
+        case .and: "AND — todas"
+        case .or: "OR — qualquer uma"
+        case .nand: "NAND — nem todas"
+        case .nor: "NOR — nenhuma"
         }
     }
 

@@ -126,18 +126,18 @@ private struct DirectSearchBar: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Pesquisa direta").font(uiStyle(.headline))
             Group {
-                Text("`&&` `AND` `E` — os dois").font(uiStyle(.callout))
-                Text("`||` `OR` `OU` — qualquer um")
-                Text("`!` `-` `NOT` `NÃO` — negação (prefixo)")
+                Text("`&&` `AND` — os dois").font(uiStyle(.callout))
+                Text("`||` `OR` — qualquer um")
+                Text("`!` `-` `NOT` — negação (prefixo)")
                 Text("`NAND` — não os dois juntos · `NOR` — nenhum dos dois")
-                Text("`( )` agrupa · termos lado a lado = E")
+                Text("`( )` agrupa · termos lado a lado = AND")
                 Text("termo solto procura em título, autor e editora")
                 Text("`autor:\"Zed Shaw\"` `editora:packt` (contém) · `ano:=2022` (igual)")
                 Text("`ano:>2020` `ano:<2020` · `titulo:/^rust/` (regex) · `autor:vazio`")
                 Text("campos: titulo autor editora ano compra formato bundle loja isbn sinopse idioma")
             }
             .font(uiStyle(.callout))
-            Text("A pesquisa direta vale junto (E) com a avançada abaixo.")
+            Text("A pesquisa direta vale junto (AND) com a avançada abaixo.")
                 .font(uiStyle(.caption)).foregroundStyle(.secondary)
         }
     }
@@ -204,10 +204,10 @@ private extension SearchLogic {
     /// Rotulo curto do conector entre dois itens.
     var short: String {
         switch self {
-        case .and: "E"
-        case .or: "OU"
-        case .nand: "NÃO E"
-        case .nor: "NÃO OU"
+        case .and: "AND"
+        case .or: "OR"
+        case .nand: "NAND"
+        case .nor: "NOR"
         }
     }
 
@@ -275,7 +275,7 @@ private struct GroupEditor: View {
                 Button { group.items.append(.group(SearchGroup())) } label: {
                     Label("Bloco", systemImage: "plus.square.on.square")
                 }
-                .help("Bloco com operação própria — misture E, OU, NÃO E, NÃO OU")
+                .help("Bloco com operação própria — misture AND, OR, NAND, NOR")
             }
             .font(uiStyle(.callout))
             .padding(.top, 14)

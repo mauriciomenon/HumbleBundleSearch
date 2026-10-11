@@ -35,6 +35,8 @@ private func hits(_ text: String) throws -> [Int64] {
     // precedencia: NAO > E > OU
     #expect(try hits("rust || python && autor:vazio") == [3])
     #expect(try hits("") == [1, 2, 3, 4])
+    // "e"/"ou" sao palavras, nao operadores
+    #expect(try hits("python e") == [2, 4]) // "e" e termo (como operador daria erro)
 }
 
 @Test func directSearchErrors() {
@@ -56,5 +58,5 @@ private func hits(_ text: String) throws -> [Int64] {
 @Test func describeReadsTheTree() throws {
     let g = try #require(try DirectSearch.parse("(autor:vazio || formato:mobi) && !editora:packt"))
     #expect(AdvancedSearch.describe(g, rule: AdvancedSearch.phrase)
-            == "(autor está vazio OU formato contém “mobi”) E NÃO editora contém “packt”")
+            == "(autor está vazio OR formato contém “mobi”) AND NOT editora contém “packt”")
 }

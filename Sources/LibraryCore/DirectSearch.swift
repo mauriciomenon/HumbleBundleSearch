@@ -66,9 +66,11 @@ public enum DirectSearch {
             i = next
             if field == nil, !quoted, !regex {
                 switch value.uppercased() {
-                case "AND", "E": out.append(.and); continue
-                case "OR", "OU": out.append(.or); continue
-                case "NOT", "NAO", "NÃO": out.append(.not); continue
+                // so os operadores em ingles: "e"/"ou" sao palavras comuns
+                // em titulos ("Python e Dados") e nao podem virar operador
+                case "AND": out.append(.and); continue
+                case "OR": out.append(.or); continue
+                case "NOT": out.append(.not); continue
                 case "NAND": out.append(.nand); continue
                 case "NOR": out.append(.nor); continue
                 default: break
@@ -127,7 +129,7 @@ public enum DirectSearch {
             while !atEnd, tokens[pos] == .or || tokens[pos] == .nor {
                 let nor = tokens[pos] == .nor
                 pos += 1
-                guard !atEnd else { throw SearchError.parse("\(nor ? "NOR" : "OU") sem termo à direita") }
+                guard !atEnd else { throw SearchError.parse("\(nor ? "NOR" : "OR") sem termo à direita") }
                 let right = try andExpr()
                 left = nor ? .group(SearchGroup(logic: .nor, items: [left, right]))
                            : join(.or, left, right)
@@ -141,7 +143,7 @@ public enum DirectSearch {
                 let t = tokens[pos]
                 if t == .and || t == .nand {
                     pos += 1
-                    guard !atEnd else { throw SearchError.parse("\(t == .nand ? "NAND" : "E") sem termo à direita") }
+                    guard !atEnd else { throw SearchError.parse("\(t == .nand ? "NAND" : "AND") sem termo à direita") }
                     let right = try unary()
                     left = t == .nand ? .group(SearchGroup(logic: .nand, items: [left, right]))
                                       : join(.and, left, right)
@@ -232,11 +234,11 @@ extension AdvancedSearch {
             case .group(let sub): describe(sub, top: false, rule: rule)
             }
         }
-        let joiner = (g.logic == .and || g.logic == .nand) ? " E " : " OU "
+        let joiner = (g.logic == .and || g.logic == .nand) ? " AND " : " OR "
         let body = parts.count == 1 ? parts[0] : parts.joined(separator: joiner)
         switch g.logic {
         case .and, .or: return top || parts.count == 1 ? body : "(\(body))"
-        case .nand, .nor: return parts.count == 1 ? "NÃO \(body)" : "NÃO (\(body))"
+        case .nand, .nor: return parts.count == 1 ? "NOT \(body)" : "NOT (\(body))"
         }
     }
 
