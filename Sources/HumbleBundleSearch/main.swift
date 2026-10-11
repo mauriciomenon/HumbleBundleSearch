@@ -177,6 +177,36 @@ struct HumbleBundleSearchApp: App {
             }
             exit(0)
         }
+        // o que CADA fonte diz de um ISBN (diagnostico das fontes)
+        if let i = CommandLine.arguments.firstIndex(of: "--probe-isbn"),
+           CommandLine.arguments.indices.contains(i + 1) {
+            let isbn = CommandLine.arguments[i + 1]
+            runCLI("probe") { _, _ in
+                for s in LibraryDatabase.corroborationSources {
+                    do {
+                        if let d = try await s.fetch(isbn) {
+                            print("\(s.name): \(d.title ?? "-") | \(d.authors.joined(separator: "; ")) | "
+                                  + "\(d.publisher ?? "-") | \(d.pubDate ?? "-") | \(d.pages.map(String.init) ?? "-") pág "
+                                  + "| isbn \(d.isbn13 ?? "-") | \(d.source)")
+                        } else { print("\(s.name): nada") }
+                    } catch { print("\(s.name): erro \(error)") }
+                }
+            }
+        }
+        // refinamento sem rede: candidatos locais (loja + valor atual) e escolha
+        if CommandLine.arguments.contains("--refine") {
+            runCLI("refine") { db, _ in
+                let n = try await db.refineAll()
+                print("refine: \(n) edições com campo trocado")
+            }
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--corroborate") {
+            let n = CommandLine.arguments.indices.contains(i + 1) ? Int(CommandLine.arguments[i + 1]) ?? 40 : 40
+            runCLI("corroborate") { db, _ in
+                let done = try await db.corroborate(limit: n)
+                print("corroborate: \(done) edições conferidas em todas as fontes")
+            }
+        }
         if CommandLine.arguments.contains("--repair") {
             runCLI("repair") { db, _ in
                 let bad = try await db.quarantineMismatchedEditions()

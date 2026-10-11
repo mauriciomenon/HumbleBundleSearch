@@ -398,6 +398,19 @@ enum Schema {
                 UPDATE editions SET isbn10 = NULL WHERE TRIM(isbn10) = '';
                 """)
         }
+        // o que CADA fonte disse de cada campo (Refinement.swift): o visivel
+        // e escolhido entre estes, nao copiado da primeira fonte que respondeu
+        m.registerMigration("v16-field-candidates") { db in
+            try db.create(table: "field_candidates") { t in
+                t.column("subject", .text).notNull()      // edition | work
+                t.column("subject_id", .integer).notNull()
+                t.column("field", .text).notNull()
+                t.column("source", .text).notNull()
+                t.column("value", .text).notNull()
+                t.column("at", .datetime).notNull()
+                t.primaryKey(["subject", "subject_id", "field", "source"])
+            }
+        }
         return m
     }()
 }

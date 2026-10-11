@@ -94,6 +94,9 @@ public actor RateGate {
         case "www.googleapis.com": return 1.0
         case "itunes.apple.com": return 3.0     // ~20 req/min publico
         case let h where h.hasSuffix("imgix.net"): return 0.2 // CDN da Humble
+        // pagina de produto: devagar, senao vem captcha
+        case "www.amazon.com", "www.amazon.com.br": return 5.0
+        case "brasilapi.com.br": return 1.5
         default: return 2.0                          // páginas de editora
         }
     }
@@ -110,7 +113,10 @@ public actor RateGate {
         guard let url = request.url, let host = url.host else { throw URLError(.badURL) }
         // resposta ja arquivada e valida: sem rede, sem fila, sem bloqueio
         // (o host barrado nao impede reler o que ja foi buscado)
-        let isGET = (request.httpMethod ?? "GET") == "GET"
+        // paginas enormes (Amazon: ~1,5 MB) nao entram no arquivo de
+        // respostas — o que importa delas vai pra field_candidates
+        let archive = request.value(forHTTPHeaderField: Self.noArchiveHeader) == nil
+        let isGET = (request.httpMethod ?? "GET") == "GET" && archive
         if isGET, let hit = SourceArchive.lookup(url) {
             cacheHits[host, default: 0] += 1
             if hit.status != 200 { throw HTTPStatus(code: hit.status) }
@@ -140,6 +146,7 @@ public actor RateGate {
         // OpenLibrary pede cliente identificado; o UA genérico do
         // CFNetwork parece robô anônimo. Quem já define UA (scraper) mantém
         var request = request
+        request.setValue(nil, forHTTPHeaderField: Self.noArchiveHeader)
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
             request.setValue("HumbleBundleSearch/1.2 (biblioteca pessoal; macOS)",
                              forHTTPHeaderField: "User-Agent")
@@ -184,6 +191,16 @@ public actor RateGate {
             if isBlocked(h) { s += ", BLOQUEADO até \(blockedUntil[h]!)" }
             return s
         }.joined(separator: "; ")
+    }
+
+    /// Cabecalho interno (nao sai na rede): nao arquivar esta resposta.
+    public static let noArchiveHeader = "X-HBS-No-Archive"
+
+    /// Barra o host por fora do status HTTP (ex.: 200 com pagina de
+    /// captcha da Amazon — insistir so piora).
+    public func blockHost(_ host: String, for seconds: TimeInterval, reason: String) {
+        block(host, until: Date().addingTimeInterval(seconds), code: 0)
+        Log.write("rate", "\(host) barrado: \(reason)")
     }
 
     private func block(_ host: String, until: Date, code: Int) {
