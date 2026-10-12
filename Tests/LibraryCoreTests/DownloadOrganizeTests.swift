@@ -73,6 +73,26 @@ private func seeded(urlExp: Int = 4_000_000_000) async throws -> (LibraryDatabas
     #expect(r2.alreadyHad == 4 && r2.downloaded == 0 && calls.all.count == 2)
 }
 
+@Test func torrentFolderLinkedBeforeDownloadSkipsNetwork() async throws {
+    let (lib, _) = try await seeded()
+    let root = try tempDir(), torrents = try tempDir()
+    defer {
+        try? FileManager.default.removeItem(at: root)
+        try? FileManager.default.removeItem(at: torrents)
+    }
+    // arquivos ja baixados por torrent, com outro nome, em subpasta
+    let sub = torrents.appendingPathComponent("Humble Bundle/Go")
+    try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+    try Data("gobook.pdf".utf8).write(to: sub.appendingPathComponent("Go Book (2022).pdf"))
+
+    #expect(try await lib.linkLocalFiles(in: torrents) == 2)
+    let calls = Log2()
+    let r = try await lib.downloadBooks(
+        DownloadSettings(root: root.path, formats: ["pdf"]),
+        fetch: fakeFetch(calls), refresh: { _ in })
+    #expect(r.downloaded == 0 && r.alreadyHad == 2 && calls.all.isEmpty)
+}
+
 @Test func downloadRejectsCorruptFile() async throws {
     let (lib, _) = try await seeded()
     let root = try tempDir()
