@@ -2170,10 +2170,19 @@ extension LibraryDatabase {
         // a cadeia segue quando o Google esta bloqueado e o OpenLibrary devolve
         // um rascunho SEM sinopse: isbnFetch nao lanca, mas o Google (a fonte da
         // sinopse) nunca procurou — nao e "procurei e nao achei"
-        if needDesc, (desc ?? "").isEmpty,
-           await RateGate.shared.isBlocked("www.googleapis.com") {
+        let googleBlocked = await RateGate.shared.isBlocked("www.googleapis.com")
+        if needDesc, (desc ?? "").isEmpty, googleBlocked {
             failed = true
         }
+        // uma linha por livro: o que veio, de onde, e por que nao veio
+        let why = failed
+            ? (googleBlocked ? "Google bloqueado/sem chave — tenta de novo"
+                             : "uma fonte falhou — tenta de novo")
+            : (wroteDesc || olData != nil ? "" : "nenhuma fonte tem — espera registrada")
+        Log.write("enrich", "ed.\(id) isbn \(isbn): sinopse "
+                  + (wroteDesc ? "ok (\(src ?? "?"))" : "não")
+                  + " · OL " + (olData != nil ? "ok" : "não")
+                  + (why.isEmpty ? "" : " · \(why)"))
         if responded && !failed {
             // a espera vale para o que foi PERGUNTADO: sinopse (Google) ou so o
             // registro de edicao do OL — um nao esconde o livro do outro

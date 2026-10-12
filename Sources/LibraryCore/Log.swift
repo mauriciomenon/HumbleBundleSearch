@@ -1,7 +1,7 @@
 import Foundation
 
-/// Log circular em ~/Library/Logs/HumbleBundleSearch.log — arquivo de texto
-/// puro, máximo ~1 MB. Escrita por open(2) O_WRONLY|O_CREAT|O_APPEND sob
+/// Log circular em ~/Library/Application Support/HumbleBundleSearch/atividade.log
+/// — arquivo de texto puro, máximo ~4 MB. Escrita por open(2) O_WRONLY|O_CREAT|O_APPEND sob
 /// flock: atômico entre app e agente de sync, sem ler o arquivo inteiro a
 /// cada linha e sem a janela de truncamento do createFile. Quando estoura,
 /// guarda a metade mais recente cortada em limite de linha — o handle
@@ -17,10 +17,24 @@ public enum Log {
             return FileManager.default.temporaryDirectory
                 .appendingPathComponent("HumbleBundleSearch-tests.log")
         }
-        return FileManager.default.homeDirectoryForCurrentUser
+        // o log fica na pasta de dados do app (junto do banco), onde a
+        // janela "Registro de atividade" o le. Antes: ~/Library/Logs.
+        let fm = FileManager.default
+        let dir = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                               appropriateFor: nil, create: true))?
+            .appendingPathComponent("HumbleBundleSearch", isDirectory: true)
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let new = dir.appendingPathComponent("atividade.log")
+        let old = fm.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/HumbleBundleSearch.log")
+        // migra o historico uma vez
+        if !fm.fileExists(atPath: new.path), fm.fileExists(atPath: old.path) {
+            try? fm.moveItem(at: old, to: new)
+        }
+        return new
     }()
-    private static let maxBytes = 1 << 20 // 1 MB
+    private static let maxBytes = 4 << 20 // 4 MB: e a trilha de auditoria
     private static let lock = NSLock()
     private static let fmt: DateFormatter = {
         let f = DateFormatter()

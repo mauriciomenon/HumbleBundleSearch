@@ -513,8 +513,16 @@ struct HumbleBundleSearchApp: App {
             CommandGroup(after: .newItem) {
                 Button("Baixar livros…") { openWindow(id: "books") }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Registro de atividade…") { openWindow(id: "log") }
+                    .keyboardShortcut("l", modifiers: [.command, .option])
             }
         }
+        Window("Registro de atividade", id: "log") {
+            ActivityLogView()
+                .frame(minWidth: 760, minHeight: 420)
+                .preferredColorScheme(colorScheme)
+        }
+        .defaultSize(width: 980, height: 620)
         // download/organizacao numa janela propria — nao e uma secao da
         // biblioteca; o download segue rodando com a janela fechada
         Window("Baixar livros", id: "books") {

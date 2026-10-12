@@ -84,7 +84,7 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   lista monocromática no accent do tema; fonte +/- nos menus `…`;
   proporção das 3 colunas persistida (reset no menu Filtros); status
   "Metadados pendentes" com retry; log circular em
-  `~/Library/Logs/HumbleBundleSearch.log` (~1 MB)
+  `~/Library/Application Support/HumbleBundleSearch/atividade.log` (~4 MB; menu Arquivo > Registro de atividade, ⌥⌘L)
 - **Tema** claro/escuro/sistema em Ajustes (⌘,)
 
 ## Requisitos
