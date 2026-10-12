@@ -142,6 +142,11 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 
 ## Releases
 
+- **v1.3.0** — refinamento entre fontes e corroboração por ISBN, guarda que
+  desfaz só o dano, Baixar livros + organizar, pesquisa direta/avançada,
+  "Origem dos dados", Registro de atividade (log em Application Support),
+  pendentes sem espera falsa, torrents já baixados vinculados. 158 testes.
+  Schema v18.
 - **v1.2.0** — colunas da janela proporcionais: larguras persistidas como
   fração (migra entre monitores), padrão ⅓ por coluna, divisores sem teto
   fixo, reset de proporção em sessão sem remount. 44 testes.
