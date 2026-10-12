@@ -62,6 +62,16 @@ final class BooksFolderModel {
         let s = settings
         task = Task { [weak self] in
             do {
+                // torrents/pastas ja baixados (Ajustes → pastas de busca):
+                // vincula por tamanho+md5 antes, e o download pula o que casou
+                for path in SearchFolders.all {
+                    do {
+                        let n = try await db.linkLocalFiles(in: URL(fileURLWithPath: path))
+                        if n > 0 { Log.write("download", "\(n) arquivos ja baixados vinculados em \(path)") }
+                    } catch {
+                        Log.write("download", "vincular \(path) falhou: \(error.localizedDescription)")
+                    }
+                }
                 let r = try await db.downloadBooks(s, progress: { p in
                     Task { @MainActor in self?.progress = p }
                 })
