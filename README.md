@@ -18,8 +18,13 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **Obras ≠ edições ≠ cópias**: o mesmo livro em 2 bundles ou 2 lojas aparece
   como 1 obra com N cópias; edições BR/US diferentes ficam separadas
 - **Enriquecimento com fallback** (`MetadataSources`): uma cadeia única
-  Google Books (só com API key — opcional) → OpenLibrary → Apple Books
-  (sem chave; cobre ebooks de Packt/O'Reilly/No Starch). Fonte fora do ar,
+  Google Books → OpenLibrary → Apple Books (sem chave; cobre parte dos
+  ebooks de Packt/O'Reilly/No Starch). **Sinopse precisa da chave do Google
+  Books** (Ajustes ⌘,): o acesso anônimo foi desativado e nenhuma outra
+  fonte traz a sinopse da maioria dos Packt; sem chave o app avisa no
+  rodapé da barra lateral e esses livros ficam pendentes (sem espera
+  falsa: "não achei" só vale se nenhuma fonte falhou e o Google não está
+  bloqueado). Fonte fora do ar,
   bloqueada ou sem resultado passa a vez; resultado só vale com título
   batendo e sem conflito com a editora informada pela Humble. Preenche só
   o que falta (autor, sinopse, capa) — nunca sobrescreve. Página da
@@ -38,7 +43,12 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   diz), `--corroborate N`, `--refine`, `--repair` e `--reenrich` (só listam;
   `--apply` altera). Os que alteram pegam o mesmo lock do enriquecimento e
   fazem a cópia do dia antes. Livro conferido por uma fonte só volta em 7
-  dias (não 90); valor digitado à mão nunca é trocado pelo refinamento
+  dias (não 90); valor digitado à mão nunca é trocado pelo refinamento.
+  O voto do OpenLibrary vem do registro da EDIÇÃO (`/isbn/<isbn>.json`),
+  nunca da obra (ano da 1ª publicação, páginas medianas). Amazon: 15 s
+  entre páginas, no máximo 80 por execução; captcha pausa o host por 6 h
+  (não há contorno de captcha). `--clear-lookups [passo]` libera as
+  esperas "já procurei" (com lock e cópia do dia)
 - **Busca FTS5** + filtros (formato, editora, ano, autor, loja) +
   **fuzzy** (fzf-lite) + ordenação persistente (título, autor, editora,
   ano de publicação, compra recente, cópias)
@@ -79,12 +89,22 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **"Devo comprar?"**: cole o link de um bundle (ou os títulos) e veja o que
   você já tem, edições que possui, títulos parecidos e assuntos próximos
 - **Arquivos locais**: até 3 pastas globais de busca + vinculação por
-  livro (menu `…` do card Arquivos) — casamento por md5 dos downloads
+  livro (menu `…` do card Arquivos) — casamento por tamanho + md5 dos
+  downloads. Serve para torrents já baixados: cadastre a pasta em Ajustes e
+  "Baixar livros" vincula antes de baixar, então não baixa de novo o que já
+  está lá (não há download por `.torrent`)
+- **Ficha do livro**: o card "Edição" mostra sempre todos os campos ("—"
+  quando faltam) e o card "Origem dos dados", logo abaixo de "Compra", lista
+  os 12 campos com valor atual, fonte legível ("OpenLibrary · data não
+  registrada"), data e o que as outras fontes divergentes disseram
 - **UI**: navegação de bundle abre a ficha no meio e o 1º livro na direita;
   lista monocromática no accent do tema; fonte +/- nos menus `…`;
   proporção das 3 colunas persistida (reset no menu Filtros); status
-  "Metadados pendentes" com retry; log circular em
-  `~/Library/Application Support/HumbleBundleSearch/atividade.log` (~4 MB; menu Arquivo > Registro de atividade, ⌥⌘L)
+  "Metadados pendentes" com retry; **Registro de atividade** (Arquivo,
+  ⌥⌘L): janela com o log circular
+  `~/Library/Application Support/HumbleBundleSearch/atividade.log` (~4 MB),
+  filtro, copiar, aba do agente diário; o enriquecimento grava uma linha
+  por livro (o que veio, de qual fonte, por que não veio)
 - **Tema** claro/escuro/sistema em Ajustes (⌘,)
 
 ## Requisitos
@@ -102,6 +122,8 @@ swift run HumbleBundleSearch --import ~/Downloads/humble-export.json
 swift run HumbleBundleSearch --enrich
 swift run HumbleBundleSearch --sync
 swift run HumbleBundleSearch --compare "https://www.humblebundle.com/books/…"
+swift run HumbleBundleSearch --daily   # o que o agente das 09:00 roda
+swift run HumbleBundleSearch --clear-lookups [passo]   # libera esperas "já procurei"
 swift run HumbleBundleSearch --shot    # PNGs da UI em /tmp/hbs-shots
 ```
 
@@ -164,12 +186,12 @@ Sources/
     BundleReport.swift     # scraper + relatório "devo comprar?"
     SafariCookies.swift    # lê _simpleauth_sess do Cookies.binarycookies
     Keychain.swift         # cookie/chave GB no Keychain
-    Log.swift              # log circular ~1 MB (flock, corte por linha)
+    Log.swift              # log circular ~4 MB (flock, corte por linha)
     CoverStore.swift       # capas persistentes + versoes por edicao
     BookCoverExtractor.swift # capa embutida de EPUB/CBZ/PDF
     LocalFiles.swift       # pastas de busca (máx 3) + link por md5
   HumbleBundleSearch/   # SwiftUI (views, model, tema)
-Tests/LibraryCoreTests/ # 72 testes (unidade, DBs in-memory/tmp)
+Tests/LibraryCoreTests/ # 158 testes (unidade, DBs in-memory/tmp)
 Scripts/smoke.sh        # smoke da UI na janela real, numa cópia do banco
 ```
 

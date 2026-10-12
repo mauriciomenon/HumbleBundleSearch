@@ -14,7 +14,9 @@ App macOS (SwiftUI) para catalogar e pesquisar livros comprados em bundles
   sqlite3 C API à mão — ~300 linhas de wrapper para chegar no mesmo lugar.)
 - **Concorrência**: `actor LibraryDatabase` isola o DB; `@concurrent` só se
   profiling pedir. MainActor por padrão (Swift 6.2 approachable concurrency).
-- **Temas/UI prefs**: `UserDefaults`, não o banco. DB guarda só dados.
+- **Opções do app**: tabela `app_prefs` do próprio banco (`AppPrefs.swift`),
+  nunca UserDefaults nem JSON solto; o que havia em UserDefaults é adotado
+  uma vez. Fora do banco só a sessão do Humble, o `enrich.lock` e `backups/`.
 - **Forward-compat**: colunas `extras TEXT` (JSON) em entidades-chave —
   absorve campos novos sem migração. Migrações GRDB versionadas para mudanças
   estruturais.
@@ -119,8 +121,24 @@ books_fts                                         -- FTS5: title+author+pub+isbn
   direita; ordenação persistente (autor/ano/etc.); separador marcante;
   lista monocromática no accent; fonte ±2 passos via `dynamicTypeSize`;
   colunas persistidas + reset; `…` nos cards (editar/capa/vincular);
-  pastas globais de arquivos (máx 3); log circular 1 MB (flock); stats
+  pastas globais de arquivos (máx 3); log circular (flock); stats
   com contagem nos rótulos e hover isolado por gráfico
+- [x] **C15** — Baixar livros (janela própria, md5, organizar/desfazer),
+  pesquisa direta e avançada (AND/OR/NAND/NOR/NOT, uma operação por ligação)
+- [x] **C16** — refinamento entre fontes (`field_candidates`, consenso por
+  peso), corroboração por ISBN (Google, OpenLibrary edição, Amazon, CBL),
+  guarda que desfaz só o dano do enriquecimento, auditorias 1–3 e revisão
+  dos demais arquivos (migrações v17 e v18)
+- [x] **C17** — pendentes não ficam presos por espera falsa (`lookups`
+  separado por passo; "não achei" só se nenhuma fonte falhou e o Google não
+  está bloqueado), card "Origem dos dados" legível, ficha sempre com todos
+  os campos, aviso de chave do Google ausente, Amazon 15 s/página e teto de
+  80 por execução, `--clear-lookups`
+- [x] **C18** — log em `Application Support/HumbleBundleSearch/atividade.log`
+  (4 MB) + janela "Registro de atividade" (Arquivo, ⌥⌘L) com uma linha por
+  livro no enriquecimento; Baixar livros vincula as pastas de busca (torrents
+  já baixados, por md5) antes de baixar. Sem cliente de torrent: download
+  por `.torrent` fora de escopo
 
 ## Releases
 
@@ -132,8 +150,11 @@ books_fts                                         -- FTS5: title+author+pub+isbn
   bundle, hardening de sync.
 - v1.0.0 — pipeline completo (import → dedup → enriquecimento → busca).
 
-Pendente externo: itens sem edição aguardam quota da API key do Google
-Books (a anônima é zero — não reseta).
+Pendente externo: sem chave do Google Books não há sinopse para ~305
+livros (Packt em sua maioria): o acesso anônimo está desativado e nenhuma
+outra fonte testada traz a sinopse. Colar a chave em Ajustes (⌘,) e rodar
+`--enrich`. Captcha da Amazon: sem contorno; só ritmo lento, teto por
+execução e pausa de 6 h do host.
 
 ## Publicação (C10)
 
