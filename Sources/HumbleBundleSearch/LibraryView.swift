@@ -575,6 +575,15 @@ struct LibraryView: View {
                     .tag(SidebarSel.stats)
                 sideLabel("Comparar bundle", "checkmark.rectangle.stack.fill")
                     .tag(SidebarSel.compare)
+                // abre a janela de download (mesmo que o botao da barra e
+                // ⌘⇧D) — sem tag: nao vira selecao da lista
+                Button { openWindow(id: "books") } label: {
+                    sideLabel("Baixar livros", "arrow.down.circle.fill")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Abre a janela Baixar livros (⌘⇧D)")
             } header: {
                 Text("Biblioteca")
                     .font(rounded(.caption, weight: .bold))
