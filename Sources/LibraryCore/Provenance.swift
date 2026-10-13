@@ -170,12 +170,40 @@ extension LibraryDatabase {
         case "humble", "humble_payload": return "Loja (Humble)"
         case "brasilapi:cbl": return "CBL (ISBN Brasil)"
         case "csv": return "CSV importado"
+        case "arquivo", "book": return "Arquivo do livro"
         case "página da editora", "pagina da editora": return "Página da editora"
         default:
             if s.lowercased().hasPrefix("brasilapi") { return "BrasilAPI" }
             if s.lowercased().hasPrefix("repair") { return "Reparo" }
             return s
         }
+    }
+
+    /// "anterior (openlibrary)" → "openlibrary"; outra fonte → nil.
+    static func legacyInner(_ source: String) -> String? {
+        let l = source.lowercased()
+        guard l.hasPrefix("anterior ("), l.hasSuffix(")") else { return nil }
+        return String(source.dropFirst("anterior (".count).dropLast())
+    }
+
+    /// "2026-10-11 04:43:30" → "11/10/2026".
+    static func brDate(_ at: String) -> String {
+        let p = at.prefix(10).split(separator: "-")
+        return p.count == 3 ? "\(p[2])/\(p[1])/\(p[0])" : String(at.prefix(10))
+    }
+
+    /// Data mostrada na origem. Valor "anterior": a data gravada e a da
+    /// migracao que criou o registro por campo — o valor ja existia ANTES
+    /// dela (limite verdadeiro, nao invencao). Se a mesma fonte devolveu o
+    /// mesmo valor depois (field_candidates), essa data e a confirmacao.
+    static func atLabel(source: String, at: String, field: Refinement.Field?, current: String?,
+                        candidate: (value: String, at: String)?) -> String {
+        guard legacyInner(source) != nil else { return brDate(at) }
+        if let cand = candidate, let current,
+           field.map({ Refinement.same($0, current, cand.value) }) ?? (cand.value == current) {
+            return "confirmado em \(brDate(cand.at))"
+        }
+        return "antes de \(brDate(at))"
     }
 
     /// Texto da origem que o usuario entende, sem os rotulos internos:
@@ -188,9 +216,8 @@ extension LibraryDatabase {
         if l.contains("manual") { return "Editado por você" }
         if l == "desconhecida" || l.isEmpty { return "origem não registrada" }
         if l.hasPrefix("anterior (") {
-            let inner = String(s.dropFirst("anterior (".count).dropLast())
-            // a data real nao existe (o valor e anterior ao registro por fonte)
-            return "\(sourceName(inner)) · data não registrada"
+            // a data vem a parte (atLabel): "antes de …" / "confirmado em …"
+            return sourceName(String(s.dropFirst("anterior (".count).dropLast()))
         }
         if l.hasPrefix("refinado: ") {
             let parts = s.dropFirst("refinado: ".count).split(separator: "+").map { part -> String in
@@ -234,19 +261,30 @@ extension LibraryDatabase {
                 ("ISBN-13", "isbn13", s("isbn13")), ("ISBN-10", "isbn10", s("isbn10")),
                 ("Idioma", "idioma", s("language")), ("Local", "local", s("place")),
                 ("Sinopse", "sinopse", s("description").map { $0.count > 110 ? String($0.prefix(110)) + "…" : $0 }),
-                ("Capa", "capa", s("cover").flatMap { URL(string: $0)?.host } ?? s("cover")),
+                // capa tirada do arquivo (book://) / escolhida do disco
+                // (custom://) nao tem site: diz de onde veio
+                ("Capa", "capa", s("cover").flatMap { c -> String? in
+                    let u = URL(string: c)
+                    switch u?.scheme {
+                    case "book": return "imagem do próprio arquivo"
+                    case "custom": return "imagem escolhida por você"
+                    default: return u?.host
+                    }
+                } ?? s("cover")),
             ]
             var src: [String: (String, String)] = [:]   // campo → (fonte, data)
             var cands: [String: [(String, String)]] = [:]
+            var candAt: [String: [String: (value: String, at: String)]] = [:] // campo → fonte → (valor, data)
             for (subject, id) in [("edition", eid), ("work", wid)] {
                 guard let id else { continue }
                 for r in try Row.fetchAll(d, sql: "SELECT field, source, at FROM field_sources WHERE subject = ? AND subject_id = ?",
                                           arguments: [subject, id]) {
                     src[r["field"]] = (r["source"], r["at"])
                 }
-                for r in try Row.fetchAll(d, sql: "SELECT field, source, value FROM field_candidates WHERE subject = ? AND subject_id = ?",
+                for r in try Row.fetchAll(d, sql: "SELECT field, source, value, at FROM field_candidates WHERE subject = ? AND subject_id = ?",
                                           arguments: [subject, id]) {
                     cands[r["field"] as String, default: []].append((r["source"], r["value"]))
+                    candAt[r["field"] as String, default: [:]][(r["source"] as String).lowercased()] = (r["value"], r["at"])
                 }
             }
             return current.map { c in
@@ -266,8 +304,13 @@ extension LibraryDatabase {
                     }
                 }
                 let origin = src[c.key]
+                var when: String?
+                if let (source, at) = origin, c.value != nil {
+                    when = Self.atLabel(source: source, at: at, field: f, current: c.value,
+                                        candidate: candAt[c.key]?[Self.legacyInner(source)?.lowercased() ?? ""])
+                }
                 return FieldProvenance(field: c.label, value: c.value, source: c.value == nil ? nil : origin?.0,
-                                       at: c.value == nil ? nil : origin?.1, others: others)
+                                       at: c.value == nil ? nil : origin?.1, atLabel: when, others: others)
             }
         }
     }
@@ -281,5 +324,15 @@ public struct FieldProvenance: Sendable, Identifiable, Equatable {
     public var value: String?
     public var source: String?
     public var at: String?
+    /// Data legivel e verdadeira: "12/10/2026"; valor antigo (gravado antes
+    /// do registro por campo) = "antes de 11/10/2026", ou "confirmado em …"
+    /// quando a mesma fonte repetiu o mesmo valor depois.
+    public var atLabel: String?
     public var others: [Other]
+
+    public init(field: String, value: String?, source: String?, at: String?,
+                atLabel: String? = nil, others: [Other]) {
+        self.field = field; self.value = value; self.source = source
+        self.at = at; self.atLabel = atLabel; self.others = others
+    }
 }

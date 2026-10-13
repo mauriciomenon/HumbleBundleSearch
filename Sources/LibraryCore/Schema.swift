@@ -429,6 +429,38 @@ enum Schema {
         m.registerMigration("v18-clear-false-miss-waits") { db in
             try db.execute(sql: "DELETE FROM lookups WHERE step IN ('meta', 'skeleton_upgrade', 'work_fill')")
         }
+        // todo md5 que um arquivo ja teve: o Humble informa o da versao
+        // antiga mesmo depois da editora trocar o arquivo (245 "md5 nao
+        // confere" em 2026-10-13); guardando os dois, torrent/pasta com a
+        // versao antiga OU a nova vincula. 'humble' = veio no pedido (o
+        // trigger cobre todo caminho de import); 'servidor' = md5 do arquivo
+        // baixado, provado pelo ETag do CDN.
+        m.registerMigration("v19-download-md5-history") { db in
+            try db.execute(sql: """
+                CREATE TABLE download_md5s(
+                    download_id INTEGER NOT NULL REFERENCES downloads(id) ON DELETE CASCADE,
+                    md5 TEXT NOT NULL CHECK(length(md5) = 32 AND md5 = lower(md5)),
+                    source TEXT NOT NULL CHECK(source IN ('humble', 'servidor')),
+                    size_bytes INTEGER,
+                    first_seen TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY(download_id, md5)
+                ) WITHOUT ROWID;
+                CREATE INDEX download_md5s_md5 ON download_md5s(md5);
+                INSERT OR IGNORE INTO download_md5s(download_id, md5, source, size_bytes)
+                    SELECT id, lower(md5), 'humble', size_bytes FROM downloads
+                    WHERE length(md5) = 32;
+                CREATE TRIGGER downloads_md5_ins AFTER INSERT ON downloads
+                WHEN length(NEW.md5) = 32 BEGIN
+                    INSERT OR IGNORE INTO download_md5s(download_id, md5, source, size_bytes)
+                    VALUES(NEW.id, lower(NEW.md5), 'humble', NEW.size_bytes);
+                END;
+                CREATE TRIGGER downloads_md5_upd AFTER UPDATE OF md5 ON downloads
+                WHEN length(NEW.md5) = 32 BEGIN
+                    INSERT OR IGNORE INTO download_md5s(download_id, md5, source, size_bytes)
+                    VALUES(NEW.id, lower(NEW.md5), 'humble', NEW.size_bytes);
+                END;
+                """)
+        }
         return m
     }()
 }

@@ -75,7 +75,7 @@ struct ActivityLogView: View {
     private func color(_ l: String) -> Color {
         let low = l.lowercased()
         if low.contains("falhou") || low.contains("erro") || low.contains("captcha")
-            || low.contains("bloque") { return .orange }
+            || low.contains("bloque") { return Palette.accent }
         return .primary
     }
 

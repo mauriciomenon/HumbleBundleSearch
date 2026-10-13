@@ -18,6 +18,9 @@ let package = Package(
             name: "HumbleBundleSearch",
             dependencies: ["LibraryCore"],
             path: "Sources/HumbleBundleSearch",
+            // leitor de EPUB (foliate-js): pasta inteira, sem processar —
+            // package_app.sh copia Resources/ pro .app com a estrutura
+            exclude: ["Resources/foliate"],
             resources: [
                 .process("Resources"),
             ]),

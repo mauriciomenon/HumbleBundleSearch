@@ -127,7 +127,20 @@ private func tempDir() throws -> URL {
 /// Origem dos dados: todos os campos aparecem (vazios sem valor), a origem
 /// vem em texto legivel e as outras fontes que discordam sao listadas.
 @Test func provenanceShowsEveryFieldWithCurrentValueAndOthers() async throws {
-    #expect(LibraryDatabase.sourceLabel("anterior (openlibrary)") == "OpenLibrary · data não registrada")
+    #expect(LibraryDatabase.sourceLabel("anterior (openlibrary)") == "OpenLibrary")
+    // data verdadeira: valor antigo existia ANTES da migracao; mesma fonte
+    // repetindo o mesmo valor depois = confirmado nessa data
+    let mig = "2026-10-11 04:43:30"
+    #expect(LibraryDatabase.atLabel(source: "anterior (openlibrary)", at: mig, field: .publisher,
+                                    current: "No Starch", candidate: nil) == "antes de 11/10/2026")
+    #expect(LibraryDatabase.atLabel(source: "anterior (openlibrary)", at: mig, field: .publisher,
+                                    current: "No Starch", candidate: ("No Starch", "2026-10-12 19:00:00"))
+            == "confirmado em 12/10/2026")
+    #expect(LibraryDatabase.atLabel(source: "anterior (openlibrary)", at: mig, field: .publisher,
+                                    current: "No Starch", candidate: ("Outra", "2026-10-12 19:00:00"))
+            == "antes de 11/10/2026")
+    #expect(LibraryDatabase.atLabel(source: "google_books", at: "2026-10-13 09:01:02", field: .publisher,
+                                    current: "X", candidate: nil) == "13/10/2026")
     #expect(LibraryDatabase.sourceLabel("refinado: amazon+google_books") == "Amazon + Google Books — concordam")
     #expect(LibraryDatabase.sourceLabel("refinado: amazon") == "Amazon — conferido")
     #expect(LibraryDatabase.sourceLabel("manual") == "Editado por você")

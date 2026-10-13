@@ -89,6 +89,7 @@ struct LibraryView: View {
     @State private var selectedWorks: Set<Int64> = []
     @State private var mergeConfirm: Set<Int64> = []
     @State private var showImporter = false
+    @State private var showLogin = false
     @State private var showAddBook = false
     @State private var deleteConfirm: PurchaseRow?
     // 0 = padrão atual; ±1/±2 = um passo de Dynamic Type por vez
@@ -237,6 +238,12 @@ struct LibraryView: View {
         .task(id: model.filterKey) {
             await model.reloadItems()
         }
+        // outro livro selecionado: o leitor do anterior fecha (volta a ficha)
+        .onChange(of: selectedItems) { _, sel in
+            if let r = model.reading, !sel.contains(r.itemId) { model.closeReader() }
+            model.readerError = nil
+        }
+        .onChange(of: model.selection) { model.closeReader() }
         .task {
             // o agente diário grava no banco por fora — sem poll, o app
             // aberto exibia "sync parado"/pendências de ontem pra sempre
@@ -332,7 +339,7 @@ struct LibraryView: View {
                 }
                 .disabled(model.isBusy)
                 .keyboardShortcut("r", modifiers: .command)
-                .help("Busca compras novas no Humble via API (cookie em Ajustes)")
+                .help("Busca compras novas na sua conta do Humble (Ajustes → Conta Humble)")
             }
             ToolbarItem {
                 Button { showAddBook = true } label: {
@@ -376,6 +383,12 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $showAddBook) {
             AddBookSheet(model: model)
+        }
+        .sheet(isPresented: $showLogin) {
+            HumbleLoginView { ok in
+                showLogin = false
+                if ok { model.sessionExpired = false }
+            }
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json, .commaSeparatedText]) { result in
             if case .success(let url) = result {
@@ -638,25 +651,25 @@ struct LibraryView: View {
                     Label("\(model.pendingCount) livros pendentes — Google Books sem chave",
                           systemImage: "key.fill")
                         .font(uiStyle(.caption2, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Palette.accent)
                     Text("O Google desativou o acesso anônimo; sem a chave grátis o "
                          + "enriquecimento não acha sinopses.")
                         .font(uiStyle(.caption2)).foregroundStyle(.secondary)
-                    SettingsLink { Text("Colar a chave em Ajustes").font(uiStyle(.caption2)) }
+                    SettingsLink { Text("Configurar em Ajustes → Metadados").font(uiStyle(.caption2)) }
                         .buttonStyle(.link)
                 }
                 if model.sessionExpired {
                     Label("Sessão do Humble expirada",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(uiStyle(.caption2, weight: .semibold))
-                        .foregroundStyle(.orange)
-                    Text("Login no Safari ou cole o cookie em Ajustes (⌘,)")
-                        .font(uiStyle(.caption2)).foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.accent)
+                    Button("Entrar no Humble…") { showLogin = true }
+                        .buttonStyle(.link).font(uiStyle(.caption2))
                 } else if model.syncStale {
                     Label("Sync diário não roda há dias",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(uiStyle(.caption2, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Palette.accent)
                 }
                 if !model.lastSync.isEmpty {
                     Menu {
@@ -672,7 +685,7 @@ struct LibraryView: View {
                                   : "checkmark.circle.fill")
                             .font(uiStyle(.caption2))
                             .foregroundStyle(model.sessionExpired || model.syncStale
-                                             ? .orange : .secondary)
+                                             ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(.secondary))
                             // .hierarchical segue o tint; .multicolor
                             // ignorava o .secondary e pintava verde sempre
                             .symbolRenderingMode(.hierarchical)
@@ -788,7 +801,11 @@ struct LibraryView: View {
             }
         } else {
             List(model.items, selection: $selectedItems) { row in
-                ItemRowView(row: row)
+                ItemRowView(row: row) { f in
+                    selectedItems = [row.id]
+                    Task { await model.openReader(itemId: row.id, format: f,
+                                                  title: row.displayTitle ?? row.remoteName) }
+                }
                     .tag(row.id)
                     .contextMenu {
                         let effective = selectedItems.contains(row.id)
@@ -849,6 +866,29 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var detailColumn: some View {
+        if let r = model.reading {
+            ReaderPane(target: r, others: model.readingOthers,
+                       onSwitch: { model.reading = $0 },
+                       onClose: { model.closeReader() })
+        } else {
+            VStack(spacing: 0) {
+                if let e = model.readerError {
+                    HStack {
+                        Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.accent)
+                        Spacer()
+                        Button { model.readerError = nil } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless)
+                    }
+                    .font(uiStyle(.callout)).padding(10)
+                    Divider()
+                }
+                detailContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
         if model.selection == .works {
             if let wid = selectedWorks.sorted().first,
                let w = model.works.first(where: { $0.id == wid }) {
@@ -894,7 +934,7 @@ struct LibraryView: View {
                 Label("Biblioteca vazia", systemImage: "books.vertical")
             } description: {
                 Text("Importe um humble-export.json (script em export-humble.js)\n"
-                     + "ou configure o cookie em Ajustes e clique em Sincronizar.")
+                     + "ou entre no Humble em Ajustes → Conta Humble e clique em Sincronizar.")
             } actions: {
                 Button("Importar arquivo…") { showImporter = true }
                     .buttonStyle(.borderedProminent)
@@ -1075,7 +1115,7 @@ extension View {
         overlay(alignment: .bottomTrailing) {
             if show {
                 Circle()
-                    .fill(.orange)
+                    .fill(Palette.accent) // segue o tema (era laranja fixo)
                     .frame(width: 8, height: 8)
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor),
                                              lineWidth: 1.5))
@@ -1100,6 +1140,8 @@ struct BookRowLayout: View {
     let footer: String
     let formats: [String]
     var copies = 1
+    /// Clique no chip do formato: abre o arquivo no leitor da direita.
+    var onOpenFormat: ((String) -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -1118,7 +1160,9 @@ struct BookRowLayout: View {
                         .foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)
                     Spacer(minLength: 4)
-                    ForEach(formats, id: \.self) { FormatChip(format: $0) }
+                    ForEach(formats, id: \.self) { f in
+                        FormatChip(format: f, action: onOpenFormat.map { open in { open(f) } })
+                    }
                     if copies > 1 {
                         FormatChip(format: "×\(copies)")
                             .help("Comprado \(copies) vezes")
@@ -1151,6 +1195,7 @@ struct WorkRowView: View {
 /// Linha de livro na coluna do meio: capa + título + autores + bundle/formatos.
 struct ItemRowView: View {
     let row: ItemRow
+    var onOpenFormat: ((String) -> Void)? = nil
 
     /// "Bundle · Loja · 2024" — contexto de aquisição na 3a linha.
     private var footer: String {
@@ -1167,7 +1212,7 @@ struct ItemRowView: View {
                       pending: row.needsEnrich,
                       title: row.displayTitle ?? row.remoteName,
                       subtitle: row.authors ?? row.publisher.map(canonicalPublisher),
-                      footer: footer, formats: formats)
+                      footer: footer, formats: formats, onOpenFormat: onOpenFormat)
     }
 }
 
@@ -1176,25 +1221,44 @@ struct ItemRowView: View {
 struct ProvenanceRow: View {
     let p: FieldProvenance
 
+    private var valueText: some View {
+        Text(p.value ?? "sem dados")
+            .foregroundStyle(p.value == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+            .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private var originText: some View {
+        if let src = p.source {
+            Text(LibraryDatabase.sourceLabel(src) + (p.atLabel.map { " · \($0)" } ?? ""))
+                .foregroundStyle(src == "desconhecida" ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(p.field).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
-                Text(p.value ?? "sem dados")
-                    .foregroundStyle(p.value == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                    .lineLimit(3).textSelection(.enabled)
-            }
-            if let src = p.source {
-                // data só quando a fonte registrou; "anterior" tem a data do backfill
-                let when = src.lowercased().hasPrefix("anterior (") ? "" : p.at.map { " · \($0.prefix(10))" } ?? ""
-                Text(LibraryDatabase.sourceLabel(src) + when)
-                    .foregroundStyle(src == "desconhecida" ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                    .padding(.leading, 94)
+                // origem na mesma linha, a direita, se valor + folga + origem
+                // cabem inteiros; senao (sinopse, titulo longo) desce
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        valueText.lineLimit(1).fixedSize()
+                        Spacer(minLength: 24)
+                        originText.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        valueText.lineLimit(3)
+                        originText
+                    }
+                }
             }
             if !p.others.isEmpty {
                 Text("Outras fontes: " + p.others.map { "\($0.source) \($0.value)" }.joined(separator: " · "))
                     .foregroundStyle(.tertiary).lineLimit(2)
                     .padding(.leading, 94)
+                    .padding(.top, 1)
             }
         }
         .font(uiStyle(.caption))
@@ -1209,6 +1273,8 @@ struct ItemDetailContent: View {
     var siblings: [CopyRow] = []
     var onShowWork: ((Int64) -> Void)? = nil
     var onSelectItem: ((Int64) -> Void)? = nil
+    /// Chip de formato clicavel: abre o arquivo no leitor da direita.
+    var onOpenFormat: ((String) -> Void)? = nil
     var onEditEdition: (() -> Void)? = nil
     var onRetry: (() -> Void)? = nil
     /// True enquanto um enrich em lote roda — evita retentativa manual
@@ -1216,7 +1282,7 @@ struct ItemDetailContent: View {
     var retryDisabled = false
     /// Escolhe pasta e vincula só os downloads DESTE livro (md5).
     var onLinkItem: (() -> Void)? = nil
-    /// Vincula varrendo as pastas globais configuradas (máx. 3).
+    /// Vincula varrendo as pastas com livros configuradas (Ajustes → Geral).
     var onLinkAll: (() -> Void)? = nil
     /// False até o primeiro fetch terminar — senão "Metadados pendentes"
     /// pisca no hero durante o carregamento de um livro completo.
@@ -1246,8 +1312,8 @@ struct ItemDetailContent: View {
                                              ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary.opacity(0.75)))
                         FlowLayout(spacing: 6) {
                             ForEach(row.formats?.split(separator: ",")
-                                .map { String($0) } ?? [], id: \.self) {
-                                FormatChip(format: $0)
+                                .map { String($0) } ?? [], id: \.self) { f in
+                                FormatChip(format: f, action: onOpenFormat.map { open in { open(f) } })
                             }
                             if let wid = edition?.workId, let onShowWork {
                                 Button {
@@ -1408,34 +1474,6 @@ struct ItemDetailContent: View {
                     }
                 }
 
-                // logo abaixo da compra: de onde veio cada dado que está na ficha
-                if !provenance.isEmpty {
-                    SectionCard(title: "Origem dos dados", icon: "point.3.connected.trianglepath.dotted") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(provenance) { p in ProvenanceRow(p: p) }
-                        }
-                    }
-                }
-
-                if let desc = edition?.description, !desc.isEmpty {
-                    SectionCard(title: "Sobre", icon: "text.alignleft") {
-                        Text(desc).font(uiStyle(.callout)).foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                }
-
-                if let toc = edition?.toc, !toc.isEmpty {
-                    SectionCard(title: "Sumário", icon: "list.bullet") {
-                        ForEach(toc.prefix(15), id: \.self) {
-                            Text($0).font(uiStyle(.caption))
-                        }
-                        if toc.count > 15 {
-                            Text("… e mais \(toc.count - 15)")
-                                .font(uiStyle(.caption)).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
                 if !downloads.isEmpty {
                     SectionCard(title: "Arquivos", icon: "arrow.down.doc") {
                         // menu sempre visível — as ações de vínculo ficam
@@ -1466,7 +1504,8 @@ struct ItemDetailContent: View {
                     } content: {
                         ForEach(downloads) { dl in
                             HStack {
-                                FormatChip(format: dl.format)
+                                FormatChip(format: dl.format,
+                                           action: onOpenFormat.map { open in { open(dl.format) } })
                                 if let path = dl.localPath,
                                    case .volumeOffline(let vol) = LocalFileStatus.of(path) {
                                     // disco externo desplugado: o arquivo existe,
@@ -1481,7 +1520,7 @@ struct ItemDetailContent: View {
                                     Label("arquivo não encontrado",
                                           systemImage: "questionmark.folder")
                                         .font(uiStyle(.caption))
-                                        .foregroundStyle(.orange)
+                                        .foregroundStyle(Palette.accent)
                                         .help("Movido ou apagado: \(path). Use "
                                               + "\"Vincular arquivos\" para achar de novo.")
                                 } else if let path = dl.localPath {
@@ -1511,6 +1550,35 @@ struct ItemDetailContent: View {
                         }
                     }
                 }
+
+                if let desc = edition?.description, !desc.isEmpty {
+                    SectionCard(title: "Sobre", icon: "text.alignleft") {
+                        Text(desc).font(uiStyle(.callout)).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+
+                if let toc = edition?.toc, !toc.isEmpty {
+                    SectionCard(title: "Sumário", icon: "list.bullet") {
+                        ForEach(toc.prefix(15), id: \.self) {
+                            Text($0).font(uiStyle(.caption))
+                        }
+                        if toc.count > 15 {
+                            Text("… e mais \(toc.count - 15)")
+                                .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                // por ultimo: de onde veio cada dado que esta na ficha
+                if !provenance.isEmpty {
+                    SectionCard(title: "Origem dos dados", icon: "point.3.connected.trianglepath.dotted") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(provenance) { p in ProvenanceRow(p: p) }
+                        }
+                    }
+                }
+
             }
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1548,6 +1616,10 @@ struct ItemDetailView: View {
             ItemDetailContent(row: row, downloads: downloads, edition: edition,
                               siblings: siblings,
                               onShowWork: onShowWork, onSelectItem: onSelectItem,
+                              onOpenFormat: { f in
+                                  Task { await model.openReader(itemId: row.id, format: f,
+                                                                title: row.displayTitle ?? row.remoteName) }
+                              },
                               onEditEdition: { editEdition = true },
                               onRetry: {
                                   Task {
@@ -1729,20 +1801,20 @@ struct EditEditionSheet: View {
                LibraryDatabase.normalizeISBN(isbn13)?.count != 13 {
                 Label("ISBN-13 inválido — será ignorado ao salvar",
                       systemImage: "exclamationmark.triangle")
-                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
             }
             if !isbn10.isEmpty,
                LibraryDatabase.normalizeISBN(isbn10)?.count != 10 {
                 Label("ISBN-10 inválido — será ignorado ao salvar",
                       systemImage: "exclamationmark.triangle")
-                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
             }
             // data aceita: ano, ano-mês ou completa — texto solto quebrava
             // ordenação/filtragem por ano sem aviso
             if !pubDate.isEmpty, !pubDateIsValid(pubDate) {
                 Label("Data inválida — use 2024, 2024-03 ou 2024-03-15",
                       systemImage: "exclamationmark.triangle")
-                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
             }
             if onChangeCover != nil {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1920,14 +1992,14 @@ struct AddBookSheet: View {
             if !isbn13.isEmpty, LibraryDatabase.normalizeISBN(isbn13) == nil {
                 Label("ISBN inválido — será ignorado ao salvar",
                       systemImage: "exclamationmark.triangle")
-                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
             }
             // mesma regra do EditEditionSheet — texto solto grava cru e
             // some do filtro/ordenação por ano sem aviso
             if !pubDate.isEmpty, !pubDateIsValid(pubDate) {
                 Label("Data inválida — use 2024, 2024-03 ou 2024-03-15",
                       systemImage: "exclamationmark.triangle")
-                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
             }
             HStack {
                 Spacer()
@@ -1961,7 +2033,7 @@ struct AddBookSheet: View {
 }
 
 /// Chips que quebram de linha quando estouram a largura (ex.: categorias).
-private struct FlowLayout: Layout {
+struct FlowLayout: Layout {
     var spacing: CGFloat = 6
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
                       cache: inout ()) -> CGSize {

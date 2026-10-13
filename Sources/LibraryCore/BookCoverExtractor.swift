@@ -77,7 +77,7 @@ public enum BookCoverExtractor {
             .components(separatedBy: "\n").filter { !$0.isEmpty }
     }
 
-    private static func unzipRead(_ path: String, _ entry: String) -> Data? {
+    static func unzipRead(_ path: String, _ entry: String) -> Data? {
         // unzip trata o arg como glob — "*" despeja o arquivo inteiro;
         // entry com "-" inicial vira opcao. Ambos vao embora do XML.
         guard !entry.hasPrefix("-"),
@@ -116,7 +116,7 @@ public enum BookCoverExtractor {
     // MARK: - XML
 
     /// Extrai `full-path` do `<rootfile>` no container.xml.
-    private static func rootfilePath(from xml: Data) -> String? {
+    static func rootfilePath(from xml: Data) -> String? {
         var found: String?
         let d = AttrParser { name, attrs in
             if name == "rootfile", found == nil {

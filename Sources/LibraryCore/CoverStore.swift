@@ -238,6 +238,15 @@ extension LibraryDatabase {
     /// addCoverCandidate(select:) mas sem inserir URL nova.
     public func selectEditionCover(_ editionId: Int64, url: String) throws {
         _ = try addCoverCandidate(editionId, url: url, select: true)
+        // escolha SUA: marcada como manual — a capa do arquivo (e qualquer
+        // troca automatica) nao passa por cima dela
+        try db.write { d in
+            try d.execute(sql: """
+                INSERT INTO field_sources(subject, subject_id, field, source, at)
+                VALUES('edition', ?, 'capa', 'manual', datetime('now'))
+                ON CONFLICT(subject, subject_id, field) DO UPDATE SET source = 'manual', at = excluded.at
+                """, arguments: [editionId])
+        }
     }
 
     /// Baixa em massa as capas faltantes (editions.extras.cover) pro cache —

@@ -1,0 +1,184 @@
+import AppKit
+import LibraryCore
+import SwiftUI
+
+/// Conta do Humble: entrar pelo site (janela de login do app), ver se a
+/// sessao vale DE VERDADE (API da conta responde) e sair.
+struct HumbleAccountSettings: View {
+    let model: LibraryModel
+    enum State { case checking, connected, expired, none }
+    @SwiftUI.State private var state = State.checking
+    @SwiftUI.State private var login = false
+    @Pref("auto.readSafariSession") private var readSafari = true
+
+    private var saved: String? { SessionStore.load() ?? Keychain.get(account: "humble_session") }
+
+    var body: some View {
+        Form {
+            Section("Conta") {
+                switch state {
+                case .checking:
+                    Label("Conferindo a sessão…", systemImage: "hourglass")
+                case .connected:
+                    Label("Conectado: o app lê suas compras e baixa os livros.",
+                          systemImage: "checkmark.circle.fill").foregroundStyle(Palette.accent)
+                case .expired:
+                    Label("A sessão salva expirou. Entre de novo.",
+                          systemImage: "exclamationmark.triangle.fill").foregroundStyle(Palette.accent)
+                case .none:
+                    Label("Não conectado.", systemImage: "person.crop.circle.badge.questionmark")
+                }
+                HStack {
+                    Button(state == .connected ? "Entrar com outra conta…" : "Entrar no Humble…") { login = true }
+                        .buttonStyle(.borderedProminent)
+                    if saved != nil {
+                        Button("Sair", role: .destructive) {
+                            SessionStore.clear()
+                            Keychain.delete(account: "humble_session")
+                            state = .none
+                        }
+                    }
+                }
+                Hint("Abre a página de login do próprio Humble numa janela do app. Você entra como sempre (senha, Google, Apple, código por e-mail) e o app guarda só a sessão, no Keychain. Nada é salvo no navegador.")
+            }
+            Section("Avançado") {
+                Toggle("Se a sessão expirar, reaproveitar o login do Safari", isOn: $readSafari)
+                Hint("Lê só o cookie de sessão do Humble no arquivo de cookies do Safari, para o sync diário seguir sem pedir login. Desligado: quando expirar, o app pede para entrar de novo.")
+            }
+        }
+        .formStyle(.grouped)
+        .task { await refresh() }
+        .sheet(isPresented: $login) {
+            HumbleLoginView { ok in
+                login = false
+                if ok { model.sessionExpired = false; Task { await refresh() } }
+            }
+        }
+    }
+
+    private func refresh() async {
+        guard let s = saved else { state = .none; return }
+        state = .checking
+        state = await HumbleSession.isLoggedIn(s) ? .connected : .expired
+    }
+}
+
+/// Metadados: chave do Google em 3 passos com teste real.
+struct MetadataSettings: View {
+    @State private var key = Keychain.get(account: "google_books_key") ?? ""
+    @State private var result: String?
+    @State private var testing = false
+    @State private var hasKey = Keychain.get(account: "google_books_key") != nil
+
+    var body: some View {
+        Form {
+            Section("Google Books (sinopses e dados de edição)") {
+                HStack {
+                    Button("1. Ativar a Books API") { NSWorkspace.shared.open(GoogleBooksKey.enableURL) }
+                    Button("2. Criar a chave") { NSWorkspace.shared.open(GoogleBooksKey.credentialsURL) }
+                }
+                Hint("No Google Cloud: em 1, clique “Ativar”; em 2, “Criar credenciais” → “Chave de API” e copie. É grátis (cerca de 1000 buscas por dia).")
+                SecureField("3. Cole a chave aqui", text: $key).textFieldStyle(.roundedBorder)
+                HStack {
+                    Button(testing ? "Testando…" : "Testar e salvar") { Task { await test() } }
+                        .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || testing)
+                    if hasKey {
+                        Button("Apagar chave", role: .destructive) {
+                            Keychain.delete(account: "google_books_key")
+                            key = ""; hasKey = false; result = nil
+                        }
+                    }
+                }
+                if let result { Text(result).font(uiStyle(.callout)) }
+            }
+            Section("De onde vêm os dados") {
+                Hint("1º o próprio arquivo do livro, quando está no disco (EPUB: dados da editora, sinopse e capa; PDF: ISBN e dados do documento). Depois Google Books, OpenLibrary, Apple Books e a página da editora. Cada campo mostra a fonte e a data em “Origem dos dados”.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func test() async {
+        testing = true
+        defer { testing = false }
+        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let r = await GoogleBooksKey.check(k)
+        // so guarda chave que o Google aceitou (cota esgotada = chave boa)
+        if r == .ok || r == .quota {
+            hasKey = Keychain.set(k, account: "google_books_key")
+            result = GoogleBooksKey.message(r) + (hasKey ? " Chave salva." : " Mas não foi possível salvar no Keychain.")
+        } else {
+            result = GoogleBooksKey.message(r)
+        }
+    }
+}
+
+/// Downloads: os mesmos controles da janela "Baixar livros".
+struct DownloadSettingsTab: View {
+    @Bindable var folder: BooksFolderModel
+    @Pref("books.organizeEnabled") private var organizeEnabled = false
+
+    var body: some View {
+        Form {
+            Section("Pasta dos livros") {
+                HStack {
+                    Text(folder.settings.root).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Escolher…") {
+                        let p = NSOpenPanel()
+                        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+                        if p.runModal() == .OK, let u = p.url { folder.settings.root = u.path }
+                    }
+                    Button("Padrão") { folder.settings.root = DownloadSettings.defaultRoot }
+                        .disabled(folder.settings.root == DownloadSettings.defaultRoot)
+                }
+            }
+            Section("O que baixar") {
+                DownloadFormatControls(folder: folder)
+            }
+            Section("Organizar a pasta") {
+                Toggle("Ativado (renomear pelos metadados e separar por editora)", isOn: $organizeEnabled)
+                Hint("Desligado: os arquivos ficam com o nome do Humble, direto na pasta.")
+            }
+        }
+        .formStyle(.grouped)
+        .disabled(folder.running)
+    }
+}
+
+/// Leitor: os mesmos valores da barra do leitor (mudar aqui vale la).
+struct ReaderSettings: View {
+    @Pref("reader.fontSize") private var fontSize = 100
+    @Pref("reader.flow") private var flow = "paginated"
+    @Pref("reader.columns") private var columns = 1
+    @Pref("reader.theme") private var theme = "sistema"
+    @Pref("reader.lineHeight") private var lineHeight = 1.5
+    @Pref("reader.pdfMode") private var pdfMode = "continuous"
+
+    var body: some View {
+        Form {
+            Section("EPUB, MOBI e AZW3") {
+                Stepper("Tamanho da letra: \(fontSize)%", value: $fontSize, in: 60...250, step: 10)
+                Picker("Leitura", selection: $flow) {
+                    Text("Páginas").tag("paginated"); Text("Rolagem").tag("scrolled")
+                }
+                Picker("Colunas", selection: $columns) { Text("1").tag(1); Text("2").tag(2) }
+                    .disabled(flow == "scrolled")
+                Picker("Entrelinha", selection: $lineHeight) {
+                    Text("Justa").tag(1.25); Text("Normal").tag(1.5); Text("Folgada").tag(1.8)
+                }
+                Picker("Tema", selection: $theme) {
+                    Text("Sistema").tag("sistema"); Text("Claro").tag("claro")
+                    Text("Sépia").tag("sepia"); Text("Escuro").tag("escuro")
+                }
+            }
+            Section("PDF") {
+                Picker("Visualização", selection: $pdfMode) {
+                    Text("Contínua").tag("continuous"); Text("Uma página").tag("single")
+                    Text("Duas páginas").tag("two")
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

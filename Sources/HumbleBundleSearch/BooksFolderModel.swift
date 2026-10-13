@@ -28,7 +28,7 @@ final class BooksFolderModel {
         }
     }
 
-    var summary: (files: Int, have: Int, bytesMissing: Int64)?
+    var summary: (files: Int, have: Int, bytesMissing: Int64, skipped: [String])?
     var progress: DownloadProgress?
     var report: DownloadReport?
     var error: String?
@@ -46,8 +46,7 @@ final class BooksFolderModel {
     func refresh(_ db: LibraryDatabase?) async {
         guard let db else { return }
         do {
-            summary = try await db.downloadSummary(formats: settings.formats,
-                                                   items: settings.onlyItems)
+            summary = try await db.downloadSummary(settings)
             publishers = try await db.organizePublishers(root: settings.root)
             lastBatch = try await db.lastOrganizeBatch()
         } catch {
@@ -76,6 +75,12 @@ final class BooksFolderModel {
                     Task { @MainActor in self?.progress = p }
                 })
                 self?.report = r
+                // livro novo no disco: metadados e capa do proprio arquivo ja
+                if r.downloaded > 0 {
+                    do { _ = try await db.enrichFromLocalFiles() } catch {
+                        Log.write("download", "leitura dos arquivos baixados falhou: \(error)")
+                    }
+                }
             } catch {
                 self?.error = error.localizedDescription
                 Log.write("download", "parou: \(error)")

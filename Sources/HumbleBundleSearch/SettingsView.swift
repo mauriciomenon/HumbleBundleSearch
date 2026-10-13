@@ -2,266 +2,199 @@ import SwiftUI
 import AppKit
 import LibraryCore
 
+/// Ajustes em abas, cobrindo o que o app faz: aparencia, conta do Humble,
+/// metadados, downloads/organizacao, leitor, automacao e copias. As abas
+/// de download e leitor editam os MESMOS valores das janelas (nada de
+/// copia de configuracao que diverge).
 struct SettingsView: View {
+    let model: LibraryModel
+
+    var body: some View {
+        TabView {
+            GeneralSettings(model: model)
+                .tabItem { Label("Geral", systemImage: "gearshape") }
+            HumbleAccountSettings(model: model)
+                .tabItem { Label("Conta Humble", systemImage: "person.crop.circle") }
+            MetadataSettings()
+                .tabItem { Label("Metadados", systemImage: "text.book.closed") }
+            DownloadSettingsTab(folder: model.booksFolder)
+                .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
+            ReaderSettings()
+                .tabItem { Label("Leitor", systemImage: "book") }
+            AutomationSettings()
+                .tabItem { Label("Automação", systemImage: "clock.arrow.2.circlepath") }
+            BackupSettings(model: model)
+                .tabItem { Label("Cópias", systemImage: "externaldrive.badge.timemachine") }
+        }
+        .frame(width: 680, height: 620)
+    }
+}
+
+/// Explicacao curta abaixo de um controle.
+struct Hint: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(uiStyle(.caption)).foregroundStyle(.secondary) }
+}
+
+private struct GeneralSettings: View {
+    let model: LibraryModel
     @Pref("appearance") var appearance = 0
     @Pref("appTheme") var appTheme = AppTheme.padrao.rawValue
-    var onLinkAll: (() async -> Void)?
-    /// Avisa o model que uma sessão nova foi salva — o banner
-    /// "Sem sessão" some na hora em vez de esperar o próximo sync.
-    var onSessionSaved: (() -> Void)?
-    /// Copias diarias da biblioteca e a acao de restaurar uma delas.
-    var backups: (() -> [URL])?
-    var onRestore: ((URL) async -> Void)?
-    @State private var backupList: [URL] = []
-    @State private var restoreConfirm: URL?
+    @Pref("uiFontSize") var fontStep = 0
     @State private var folders: [String] = []
-    @State private var cookie = ""
-    @State private var saved = false
-    @State private var agentOn = AgentStatus.shared.on
-    // mesmas chaves de AutomationPrefs (LibraryCore) — padrao true =
-    // comportamento historico enquanto o usuario nao mexe
-    @Pref("auto.readSafariSession") private var readSafari = true
-    @Pref("auto.fetchCoversOnDisplay") private var coversOnDisplay = true
-    @Pref("auto.enrichSurvivesQuit") private var enrichSurvives = true
-    @State private var agentError: String?
-    @State private var gbKey = ""
-    @State private var gbKeySaved = false
 
     var body: some View {
         Form {
-            Picker("Aparência", selection: $appearance) {
-                Text("Sistema").tag(0)
-                Text("Claro").tag(1)
-                Text("Escuro").tag(2)
+            Section("Aparência") {
+                Picker("Modo", selection: $appearance) {
+                    Text("Sistema").tag(0); Text("Claro").tag(1); Text("Escuro").tag(2)
+                }
+                Picker("Cor do tema", selection: $appTheme) {
+                    ForEach(AppTheme.allCases) { t in
+                        HStack { Circle().fill(t.accent).frame(width: 10, height: 10); Text(t.name) }
+                            .tag(t.rawValue)
+                    }
+                }
+                Picker("Tamanho do texto", selection: $fontStep) {
+                    Text("Bem menor").tag(-2); Text("Menor").tag(-1); Text("Padrão").tag(0)
+                    Text("Maior").tag(1); Text("Bem maior").tag(2)
+                }
             }
-            Picker("Tema", selection: $appTheme) {
-                ForEach(AppTheme.allCases) { t in
+            Section("Pastas com livros") {
+                // a pasta de download e onde o app guarda os livros: sempre
+                // conhecida, mostrada aqui (muda em Downloads)
+                HStack {
+                    Image(systemName: "folder.fill").foregroundStyle(Palette.accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.booksFolder.settings.root).lineLimit(1).truncationMode(.middle)
+                        Hint("Pasta de download: os livros baixados ficam aqui (muda na aba Downloads).")
+                    }
+                    Spacer()
+                    Button("Mostrar") {
+                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: model.booksFolder.settings.root)
+                    }
+                }
+                ForEach(folders, id: \.self) { path in
                     HStack {
-                        Circle().fill(t.accent).frame(width: 10, height: 10)
-                        Text(t.name)
-                    }.tag(t.rawValue)
-                }
-            }
-            Section("Humble Bundle") {
-                if SessionStore.load() != nil {
-                    Label("Sessão ativa salva no app — sync funciona sem Safari",
-                          systemImage: "checkmark.circle.fill")
-                        .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
-                } else if SafariCookies.humbleSession() != nil {
-                    Label("Sessão detectada no Safari — será salva no primeiro sync",
-                          systemImage: "checkmark.circle")
-                        .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
-                }
-                SecureField("cookie _simpleauth_sess (só se não usa Safari)",
-                            text: $cookie)
-                    .textFieldStyle(.roundedBorder)
-                HStack {
-                    Button("Salvar sessão") {
-                        // "salvo" so se as DUAS gravacoes confirmaram —
-                        // o arquivo e o que o agente launchd le de fato.
-                        // && curto-circuito pulava o arquivo quando o
-                        // Keychain falhava (sessao ia pro limbo)
-                        let k = Keychain.set(cookie, account: "humble_session")
-                        let f = (try? SessionStore.save(cookie)) != nil
-                        saved = k && f
-                        if saved { onSessionSaved?() }
-                    }
-                    .disabled(cookie.isEmpty)
-                    if saved { Text("salvo").foregroundStyle(.secondary) }
-                    Spacer()
-                    // sessão vive no arquivo E no Keychain — apagar um só
-                    // e o resolveCookie ressuscita do outro
-                    if SessionStore.load() != nil
-                        || Keychain.get(account: "humble_session") != nil {
-                        Button("Apagar sessão", role: .destructive) {
-                            SessionStore.clear()
-                            Keychain.delete(account: "humble_session")
+                        Image(systemName: "folder")
+                        Text(path).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button { SearchFolders.remove(path); folders = SearchFolders.all } label: {
+                            Image(systemName: "minus.circle")
                         }
+                        .buttonStyle(.borderless).help("Tirar da lista (não apaga nada)")
                     }
                 }
-                Text("Depois de capturada, a sessão fica num arquivo do app "
-                     + "(0600) — sync diário não depende do Safari. "
-                     + "Se expirar, é recapturada do Safari só se “Ler a sessão "
-                     + "do Humble no Safari” estiver ligado (Automação, abaixo).")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
-            }
-            Section("Google Books") {
-                SecureField("Chave de API (necessária para sinopses)", text: $gbKey)
-                    .textFieldStyle(.roundedBorder)
                 HStack {
-                    Button("Salvar chave") {
-                        // mostra o que de fato aconteceu — Keychain pode
-                        // falhar (permissão, cadeado trancado) e fingir salvo
-                        gbKeySaved = Keychain.set(gbKey,
-                                                  account: "google_books_key")
-                    }
-                    .disabled(gbKey.isEmpty)
-                    if gbKeySaved { Text("salvo").foregroundStyle(.secondary) }
-                    Spacer()
-                    if Keychain.get(account: "google_books_key") != nil {
-                        Button("Apagar chave", role: .destructive) {
-                            Keychain.delete(account: "google_books_key")
-                            gbKey = ""
-                            gbKeySaved = false
-                        }
-                    }
+                    Button("Adicionar pasta…", action: pickFolder)
+                    Button("Reconhecer arquivos agora") { Task { await model.linkConfiguredFolders() } }
+                        .disabled(folders.isEmpty)
                 }
-                Text("O Google zerou a quota de chamadas sem chave — sem ela "
-                     + "o enriquecimento depende só do OpenLibrary. Crie uma "
-                     + "grátis no Google Cloud (API Books, ~1000 req/dia). "
-                     + "No agente diário funciona pela variável "
-                     + "GOOGLE_BOOKS_API_KEY.")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                Hint("Outras pastas onde você já tem livros (torrents, downloads antigos), quantas quiser. O app reconhece cada arquivo pelo md5 (a versão antiga do Humble e a atual do servidor) e não baixa de novo.")
             }
-            // TUDO que roda sem clique explicito fica listado aqui, com
-            // chave de liga/desliga — nada automatico escondido
-            Section("Automação e privacidade") {
-                Toggle("Sync + enriquecimento diários (09:00, app fechado)",
-                       isOn: $agentOn)
+        }
+        .formStyle(.grouped)
+        .onAppear { folders = SearchFolders.all }
+    }
+
+    private func pickFolder() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false
+        if p.runModal() == .OK, let url = p.url { _ = SearchFolders.add(url.path); folders = SearchFolders.all }
+    }
+}
+
+private struct AutomationSettings: View {
+    @State private var agentOn = AgentStatus.shared.on
+    @State private var agentError: String?
+    @Pref("auto.fetchCoversOnDisplay") private var coversOnDisplay = true
+    @Pref("auto.enrichSurvivesQuit") private var enrichSurvives = true
+
+    var body: some View {
+        // TUDO que roda sem clique explicito fica aqui, com liga/desliga
+        Form {
+            Section("Rodar sozinho") {
+                Toggle("Sincronizar e enriquecer todo dia às 09:00 (app fechado)", isOn: $agentOn)
                     .onChange(of: agentOn) { _, on in
                         do {
-                            if on { try SyncAgent.install() }
-                            else { try SyncAgent.uninstall() }
+                            if on { try SyncAgent.install() } else { try SyncAgent.uninstall() }
                             agentError = nil
-                        } catch {
-                            agentError = error.localizedDescription
-                        }
+                        } catch { agentError = error.localizedDescription }
                         AgentStatus.shared.refresh()
-                        // so corrige se divergiu: setar igual nao dispara onChange
                         if agentOn != AgentStatus.shared.on { agentOn = AgentStatus.shared.on }
                     }
-                if let agentError {
-                    Text(agentError).font(uiStyle(.caption)).foregroundStyle(.red)
-                }
-                Text("Agente do macOS (launchd) abre o app em segundo plano "
-                     + "todo dia: baixa compras novas do Humble e busca "
-                     + "metadados só dos livros pendentes. Instalado em "
-                     + "\(SyncAgent.plistURL.path).")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
-                Toggle("Ler a sessão do Humble no Safari", isOn: $readSafari)
-                Text("Lê o cookie de login do Humble no arquivo de cookies do "
-                     + "Safari (só esse cookie) para sincronizar sem você colar "
-                     + "nada. Desligado: só a sessão colada acima.")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
-                Toggle("Baixar capas que faltam ao exibir a lista",
-                       isOn: $coversOnDisplay)
-                Text("Se uma capa ainda não foi guardada, a lista a busca na "
-                     + "internet quando ela aparece na tela. Desligado: só "
-                     + "o Enriquecer baixa capas.")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
-                Toggle("Continuar o enriquecimento com o app fechado",
-                       isOn: $enrichSurvives)
-                Text("O Enriquecer roda num processo separado. Ligado: fechar "
-                     + "o app não interrompe. Desligado: fechar o app encerra.")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                if let agentError { Text(agentError).font(uiStyle(.caption)).foregroundStyle(.red) }
+                Hint("Baixa compras novas do Humble e busca metadados só dos livros pendentes.")
+                Toggle("Continuar o enriquecimento depois de fechar o app", isOn: $enrichSurvives)
+                Toggle("Buscar capas que faltam quando aparecem na lista", isOn: $coversOnDisplay)
+                Hint("Desligado: só o Enriquecer baixa capas.")
+            }
+            Section("Registros") {
                 HStack {
-                    Button("Mostrar logs no Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting(
-                            [SyncAgent.logURL, Log.url])
+                    Button("Registro de atividade no Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Log.url])
                     }
-                    Button("Mostrar dados no Finder") {
+                    Button("Dados do app no Finder") {
                         if let u = try? LibraryDatabase.defaultURL() {
                             NSWorkspace.shared.activateFileViewerSelecting([u])
                         }
                     }
                 }
             }
-            Section("Cópias de segurança") {
-                if backupList.isEmpty {
-                    Text("Nenhuma cópia ainda — a primeira é feita ao abrir o app.")
-                        .font(uiStyle(.caption)).foregroundStyle(.secondary)
-                }
-                ForEach(backupList, id: \.self) { url in
-                    HStack {
-                        Image(systemName: "clock.arrow.circlepath")
-                        Text(url.deletingPathExtension().lastPathComponent
-                            .replacingOccurrences(of: "library-", with: ""))
-                        Spacer()
-                        Button("Restaurar…") { restoreConfirm = url }
-                    }
-                }
-                Text("Uma cópia por dia (as 7 mais recentes), feita ao abrir o "
-                     + "app e antes de cada enriquecimento. Todo enriquecimento "
-                     + "também é conferido ao final: se perder ou trocar dado "
-                     + "bom, é desfeito sozinho.")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
-            }
-            .confirmationDialog("Restaurar a biblioteca desta cópia?",
-                                isPresented: Binding(
-                                    get: { restoreConfirm != nil },
-                                    set: { if !$0 { restoreConfirm = nil } }),
-                                titleVisibility: .visible) {
-                Button("Restaurar", role: .destructive) {
-                    if let url = restoreConfirm {
-                        Task {
-                            await onRestore?(url)
-                            backupList = backups?() ?? []
-                        }
-                    }
-                }
-            } message: {
-                Text("Tudo volta como estava nesse dia. O estado atual é "
-                     + "guardado antes em antes-de-restaurar.sqlite.")
-            }
-            Section("Pastas de busca de arquivos") {
-                if folders.isEmpty {
-                    Text("Nenhuma pasta — arquivos remotos ficam sem "
-                         + "vínculo local.").font(uiStyle(.caption))
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(folders, id: \.self) { path in
-                    HStack {
-                        Image(systemName: "folder")
-                        Text(path).font(uiStyle(.callout)).lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                        Button { removeFolder(path) } label: {
-                            Image(systemName: "minus.circle")
-                        }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                    }
-                }
-                HStack {
-                    Button("Adicionar pasta…") { pickFolder() }
-                        .disabled(folders.count >= SearchFolders.limit)
-                    Button("Vincular agora") {
-                        Task { await onLinkAll?() }
-                    }
-                    .disabled(folders.isEmpty || onLinkAll == nil)
-                }
-                Text("Até \(SearchFolders.limit) pastas — o app cruza arquivos "
-                     + "já baixados com os md5 do Humble (tamanho + hash) e "
-                     + "marca 'no disco' no detalhe. O menu '…' do card "
-                     + "Arquivos permite vincular só um livro.")
-                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
-            }
         }
-        .padding()
-        // .grouped: linha inteira por controle e texto quebra — o estilo
-        // em colunas cortava rotulos e explicacoes com "…"
         .formStyle(.grouped)
-        .frame(width: 600, height: 720)
-        .onAppear {
-            cookie = Keychain.get(account: "humble_session") ?? ""
-            gbKey = Keychain.get(account: "google_books_key") ?? ""
-            backupList = backups?() ?? []
-            folders = SearchFolders.all
-        }
     }
+}
 
-    private func pickFolder() {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.allowsMultipleSelection = false
-        if p.runModal() == .OK, let url = p.url {
-            _ = SearchFolders.add(url.path)
-            folders = SearchFolders.all
+private struct BackupSettings: View {
+    let model: LibraryModel
+    @State private var list: [BackupFile] = []
+    @State private var restore: BackupFile?
+    @State private var delete: BackupFile?
+
+    private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+    var body: some View {
+        Form {
+            Section {
+                if list.isEmpty { Hint("Nenhuma cópia ainda. A primeira é feita ao abrir o app.") }
+                ForEach(list) { b in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(b.kind)
+                            Text(b.date.formatted(date: .abbreviated, time: .shortened) + " · " + size(b.bytes))
+                                .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Restaurar…") { restore = b }
+                        Button(role: .destructive) { delete = b } label: { Image(systemName: "trash") }
+                            .help("Apagar esta cópia")
+                    }
+                }
+            } header: {
+                Text("Cópias da biblioteca · \(list.count) · \(size(list.reduce(0) { $0 + $1.bytes }))")
+            } footer: {
+                Hint("Uma por dia (as 7 mais recentes e a primeira de cada mês), e uma antes de cada atualização do banco, enriquecimento ou restauração (as 3 mais recentes de cada tipo). Todo enriquecimento é conferido no fim e desfeito se perder dado bom.")
+            }
         }
-    }
-
-    private func removeFolder(_ path: String) {
-        SearchFolders.remove(path)
-        folders = SearchFolders.all
+        .formStyle(.grouped)
+        .onAppear { list = model.backups() }
+        .confirmationDialog("Restaurar a biblioteca desta cópia?", isPresented: Binding(
+            get: { restore != nil }, set: { if !$0 { restore = nil } }), titleVisibility: .visible) {
+            Button("Restaurar", role: .destructive) {
+                if let b = restore { Task { await model.restoreBackup(b.url); list = model.backups() } }
+            }
+        } message: {
+            Text("Tudo volta como estava nessa cópia. O estado atual é guardado antes como “Antes de restaurar”.")
+        }
+        .confirmationDialog("Apagar esta cópia?", isPresented: Binding(
+            get: { delete != nil }, set: { if !$0 { delete = nil } }), titleVisibility: .visible) {
+            Button("Apagar", role: .destructive) {
+                if let b = delete { model.deleteBackup(b); list = model.backups() }
+            }
+        } message: {
+            Text("\(delete?.kind ?? "") de \(delete?.date.formatted(date: .abbreviated, time: .shortened) ?? ""). Não dá para desfazer.")
+        }
     }
 }

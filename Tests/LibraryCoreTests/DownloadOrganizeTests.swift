@@ -459,6 +459,126 @@ private actor Gauge {
     #expect(isOK(good))
 }
 
+/// md5 do Humble desatualizado (editora trocou o arquivo): aceita se o
+/// arquivo bate com o ETag do CDN; sem ETag (ou ETag multipart) recusa.
+/// Conexao perdida e tentada de novo.
+@Test func staleHumbleMD5AcceptedByETagAndDropsRetried() async throws {
+    let staging = try tempDir()
+    defer { try? FileManager.default.removeItem(at: staging) }
+    let calls = Counter()
+    func fetch(etag: String?, dropFirst: Bool = false) -> FileFetch {
+        { url in
+            if dropFirst, await calls.next() == 1 { throw URLError(.networkConnectionLost) }
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try Data("novo".utf8).write(to: tmp)
+            return (tmp, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                         headerFields: etag.map { ["ETag": $0] } ?? [:])!)
+        }
+    }
+    let f = PlannedFile(downloadId: 1, gamekey: "k", title: "T", format: "epub",
+                        url: "https://cdn.humble.com/t.epub", md5: md5("velho"), sizeBytes: 5, localPath: nil)
+    func isOK(_ o: LibraryDatabase.FetchOutcome) -> Bool { if case .ok = o { return true }; return false }
+    #expect(isOK(await LibraryDatabase.fetchVerified(f, staging: staging,
+                                                     fetch: fetch(etag: "\"\(md5("novo"))\""))))
+    #expect(!isOK(await LibraryDatabase.fetchVerified(f, staging: staging, fetch: fetch(etag: nil))))
+    #expect(!isOK(await LibraryDatabase.fetchVerified(f, staging: staging,
+                                                      fetch: fetch(etag: "\"\(md5("outro"))\""))))
+    #expect(!isOK(await LibraryDatabase.fetchVerified(f, staging: staging,
+                                                      fetch: fetch(etag: "\"\(md5("novo"))-2\""))))
+    #expect(isOK(await LibraryDatabase.fetchVerified(f, staging: staging,
+                                                     fetch: fetch(etag: md5("novo"), dropFirst: true))))
+    #expect(await calls.n == 2)
+
+    // ETag multipart: so aceita se o arquivo reproduz o hash (partes de 1 MiB)
+    let big = Data((0..<(3 << 19)).map { UInt8($0 % 251) }) // 1,5 MiB = 2 partes
+    let parts = [big.prefix(1 << 20), big.dropFirst(1 << 20)]
+    var outer = Insecure.MD5()
+    for p in parts { outer.update(data: Data(Insecure.MD5.hash(data: p))) }
+    let multi = outer.finalize().map { String(format: "%02x", $0) }.joined() + "-2"
+    func bigFetch(_ body: Data) -> FileFetch {
+        { url in
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try body.write(to: tmp)
+            return (tmp, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                         headerFields: ["ETag": "\"\(multi)\""])!)
+        }
+    }
+    var corrupt = big; corrupt[10] ^= 0xFF // mesmo tamanho, 1 byte trocado
+    #expect(isOK(await LibraryDatabase.fetchVerified(f, staging: staging, fetch: bigFetch(big))))
+    #expect(!isOK(await LibraryDatabase.fetchVerified(f, staging: staging, fetch: bigFetch(corrupt))))
+}
+
+/// Arquivo em disco com md5 diferente do Humble: fica se reproduz o ETag,
+/// vai pra quarentena (e volta pra fila) se nao; sem ETag nao mexe.
+@Test func quarantineKeepsOnlyETagVerifiedFiles() async throws {
+    let (lib, _) = try await seeded()
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    _ = try await lib.downloadBooks(DownloadSettings(root: root.path, formats: ["pdf", "epub"]),
+                                    fetch: fakeFetch(), refresh: { _ in })
+    let pdf = root.appendingPathComponent("gobook.pdf"), epub = root.appendingPathComponent("gobook.epub")
+    try Data("pdf novo".utf8).write(to: pdf)   // editora trocou: ETag confere
+    try Data("lixo".utf8).write(to: epub)      // ETag nao confere
+    let r = try await lib.quarantineUnverified(root: root.path) { url in
+        url.path.hasSuffix(".pdf") ? "\"\(md5("pdf novo"))\"" : "\"\(md5("epub certo"))\""
+    }
+    #expect(r.verified == 1 && r.quarantined == [epub.path] && r.unchecked.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: pdf.path))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(".nao-verificados/gobook.epub").path))
+    let linked = try await lib.db.read {
+        try Int.fetchOne($0, sql: "SELECT count(*) FROM downloads WHERE format='epub' AND local_path IS NOT NULL")
+    }
+    #expect(linked == 0)
+    // os dois md5 ficam guardados (Humble antigo + servidor), nas 2 copias
+    let pdfIds = try await lib.db.read { try Int64.fetchAll($0, sql: "SELECT id FROM downloads WHERE format='pdf'") }
+    for id in pdfIds {
+        #expect(try await lib.knownMD5s(id) == [md5("gobook.pdf"), md5("pdf novo")])
+    }
+    // pasta (torrent) com a versao NOVA vincula pelo md5 do servidor
+    try await lib.db.write { try $0.execute(sql: "UPDATE downloads SET local_path=NULL WHERE format='pdf'") }
+    let torrent = try tempDir()
+    defer { try? FileManager.default.removeItem(at: torrent) }
+    try Data("pdf novo".utf8).write(to: torrent.appendingPathComponent("x.pdf"))
+    #expect(try await lib.linkLocalFiles(in: torrent) == 2)
+    try Data("pdf novo".utf8).write(to: pdf)
+    try await lib.db.write { try $0.execute(sql: "UPDATE downloads SET local_path=? WHERE format='pdf'", arguments: [pdf.path]) }
+    // sem ETag (rede): nao mexe
+    try Data("lixo".utf8).write(to: pdf)
+    let r2 = try await lib.quarantineUnverified(root: root.path) { _ in nil }
+    #expect(r2.unchecked == [pdf.path] && r2.quarantined.isEmpty)
+    // strict: sem ETag tambem nao fica
+    let r3 = try await lib.quarantineUnverified(root: root.path, strict: true) { _ in nil }
+    #expect(r3.quarantined == [pdf.path] && !FileManager.default.fileExists(atPath: pdf.path))
+}
+
+/// Filtros da janela: programa nunca entra; limite por formato tira o
+/// arquivo grande e diz por que; sem limite, entra.
+@Test func downloadFiltersSkipProgramsAndOversize() async throws {
+    func f(_ name: String, _ fmt: String, _ size: Int64) -> PlannedFile {
+        PlannedFile(downloadId: 1, gamekey: "k", title: "T", format: fmt,
+                    url: "https://cdn.humble.com/\(name)?t=1", md5: nil, sizeBytes: size, localPath: nil)
+    }
+    let s = DownloadSettings(formats: ["pdf", "installer", "zip"], maxMB: ["zip": 100])
+    #expect(s.skipReason(f("BeamNG.exe", "installer", 21_000_000_000))?.contains(".exe") == true)
+    #expect(s.skipReason(f("game.DMG", "zip", 10))?.contains(".dmg") == true)
+    #expect(s.skipReason(f("codigo.zip", "zip", 150_000_000))?.contains("100 MB") == true)
+    #expect(s.skipReason(f("codigo.zip", "zip", 90_000_000)) == nil)
+    #expect(s.skipReason(f("livro.pdf", "pdf", 900_000_000)) == nil) // pdf sem limite
+
+    let (lib, _) = try await seeded()
+    let limited = DownloadSettings(formats: ["pdf", "epub"], maxMB: ["epub": 0]) // 0 = sem limite
+    #expect(try await lib.downloadPlan(limited).skipped.isEmpty)
+    let tiny = DownloadSettings(formats: ["pdf", "epub"], maxMB: ["pdf": 1])
+    try await lib.db.write { try $0.execute(sql: "UPDATE downloads SET size_bytes = 5000000 WHERE format='pdf'") }
+    let r = try await lib.downloadPlan(tiny)
+    #expect(r.files.allSatisfy { $0.format == "epub" } && r.skipped.count == 2)
+}
+
+private actor Counter {
+    var n = 0
+    func next() -> Int { n += 1; return n }
+}
+
 /// Arquivo reorganizado DURANTE o download: a copia do outro bundle e
 /// ligada ao caminho atual, nao ao que valia no inicio.
 @Test func copyLinksToCurrentPathWhenMovedDuringDownload() async throws {

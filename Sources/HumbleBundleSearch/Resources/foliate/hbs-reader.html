@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- foliate-js exige CSP: script do livro (EPUB pode ter JS) nunca roda;
+     so os modulos servidos pelo app ('self'). Nada de rede. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self' blob: data:; script-src 'self'; style-src 'self' 'unsafe-inline' blob: data:; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:; frame-src blob: data: 'self'">
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 13px -apple-system, sans-serif; }
+  foliate-view { display: block; position: absolute; inset: 0; }
+  #msg { position: absolute; inset: 0; display: grid; place-items: center; color: GrayText; }
+</style>
+</head>
+<body>
+<div id="msg">Abrindo…</div>
+<script type="module" src="hbs-reader.js"></script>
+</body>
+</html>

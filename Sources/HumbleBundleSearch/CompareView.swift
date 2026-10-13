@@ -149,6 +149,24 @@ struct DownloadCheckRowView: View {
     let row: DownloadCheckRow
 
     /// Tamanho humano do botao (17,6 MB).
+    /// Cores do chip por estado (separadas: no ternario aninhado o
+    /// compilador desistia de inferir o tipo).
+    private static func chipText(_ state: String) -> AnyShapeStyle {
+        switch state {
+        case "ok": AnyShapeStyle(Color.black)
+        case "sumiu": AnyShapeStyle(Palette.accent)
+        default: AnyShapeStyle(.secondary)
+        }
+    }
+
+    private static func chipFill(_ state: String) -> Color {
+        switch state {
+        case "ok": Palette.accent
+        case "sumiu": Palette.accent.opacity(0.25)
+        default: Color.secondary.opacity(0.12)
+        }
+    }
+
     private static func bytes(_ n: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
     }
@@ -172,21 +190,15 @@ struct DownloadCheckRowView: View {
                              + (f.state == "sumiu" ? " ⚠" : ""))
                             .font(uiStyle(.caption, weight: .semibold))
                             .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(f.state == "ok" ? Palette.accent
-                                        : f.state == "sumiu"
-                                            ? Color.orange.opacity(0.25)
-                                        : Color.secondary.opacity(0.12),
-                                        in: .capsule)
+                            .background(Self.chipFill(f.state), in: .capsule)
                             .overlay {
                                 if f.state != "ok" {
                                     Capsule().strokeBorder(f.state == "sumiu"
-                                        ? Color.orange
+                                        ? Palette.accent
                                         : Color.secondary.opacity(0.5))
                                 }
                             }
-                            .foregroundStyle(f.state == "ok" ? .black
-                                             : f.state == "sumiu"
-                                                 ? .orange : .secondary)
+                            .foregroundStyle(Self.chipText(f.state))
                     }
                     .buttonStyle(.plain)
                     .help(f.localPath.map { f.onDisk
@@ -227,7 +239,7 @@ struct ReportRowView: View {
 
     private var statusColor: Color {
         if row.ownedCopies == 0 { return .secondary }
-        return row.editionMismatch ? .orange : Palette.accent
+        return row.editionMismatch ? Palette.accent.opacity(0.7) : Palette.accent
     }
 
     var body: some View {
@@ -252,7 +264,7 @@ struct ReportRowView: View {
                 if let s = row.similarTitle, row.ownedCopies == 0 {
                     Label("Parecido com: \(s)",
                           systemImage: "sparkle.magnifyingglass")
-                        .font(uiStyle(.caption)).foregroundStyle(.orange)
+                        .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
                 }
                 if !row.relatedTitles.isEmpty && row.ownedCopies == 0 {
                     Label("Assunto próximo: "

@@ -64,6 +64,41 @@ final class LibraryModel {
     /// conta sobre eles, como a lista mostra — nao sobre a biblioteca toda.
     var listBeforeConditions: Set<Int64> = []
     let booksFolder = BooksFolderModel()
+    /// Livro aberto no leitor da direita (no lugar da ficha); nil = ficha.
+    var reading: ReaderTarget?
+    /// Formatos do mesmo livro no disco — trocar PDF↔EPUB no leitor.
+    var readingOthers: [ReaderTarget] = []
+    var readerError: String?
+
+    /// Abre o arquivo do formato pedido (ou o primeiro legivel no disco).
+    /// Arquivo ausente: diz o porque em vez de nao fazer nada.
+    func openReader(itemId: Int64, format: String?, title: String) async {
+        guard let db else { return }
+        readerError = nil
+        let dls: [Download]
+        do { dls = try await db.downloads(itemId: itemId) } catch {
+            readerError = "Não foi possível ler os arquivos: \(error.localizedDescription)"
+            Log.write("reader", "downloads de \(itemId): \(error)")
+            return
+        }
+        let onDisk = dls.compactMap { d -> ReaderTarget? in
+            guard let p = d.localPath, FileManager.default.fileExists(atPath: p) else { return nil }
+            return ReaderTarget(itemId: itemId, path: p, format: d.format, title: title)
+        }
+        let order = ["pdf", "epub", "mobi", "azw3"]
+        let pick = onDisk.first { $0.format.lowercased() == format?.lowercased() }
+            ?? (format == nil ? onDisk.min { (order.firstIndex(of: $0.format.lowercased()) ?? 99)
+                                            < (order.firstIndex(of: $1.format.lowercased()) ?? 99) } : nil)
+        guard let pick else {
+            readerError = "\(format?.uppercased() ?? "Nenhum arquivo") deste livro não está no disco. "
+                + "Baixe em Arquivo → Baixar livros (⌘⇧D)."
+            return
+        }
+        readingOthers = onDisk
+        reading = pick
+    }
+
+    func closeReader() { reading = nil; readingOthers = []; readerError = nil }
     var formats: [String] = []
     var publishers: [String] = []
     var years: [String] = []
@@ -363,19 +398,19 @@ final class LibraryModel {
         }
     }
 
-    /// Copias diarias disponiveis (mais recente primeiro).
-    func backups() -> [URL] {
+    /// Todas as copias (todo tipo), mais recente primeiro.
+    func backups() -> [BackupFile] {
         guard let path = db?.path else { return [] }
-        let dir = LibraryDatabase.backupDir(for: path)
-        return ((try? FileManager.default.contentsOfDirectory(
-            at: dir, includingPropertiesForKeys: nil)) ?? [])
-            // copias diarias e pre-migracao: todas restauraveis
-            .filter { $0.pathExtension == "sqlite"
-                      && ($0.lastPathComponent.hasPrefix("library-")
-                          || $0.lastPathComponent.hasPrefix("pre-migracao-")
-                          // estado de antes de cada restauracao: tambem volta
-                          || $0.lastPathComponent.hasPrefix("antes-de-restaurar-")) }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        return Backups.list(in: LibraryDatabase.backupDir(for: path))
+    }
+
+    /// Apaga uma copia; erro vira alerta (nao some calado).
+    func deleteBackup(_ b: BackupFile) {
+        guard let path = db?.path else { return }
+        do { try Backups.delete(b.url, in: LibraryDatabase.backupDir(for: path)) } catch {
+            alertTitle = "Cópia não apagada"
+            alertMessage = error.localizedDescription
+        }
     }
 
     /// Volta a biblioteca a uma copia diaria. Antes de restaurar, guarda
@@ -612,7 +647,7 @@ final class LibraryModel {
             } catch is LibraryDatabase.SyncAuthError {
                 sessionExpired = true
                 alertTitle = "Sincronização"
-                alertMessage = "Sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes (⌘,)"
+                alertMessage = "Sem sessão do Humble — entre na sua conta em Ajustes → Conta Humble (⌘,)"
             } catch {
                 alertTitle = "Falha na sincronização"
                 alertMessage = error.localizedDescription
@@ -884,7 +919,7 @@ final class LibraryModel {
         }
     }
 
-    /// Varre as pastas globais configuradas (Ajustes, máx. 3) e vincula
+    /// Varre as pastas com livros configuradas (Ajustes → Geral) e vincula
     /// tudo que casar por md5 — o item atual atualiza via dataVersion.
     func linkConfiguredFolders() async {
         guard let db else { return }

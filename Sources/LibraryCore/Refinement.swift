@@ -38,6 +38,10 @@ public enum Refinement {
             return min(weight(inner), 0.9) * 0.9
         }
         if s.contains("manual") { return 100 }
+        // o proprio arquivo do livro (OPF da editora): sozinho vence 2
+        // catalogos fracos (OL+Apple = 1.25), mas 3 fontes concordando
+        // contra ele (EPUB com metadado relaxado) ainda ganham
+        if s == "arquivo" { return 1.5 }
         if s.hasPrefix("página da editora") { return 0.95 }
         if s.hasPrefix("google") { return 0.9 }
         if s == "amazon" { return 0.9 }
@@ -64,12 +68,12 @@ public enum Refinement {
         // autores: Amazon antes do CBL (o CBL lista tradutores como autores;
         // a Amazon separa pelo papel)
         let order: [String] = switch f {
-        case .title: ["manual", "página da editora", "google", "brasilapi:cbl", "amazon", "brasilapi",
+        case .title: ["manual", "arquivo", "página da editora", "google", "brasilapi:cbl", "amazon", "brasilapi",
                       "apple", "humble", "openlibrary", "csv"]
-        case .authors: ["manual", "página da editora", "google", "amazon", "brasilapi:cbl", "brasilapi",
+        case .authors: ["manual", "arquivo", "página da editora", "google", "amazon", "brasilapi:cbl", "brasilapi",
                         "apple", "openlibrary", "csv", "humble"]
         default: ["manual", "página da editora", "google", "brasilapi:cbl", "amazon", "brasilapi",
-                  "apple", "openlibrary", "csv", "humble"]
+                  "apple", "arquivo", "openlibrary", "csv", "humble"]
         }
         return (order.firstIndex { s.contains($0) } ?? order.count) * 2 + after
     }

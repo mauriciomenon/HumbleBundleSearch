@@ -25,11 +25,14 @@ extension LibraryDatabase {
             // NULL nunca casa com tamanho de arquivo — e Int64.fetchAll
             // quebrava a varredura inteira se um download viesse sem
             // size_bytes (payload do Humble permite)
+            // tamanho de cada versao conhecida (a antiga do Humble e a
+            // nova provada pelo servidor): torrent de qualquer uma vincula
             var sql = """
-                SELECT DISTINCT size_bytes FROM downloads
-                WHERE md5 IS NOT NULL AND size_bytes IS NOT NULL
+                SELECT DISTINCT h.size_bytes FROM download_md5s h
+                JOIN downloads dl ON dl.id = h.download_id
+                WHERE h.size_bytes IS NOT NULL
                 """
-            if itemId != nil { sql += " AND item_id=?" }
+            if itemId != nil { sql += " AND dl.item_id=?" }
             let args: StatementArguments = itemId.map { [$0] } ?? []
             return try Set(Int64.fetchAll(d, sql: sql, arguments: args))
         }
@@ -44,9 +47,10 @@ extension LibraryDatabase {
             guard let md5 = Self.md5Hex(of: url) else { continue }
             matched += try await db.write { d in
                 var sql = """
-                    SELECT id, local_path FROM downloads WHERE md5=?
+                    SELECT DISTINCT dl.id, dl.local_path FROM downloads dl
+                    JOIN download_md5s h ON h.download_id = dl.id WHERE h.md5=?
                     """
-                if itemId != nil { sql += " AND item_id=?" }
+                if itemId != nil { sql += " AND dl.item_id=?" }
                 let args: StatementArguments = itemId == nil
                     ? [md5] : [md5, itemId!]
                 let rows = try Row.fetchAll(d, sql: sql, arguments: args)
@@ -82,6 +86,35 @@ extension LibraryDatabase {
             return !chunk.isEmpty
         }) {}
         return md5.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// O arquivo e byte a byte o que o servidor guarda? ETag do CDN (S3/RGW):
+    /// simples = md5 do arquivo; multipart "<hex>-N" = md5 dos md5 binarios
+    /// das N partes. O tamanho de parte nao vem no cabecalho: tenta os que
+    /// dao exatamente N partes (MiB e MB inteiros ate 64) — so aceita se um
+    /// reproduz o hash, nunca por tamanho/formato.
+    static func etagMatches(_ rawETag: String, file: URL) -> Bool {
+        let etag = rawETag.trimmingCharacters(in: CharacterSet(charactersIn: "\"W/ ")).lowercased()
+        let pieces = etag.split(separator: "-")
+        guard let hex = pieces.first, hex.count == 32 else { return false }
+        if pieces.count == 1 { return md5Hex(of: file) == etag }
+        guard pieces.count == 2, let n = Int64(pieces[1]), n > 1,
+              let len = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int64
+        else { return false }
+        let sizes = Set((1...64).flatMap { [Int64($0) << 20, Int64($0) * 1_000_000] })
+            .filter { (len + $0 - 1) / $0 == n }
+        for size in sizes.sorted() {
+            guard let h = try? FileHandle(forReadingFrom: file) else { return false }
+            defer { try? h.close() }
+            var outer = Insecure.MD5()
+            while autoreleasepool(invoking: {
+                let part = h.readData(ofLength: Int(size))
+                if !part.isEmpty { outer.update(data: Data(Insecure.MD5.hash(data: part))) }
+                return !part.isEmpty
+            }) {}
+            if outer.finalize().map({ String(format: "%02x", $0) }).joined() == hex { return true }
+        }
+        return false
     }
 }
 
@@ -203,12 +236,11 @@ extension LibraryDatabase {
     }
 }
 
-/// Pastas globais de busca de arquivos (máx. 3 — varredura recursiva por
-/// md5 tem custo; acima disso o usuário perde mais tempo do que ganha).
-/// Guardadas em app_prefs (PrefStore); o formato antigo do UserDefaults e
-/// a pasta unica "localFolder" sao adotados no PrefStore.attach.
+/// Pastas onde ja ha livros (torrents, downloads antigos), sem limite: a
+/// varredura so calcula md5 de arquivo cujo TAMANHO bate com algum livro
+/// da biblioteca — pasta a mais custa pouco (o antigo "max. 3" nao tinha
+/// medida por tras). Guardadas em app_prefs (PrefStore).
 public enum SearchFolders {
-    public static let limit = 3
     private static let key = "searchFolders"
 
     public static var all: [String] { PrefStore.shared.get(key, as: [String].self) ?? [] }
@@ -216,7 +248,7 @@ public enum SearchFolders {
     @discardableResult
     public static func add(_ path: String) -> Bool {
         var list = all
-        guard !list.contains(path), list.count < limit else { return false }
+        guard !list.contains(path) else { return false }
         list.append(path)
         PrefStore.shared.set(key, list)
         return true

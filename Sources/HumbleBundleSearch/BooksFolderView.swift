@@ -9,19 +9,43 @@ import LibraryCore
 struct BooksFolderView: View {
     let model: LibraryModel
     @Bindable var folder: BooksFolderModel
+    @Environment(\.dismissWindow) private var dismissWindow
+    /// Organizar e opcional: desligado, a secao inteira fica inativa.
+    @Pref("books.organizeEnabled") private var organizeEnabled = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                SectionCard(title: "Baixar livros", icon: "arrow.down.circle") {
-                    DownloadSection(model: model, folder: folder)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    SectionCard(title: "Baixar livros", icon: "arrow.down.circle") {
+                        DownloadSection(model: model, folder: folder)
+                    }
+                    SectionCard(title: "Organizar a pasta", icon: "folder.badge.gearshape") {
+                        Toggle("Ativado", isOn: $organizeEnabled)
+                            .toggleStyle(.switch)
+                            .help("Desligado: os livros ficam com o nome e no lugar em que foram baixados")
+                    } content: {
+                        if organizeEnabled {
+                            OrganizeSection(model: model, folder: folder)
+                        } else {
+                            Text("Desligado. Os arquivos ficam com o nome do Humble, direto na pasta. Ligue para renomear pelos metadados e separar por editora.")
+                                .font(uiStyle(.callout)).foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                SectionCard(title: "Organizar a pasta", icon: "folder.badge.gearshape") {
-                    OrganizeSection(model: model, folder: folder)
-                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            HStack {
+                Spacer()
+                if folder.running {
+                    Button("Cancelar download", role: .cancel) { folder.stop() }
+                }
+                Button("Fechar") { dismissWindow(id: "books") }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(10)
         }
         .task(id: folder.settings) { await folder.refresh(model.db) }
     }
@@ -35,12 +59,6 @@ private struct DownloadSection: View {
     let model: LibraryModel
     @Bindable var folder: BooksFolderModel
     @State private var choosing = false
-
-    private static let formatChoices: [(String, String)] = [
-        ("pdf", "PDF"), ("epub", "EPUB"), ("mobi", "MOBI"),
-        ("zip", "ZIP (código)"), ("supplement", "Suplementos"),
-        ("download", "Outros"), ("installer", "Instaladores"),
-    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -59,18 +77,7 @@ private struct DownloadSection: View {
             }
             .disabled(folder.running)
 
-            HStack(spacing: 12) {
-                Text("Formatos:").foregroundStyle(.secondary)
-                ForEach(Self.formatChoices, id: \.0) { f in
-                    Toggle(f.1, isOn: Binding(
-                        get: { folder.settings.formats.contains(f.0) },
-                        set: { on in
-                            if on { folder.settings.formats.insert(f.0) }
-                            else { folder.settings.formats.remove(f.0) }
-                        }))
-                }
-            }
-            .disabled(folder.running)
+            DownloadFormatControls(folder: folder)
 
             HStack(spacing: 10) {
                 Text("Livros:").foregroundStyle(.secondary)
@@ -95,10 +102,19 @@ private struct DownloadSection: View {
                     set: { folder.settings.onlyItems = $0 }))
             }
 
+
             if let s = folder.summary {
                 Text("\(s.files) arquivos · \(s.have) já na pasta · "
-                     + (s.files == s.have ? "nada a baixar" : "faltam \(bytes(s.bytesMissing))"))
+                     + (s.files == s.have ? "nada a baixar" : "faltam \(bytes(s.bytesMissing))")
+                     + (s.skipped.isEmpty ? "" : " · \(s.skipped.count) fora pelos filtros"))
                     .font(uiStyle(.callout))
+                if !s.skipped.isEmpty {
+                    DisclosureGroup("Fora pelos filtros (\(s.skipped.count))") {
+                        Text(s.skipped.joined(separator: "\n"))
+                            .font(uiStyle(.caption)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
             }
 
             HStack {
@@ -123,7 +139,7 @@ private struct DownloadSection: View {
             }
 
             if let e = folder.error {
-                Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.accent)
             }
             if let r = folder.report {
                 Text((r.cancelled ? "Parado. " : "Pronto. ")
@@ -134,17 +150,35 @@ private struct DownloadSection: View {
                     .font(uiStyle(.callout))
                 if !r.failures.isEmpty {
                     DisclosureGroup("Falhas (\(r.failures.count))") {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(r.failures, id: \.self) {
-                                Text($0).font(uiStyle(.caption)).textSelection(.enabled)
+                        let text = r.failures.joined(separator: "\n")
+                        HStack {
+                            Button("Copiar") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(text, forType: .string)
                             }
+                            Button("Exportar…") { export(text) }
+                            Spacer()
                         }
+                        ScrollView {
+                            Text(text).font(uiStyle(.caption)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 240)
                     }
                 }
             }
             Text("Cada arquivo passa pela pasta interna .baixando e só aparece na pasta depois de conferido (md5 do Humble). Rodar de novo baixa só o que falta.")
                 .font(uiStyle(.caption)).foregroundStyle(.secondary)
         }
+    }
+
+    private func export(_ text: String) {
+        let p = NSSavePanel()
+        p.nameFieldStringValue = "falhas-download.txt"
+        p.allowedContentTypes = [.plainText]
+        guard p.runModal() == .OK, let url = p.url else { return }
+        do { try text.write(to: url, atomically: true, encoding: .utf8) }
+        catch { folder.error = "Não foi possível exportar: \(error.localizedDescription)" }
     }
 
     private func choose() {
@@ -234,7 +268,7 @@ private struct OrganizeSection: View {
                     let problems = BookOrganizer.validate(moves, root: folder.settings.root)
                     ForEach(problems, id: \.self) {
                         Label($0, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange).font(uiStyle(.caption))
+                            .foregroundStyle(Palette.accent).font(uiStyle(.caption))
                     }
                     PreviewTree(moves: Binding(get: { folder.preview ?? [] },
                                                set: { folder.preview = $0 }),
@@ -302,7 +336,7 @@ private struct PreviewRow: View {
                 // com metadado duvidoso espalharia o erro pela pasta
                 Text(text).lineLimit(1)
                 Label(why, systemImage: "lock")
-                    .foregroundStyle(.orange).lineLimit(1)
+                    .foregroundStyle(Palette.accent).lineLimit(1)
                     .help("Mantém o nome original: \(why)")
             } else {
                 TextField("nome", text: $text)
@@ -352,7 +386,7 @@ private struct BookChooser: View {
                 Button("Desmarcar visíveis") { for w in visible { chosen.subtract(w.ids) } }
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.accent)
             }
             List(visible, id: \.book.id) { w in
                 Toggle(isOn: Binding(
@@ -403,5 +437,80 @@ struct DownloadShortcut: View {
             Label("Baixar livros…", systemImage: "arrow.down.circle")
         }
         .help("Abre a janela de baixar e organizar os livros (⌘⇧D)")
+    }
+}
+
+/// Baixar so livros / formatos / tamanho maximo por formato — a mesma
+/// view na janela de download e na aba Downloads dos Ajustes.
+struct DownloadFormatControls: View {
+    @Bindable var folder: BooksFolderModel
+
+    static let formatChoices: [(String, String)] = [
+        ("pdf", "PDF"), ("epub", "EPUB"), ("mobi", "MOBI"),
+        ("zip", "ZIP (código)"), ("supplement", "Suplementos"),
+        ("download", "Outros"), ("installer", "Instaladores"),
+    ]
+
+    private var onlyBooks: Bool { folder.settings.formats == DownloadSettings.bookFormats }
+
+    var body: some View {
+        // cada grupo: rotulo em cima, opcoes embaixo em linhas que quebram
+        // inteiras (FlowLayout + fixedSize) — numa HStack so, a janela
+        // estreita espremia e "EPUB" partia em duas linhas
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Baixar").font(uiStyle(.callout, weight: .semibold))
+                FlowLayout(spacing: 10) {
+                    Button {
+                        folder.settings.formats = DownloadSettings.bookFormats
+                    } label: { Label("Só livros (PDF, EPUB, MOBI)", systemImage: "book.closed") }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(onlyBooks)
+                    .fixedSize()
+                    Text(onlyBooks ? "Só livros marcados." : "Livros e outros arquivos marcados.")
+                        .font(uiStyle(.caption)).foregroundStyle(.secondary).fixedSize()
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Formatos").font(uiStyle(.callout, weight: .semibold))
+                FlowLayout(spacing: 14) {
+                    ForEach(Self.formatChoices, id: \.0) { f in
+                        Toggle(f.1, isOn: Binding(
+                            get: { folder.settings.formats.contains(f.0) },
+                            set: { on in
+                                if on { folder.settings.formats.insert(f.0) }
+                                else { folder.settings.formats.remove(f.0) }
+                            }))
+                        .toggleStyle(.checkbox)
+                        .fixedSize()
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Tamanho máximo por formato").font(uiStyle(.callout, weight: .semibold))
+                FlowLayout(spacing: 16) {
+                    ForEach(Self.formatChoices.filter { folder.settings.formats.contains($0.0) }, id: \.0) { f in
+                        HStack(spacing: 4) {
+                            Text(f.1.components(separatedBy: " ").first ?? f.1)
+                            TextField("sem limite", value: Binding(
+                                get: { folder.settings.maxMB?[f.0] },
+                                set: { v in
+                                    var m = folder.settings.maxMB ?? [:]
+                                    m[f.0] = (v ?? 0) > 0 ? v : nil
+                                    folder.settings.maxMB = m.isEmpty ? nil : m
+                                }), format: .number)
+                                .textFieldStyle(.roundedBorder).frame(width: 80)
+                            Text("MB").foregroundStyle(.secondary)
+                        }
+                        .fixedSize()
+                    }
+                }
+                Text("Vazio = sem limite. Programas (.exe, .dmg, .pkg, .msi…) nunca são baixados.")
+                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+            }
+        }
+        .disabled(folder.running)
     }
 }

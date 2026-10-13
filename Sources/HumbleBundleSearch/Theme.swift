@@ -116,12 +116,34 @@ func uiStyle(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
 /// por formato competia com a identidade visual na lista da biblioteca.
 struct FormatChip: View {
     let format: String
-    var body: some View {
+    var selected = false
+    /// Com acao, o chip e botao (abre o arquivo no leitor da direita).
+    var action: (() -> Void)?
+
+    init(format: String, selected: Bool = false, action: (() -> Void)? = nil) {
+        self.format = format; self.selected = selected; self.action = action
+    }
+
+    private var label: some View {
         Text(format.uppercased())
             .font(rounded(.caption2, weight: .bold))
             .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Palette.accent.opacity(0.16), in: .capsule)
-            .foregroundStyle(Palette.accent)
+            .background(Palette.accent.opacity(selected ? 1 : 0.16), in: .capsule)
+            .foregroundStyle(selected ? Color.white : Palette.accent)
+    }
+
+    var body: some View {
+        if let action {
+            Button(action: action) { label }
+                .buttonStyle(.plain)
+                .contentShape(.capsule)
+                .help("Abrir o \(format.uppercased()) aqui")
+                .onHover { inside in
+                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+        } else {
+            label
+        }
     }
 }
 
@@ -332,10 +354,15 @@ struct SectionCard<Content: View, Trailing: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(title, systemImage: icon)
-                    .font(uiStyle(.subheadline, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .symbolRenderingMode(.hierarchical)
+                // icone na cor do tema, titulo neutro: o tema aparece na
+                // ficha toda sem pintar texto
+                Label {
+                    Text(title).foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: icon).foregroundStyle(Palette.accent)
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .font(uiStyle(.subheadline, weight: .semibold))
                 Spacer(minLength: 12)
                 trailing()
             }
@@ -343,10 +370,14 @@ struct SectionCard<Content: View, Trailing: View>: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.controlBackgroundColor), in: .rect(cornerRadius: 14))
+        // fundo com um toque do tema (4%) e borda levemente tingida
+        .background {
+            RoundedRectangle(cornerRadius: 14).fill(Color(.controlBackgroundColor))
+                .overlay(RoundedRectangle(cornerRadius: 14).fill(Palette.accent.opacity(0.04)))
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(Palette.accent.opacity(0.14), lineWidth: 1)
         }
     }
 }

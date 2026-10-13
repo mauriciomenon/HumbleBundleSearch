@@ -578,6 +578,7 @@ extension LibraryDatabase {
                 Log.write("backup", "copia antiga nao removida \(old): \(error)")
             }
         }
+        Backups.pruneUnrotated(in: dir)
     }
 
     /// Copias antigas `library.sqlite.bak-<ts>` (ao lado do banco) vao pra

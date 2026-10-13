@@ -1116,6 +1116,10 @@ extension LibraryDatabase {
         _ = try await backfillItemIcons()
         progress?("Atualizando edições esqueléticas…")
         _ = try await upgradeSkeletalEditions()
+        // o proprio arquivo (OPF da editora, ISBN impresso): sem rede e o
+        // mais confiavel — antes das buscas por ISBN, que usam o que ele achar
+        progress?("Lendo os arquivos dos livros…")
+        _ = try await enrichFromLocalFiles()
         progress?("Sinopses e sumários por ISBN…")
         let meta = try await metaPass(.combined, isbnFetch: MetadataSources.byISBN, olFetch: OpenLibrary.fetch)
         progress?("Autores e sinopses faltantes…")
@@ -1129,9 +1133,10 @@ extension LibraryDatabase {
         _ = try await corroborate(limit: 40)
         progress?("Refinando dados entre fontes…")
         _ = try refineAll()
-        // capa do proprio livro: offline, antes do download remoto
-        progress?("Extraindo capas dos arquivos…")
-        let bookCovers = try await extractLocalCovers()
+        // capa do proprio livro (alta resolucao) vence as da web, menos a
+        // escolhida a mao — no fim, depois de toda fonte que traz capa
+        progress?("Capas dos arquivos…")
+        let bookCovers = try await preferFileCovers()
         progress?("Baixando capas…")
         let covers = try backfillCovers() + bookCovers
             + (await prefetchCovers())

@@ -10,6 +10,25 @@ struct ActiveFiltersBar: View {
     @Bindable var model: LibraryModel
     @State private var editing = false
     @State private var draft = SearchQuery()
+    @Pref("search.history") private var history: [String] = []
+    /// Posicao no historico pelas setas (nil = o que voce esta digitando).
+    @State private var historyIndex: Int?
+    @State private var typedDraft = ""
+    @State private var navigating = false
+
+    private func remember() {
+        history = SearchHistory.record(model.searchText, in: history)
+    }
+
+    private func stepHistory(up: Bool) -> KeyPress.Result {
+        if historyIndex == nil { typedDraft = model.searchText }
+        let next = SearchHistory.step(historyIndex, up: up, count: history.count)
+        if next == historyIndex && next != nil { return .handled }
+        historyIndex = next
+        navigating = true
+        model.searchText = next.map { history[$0] } ?? typedDraft
+        return .handled
+    }
 
     private var isWorks: Bool { model.selection == .works }
 
@@ -60,9 +79,14 @@ struct ActiveFiltersBar: View {
             }
         } label: {
             Label("Filtrar", systemImage: "line.3.horizontal.decrease.circle")
-                .font(uiStyle(.caption, weight: .medium))
+                .font(uiStyle(.body, weight: .semibold))
         }
-        .menuStyle(.borderlessButton)
+        // botao de verdade: antes era texto de legenda sem borda, perdido
+        // entre as linhas da faixa
+        .menuStyle(.button)
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(Palette.accent)
         .fixedSize()
         .help("Filtrar por formato, editora, ano, loja…")
     }
@@ -107,6 +131,55 @@ struct ActiveFiltersBar: View {
 
     var body: some View {
         let chips = chips
+        VStack(spacing: 0) {
+        // busca grande no topo da lista (mesmo texto do campo da toolbar,
+        // que fica pequeno no canto e ninguem via)
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Palette.accent)
+            TextField(isWorks ? "Buscar obras: título ou autor"
+                              : "Buscar: título, autor, editora, ISBN",
+                      text: $model.searchText)
+                .textFieldStyle(.plain)
+                .font(uiStyle(.title3))
+                .onSubmit(remember)
+                .onKeyPress(.upArrow) { stepHistory(up: true) }
+                .onKeyPress(.downArrow) { stepHistory(up: false) }
+                .onChange(of: model.searchText) {
+                    // digitou de novo: sai da navegacao pelo historico
+                    if navigating { navigating = false } else { historyIndex = nil }
+                }
+                // busca que ficou parada 2 s tambem entra no historico
+                .task(id: model.searchText) {
+                    try? await Task.sleep(for: .seconds(2))
+                    if !Task.isCancelled { remember() }
+                }
+            if !model.searchText.isEmpty {
+                Button { model.searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .help("Limpar busca")
+            }
+            Menu {
+                if history.isEmpty {
+                    Text("Nenhuma busca ainda")
+                } else {
+                    Section("Buscas recentes (↑ ↓ no campo)") {
+                        ForEach(history.prefix(15), id: \.self) { q in
+                            Button(q) { model.searchText = q; remember() }
+                        }
+                    }
+                    Divider()
+                    Button("Limpar histórico", role: .destructive) { history = [] }
+                }
+            } label: {
+                Image(systemName: "clock.arrow.circlepath")
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Buscas recentes")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(.background, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.accent.opacity(0.5), lineWidth: 1.5))
+        .padding(.horizontal, 12).padding(.top, 10)
         // sempre visivel: e o lugar de APLICAR filtro, nao so de ver
         ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -142,6 +215,7 @@ struct ActiveFiltersBar: View {
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
+        }
         }
         .sheet(isPresented: $editing) {
             VStack(alignment: .leading, spacing: 12) {

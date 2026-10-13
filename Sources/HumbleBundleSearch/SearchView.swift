@@ -42,7 +42,7 @@ struct SearchView: View {
                 switch outcome {
                 case .failure(let e):
                     Label(e.localizedDescription, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Palette.accent)
                 case .success(let hits):
                     ResultsList(hits: AdvancedSearch.distinctWorks(hits),
                                 total: AdvancedSearch.distinctWorks(model.searchBooks).count,
@@ -128,7 +128,7 @@ private struct DirectSearchBar: View {
                 EmptyView()
             case .failure(let e):
                 Label(e.localizedDescription, systemImage: "exclamationmark.triangle")
-                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
             }
         }
     }
@@ -379,7 +379,7 @@ private struct RuleOutput: View {
             }
         }
         .font(uiStyle(.caption, weight: .semibold))
-        .foregroundStyle({ if case .failure = count { Color.orange } else { Color.secondary } }())
+        .foregroundStyle({ if case .failure = count { Palette.accent } else { Color.secondary } }())
         .frame(minWidth: 56, alignment: .leading)
         .help({
             switch count {
@@ -415,7 +415,7 @@ private struct GroupOutput: View {
                     .font(uiStyle(.caption)).foregroundStyle(.secondary)
             case .failure(let e):
                 Label(e.localizedDescription, systemImage: "exclamationmark.triangle")
-                    .font(uiStyle(.caption)).foregroundStyle(.orange)
+                    .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
             }
         }
     }

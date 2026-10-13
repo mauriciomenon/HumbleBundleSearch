@@ -501,7 +501,7 @@ struct HealthCard: View {
                     Text(last.summary)
                         .font(uiStyle(.caption))
                         .foregroundStyle(last.summary.hasPrefix("DESFEITO")
-                                         ? AnyShapeStyle(.orange)
+                                         ? AnyShapeStyle(Palette.accent)
                                          : AnyShapeStyle(.secondary))
                         .textSelection(.enabled)
                 }

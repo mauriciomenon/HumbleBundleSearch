@@ -134,7 +134,7 @@ private func runCLI(_ label: String,
             SharedDatabase.attach(db)
             try await work(db, box)
         } catch is LibraryDatabase.SyncAuthError {
-            print("sync: sem sessão do Humble — faça login no Safari ou cole o cookie em Ajustes")
+            print("sync: sem sessão do Humble — entre na conta em Ajustes → Conta Humble")
             box.code = 1
         } catch {
             print("\(label) failed: \(error)")
@@ -213,6 +213,7 @@ struct HumbleBundleSearchApp: App {
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
               --repair            devolve pra fila itens com metadados de outro livro
               --compare <url>     compara um bundle com a biblioteca (tenho/parecido/novo)
+              --download          baixa o que falta (opções da janela Baixar livros)
               --linkfiles <dir>   vincula arquivos locais aos downloads (md5 do Humble)
               --export <arquivo>  exporta a biblioteca em CSV (re-importável)
               --shot              renderiza a UI com dados reais em /tmp/hbs-shots (sem abrir janela)
@@ -231,6 +232,17 @@ struct HumbleBundleSearchApp: App {
                     : try await db.importHumbleExport(data)
                 print("import: \(r.ordersSeen) orders, \(r.itemsUpserted) items, \(r.downloadsUpserted) downloads")
             }
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--probe-reader"),
+           CommandLine.arguments.indices.contains(i + 1) {
+            let book = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+            var done = false
+            Task { @MainActor in
+                print("probe-reader: \(await ReaderProbe.run(book))")
+                done = true
+            }
+            while !done { _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) }
+            exit(0)
         }
         if CommandLine.arguments.contains("--shot") {
             var done = false
@@ -324,6 +336,36 @@ struct HumbleBundleSearchApp: App {
                     print("enrich: já há um enriquecimento em andamento")
                     box.code = 2
                 }
+            }
+        }
+        if CommandLine.arguments.contains("--download") {
+            // mesmas opcoes da janela "Baixar livros" (pasta, formatos, livros)
+            runCLI("download") { db, box in
+                let s = try await db.pref("books.download", as: DownloadSettings.self) ?? DownloadSettings()
+                let r = try await db.downloadBooks(s)
+                print("download: \(r.downloaded) baixados, \(r.linked) vinculados, "
+                      + "\(r.alreadyHad) já na pasta, \(r.failures.count) falhas")
+                r.failures.forEach { print("  \($0)") }
+                if !r.failures.isEmpty { box.code = 1 }
+            }
+        }
+        if CommandLine.arguments.contains("--enrich-local") {
+            // metadados e capa dos arquivos no disco (sem rede)
+            runCLI("enrich-local") { db, _ in
+                let r = try await db.enrichFromLocalFiles()
+                print("enrich-local: \(r.editions) livros lidos, \(r.changed) com dados corrigidos, "
+                      + "\(r.isbns) ISBNs preenchidos, \(r.covers) capas do arquivo escolhidas")
+            }
+        }
+        if CommandLine.arguments.contains("--verify-downloads") {
+            runCLI("verify-downloads") { db, _ in
+                let s = try await db.pref("books.download", as: DownloadSettings.self) ?? DownloadSettings()
+                let r = try await db.quarantineUnverified(
+                    root: s.root, strict: CommandLine.arguments.contains("--strict"))
+                print("verify-downloads: \(r.verified) conferidos pelo ETag, "
+                      + "\(r.quarantined.count) em quarentena, \(r.unchecked.count) sem como conferir")
+                r.quarantined.forEach { print("  quarentena: \($0)") }
+                r.unchecked.forEach { print("  sem ETag: \($0)") }
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--enrich-items"),
@@ -521,6 +563,7 @@ struct HumbleBundleSearchApp: App {
             ActivityLogView()
                 .frame(minWidth: 760, minHeight: 420)
                 .preferredColorScheme(colorScheme)
+                .tint(Palette.accent)
         }
         .defaultSize(width: 980, height: 620)
         // download/organizacao numa janela propria — nao e uma secao da
@@ -534,15 +577,15 @@ struct HumbleBundleSearchApp: App {
         .defaultSize(width: 980, height: 720)
         Window("Sobre o HumbleBundleSearch", id: "about") {
             AboutView()
+                .preferredColorScheme(colorScheme)
+                .tint(Palette.accent)
         }
         .windowResizability(.contentSize)
+        // toda janela segue o tema (Ajustes ficava na cor do sistema)
         Settings {
-            SettingsView(onLinkAll: {
-                await model.linkConfiguredFolders()
-            }, onSessionSaved: {
-                model.sessionExpired = false
-            }, backups: { model.backups() },
-               onRestore: { url in await model.restoreBackup(url) })
+            SettingsView(model: model)
+                .preferredColorScheme(colorScheme)
+                .tint(Palette.accent)
         }
     }
 

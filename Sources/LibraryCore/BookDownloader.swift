@@ -22,9 +22,33 @@ public struct DownloadSettings: Codable, Sendable, Equatable {
     /// Tudo que o Humble oferece fora livro: codigo, extras, instalador.
     public static let otherFormats: Set<String> = ["zip", "supplement", "download", "installer"]
 
+    /// Tamanho maximo por formato, em MB (nil/ausente = sem limite). Opcional
+    /// pra preferencia antiga continuar decodificando.
+    public var maxMB: [String: Int]?
+
     public init(root: String = defaultRoot, formats: Set<String> = bookFormats,
-                onlyItems: Set<Int64>? = nil) {
-        self.root = root; self.formats = formats; self.onlyItems = onlyItems
+                onlyItems: Set<Int64>? = nil, maxMB: [String: Int]? = nil) {
+        self.root = root; self.formats = formats; self.onlyItems = onlyItems; self.maxMB = maxMB
+    }
+
+    /// Programas nunca sao baixados, marque o formato que for: o Humble
+    /// poe jogo/instalador ao lado dos livros (BeamNG: 43 GB de .zip/.exe).
+    public static let blockedExtensions: Set<String> = [
+        "exe", "msi", "dmg", "pkg", "mpkg", "app", "apk", "deb", "rpm", "appimage",
+        "sh", "bat", "cmd", "com", "scr", "jar", "run", "bin",
+    ]
+
+    /// Por que este arquivo fica de fora (nil = baixa).
+    public func skipReason(_ f: PlannedFile) -> String? {
+        let name = f.url.flatMap { URL(string: $0)?.lastPathComponent } ?? ""
+        let ext = (name as NSString).pathExtension.lowercased()
+        if Self.blockedExtensions.contains(ext) { return "programa (.\(ext)) não é baixado" }
+        if let mb = maxMB?[f.format.lowercased()], mb > 0, let size = f.sizeBytes,
+           size > Int64(mb) * 1_000_000 {
+            let s = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+            return "\(s), acima do limite de \(mb) MB para \(f.format.uppercased())"
+        }
+        return nil
     }
 
     static let staging = ".baixando"
@@ -58,6 +82,8 @@ public struct DownloadReport: Sendable, Equatable {
     public var bytes: Int64 = 0
     public var failures: [String] = []
     public var cancelled = false
+    /// Fora por filtro (programa, acima do limite do formato) — nao e falha.
+    public var skipped: [String] = []
 }
 
 public enum DownloadError: Error, LocalizedError, Equatable {
@@ -69,7 +95,7 @@ public enum DownloadError: Error, LocalizedError, Equatable {
             let f = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
             return "Espaço insuficiente: faltam \(f(n)), há \(f(a)) livres."
         case .noSession:
-            return "Links do Humble expirados e nenhuma sessão do Humble disponível — entre no humblebundle.com no Safari ou cole o cookie em Ajustes."
+            return "Links do Humble expirados e nenhuma sessão do Humble disponível — entre na sua conta em Ajustes → Conta Humble."
         }
     }
 }
@@ -113,6 +139,30 @@ extension LibraryDatabase {
 
     /// Antes de baixar: arquivos no total, ja em disco, e bytes que faltam
     /// (sem contar de novo o mesmo arquivo em dois bundles).
+    /// Plano com os filtros da janela: programas e arquivos acima do limite
+    /// do formato saem, com o motivo ("titulo (FMT): motivo"). Arquivo ja
+    /// no disco fica no plano (conta como "ja na pasta").
+    public func downloadPlan(_ s: DownloadSettings) throws -> (files: [PlannedFile], skipped: [String]) {
+        var files: [PlannedFile] = [], skipped: [String] = []
+        for f in try downloadPlan(formats: s.formats, items: s.onlyItems) {
+            if !Self.onDisk(f.localPath), let why = s.skipReason(f) {
+                skipped.append("\(f.title) (\(f.format.uppercased())): \(why)")
+            } else {
+                files.append(f)
+            }
+        }
+        return (files, skipped)
+    }
+
+    public func downloadSummary(_ s: DownloadSettings) throws
+        -> (files: Int, have: Int, bytesMissing: Int64, skipped: [String]) {
+        let (plan, skipped) = try downloadPlan(s)
+        let have = plan.filter { Self.onDisk($0.localPath) }
+        let md5s = Set(have.compactMap { $0.md5?.lowercased() })
+        let missing = plan.filter { !Self.onDisk($0.localPath) }
+        return (plan.count, have.count, Self.uniqueBytes(missing, have: md5s), skipped)
+    }
+
     public func downloadSummary(formats: Set<String>, items: Set<Int64>? = nil) throws
         -> (files: Int, have: Int, bytesMissing: Int64) {
         let plan = try downloadPlan(formats: formats, items: items)
@@ -171,7 +221,7 @@ extension LibraryDatabase {
             try fm.removeItem(at: staging.appendingPathComponent(name))
         }
 
-        let plan = try downloadPlan(formats: settings.formats, items: settings.onlyItems)
+        let (plan, skipped) = try downloadPlan(settings)
         let missing = plan.filter { !Self.onDisk($0.localPath) }
         // md5 → arquivo ja em disco (de qualquer formato/bundle)
         // guarda QUEM tem o arquivo (id do download), nao o caminho: o caminho
@@ -189,6 +239,8 @@ extension LibraryDatabase {
         }
 
         var r = DownloadReport()
+        r.skipped = skipped
+        if !skipped.isEmpty { Log.write("download", "\(skipped.count) fora pelos filtros (programas/limite de tamanho)") }
         r.alreadyHad = plan.count - missing.count
         let refreshOrder = refresh ?? Self.humbleRefresh(self)
 
@@ -253,6 +305,9 @@ extension LibraryDatabase {
                             try FileManager.default.setAttributes([.posixPermissions: 0o644],
                                                                   ofItemAtPath: dest.path)
                             try setDownloaded(f.downloadId, dest.path)
+                            if let s = part.serverMD5 {
+                                try rememberServerMD5(f.downloadId, s.md5, size: s.size)
+                            }
                             if let m = f.md5?.lowercased() { byMD5[m] = f.downloadId }
                             r.downloaded += 1
                             r.bytes += f.sizeBytes ?? 0
@@ -317,6 +372,77 @@ extension LibraryDatabase {
         return r
     }
 
+    /// Um por arquivo em disco: caminho, md5 do Humble, link.
+    func linkedWithMD5() throws -> [(Int64, String, String?)] {
+        try db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT id, local_path, url FROM downloads
+                WHERE local_path IS NOT NULL AND md5 IS NOT NULL GROUP BY local_path
+                """).map { ($0["id"], $0["local_path"], $0["url"]) }
+        }
+    }
+
+    /// md5 real do arquivo, provado pelo ETag — fica ao lado do do Humble,
+    /// neste download e nas copias (mesmo md5 do Humble em outro bundle).
+    func rememberServerMD5(_ downloadId: Int64, _ md5: String, size: Int64) throws {
+        try db.write { try $0.execute(sql: """
+            INSERT OR IGNORE INTO download_md5s(download_id, md5, source, size_bytes)
+            SELECT c.id, ?, 'servidor', ? FROM downloads d JOIN downloads c ON c.md5 = d.md5
+            WHERE d.id = ?
+            """, arguments: [md5.lowercased(), size, downloadId]) }
+    }
+
+    /// Todos os md5 ja vistos deste download (Humble + servidor).
+    func knownMD5s(_ downloadId: Int64) throws -> Set<String> {
+        try db.read { Set(try String.fetchAll($0, sql: "SELECT md5 FROM download_md5s WHERE download_id=?",
+                                              arguments: [downloadId])) }
+    }
+
+    func unlinkPath(_ path: String) throws {
+        try db.write { try $0.execute(sql: "UPDATE downloads SET local_path=NULL WHERE local_path=?",
+                                      arguments: [path]) }
+    }
+
+    /// Reconfere os arquivos em disco cujo md5 difere do Humble: fica so o
+    /// que reproduz o ETag do servidor; o resto vai pra `<raiz>/.nao-verificados/`
+    /// e volta pra fila (local_path NULL). Sem ETag (rede/link vencido) so
+    /// conta — com `strict`, tambem vai pra quarentena (nao provado = fora;
+    /// o proximo download renova o link e confere). `etagOf` injetavel
+    /// (testes); padrao: HEAD no link.
+    public func quarantineUnverified(
+        root: String,
+        strict: Bool = false,
+        etagOf: @escaping @Sendable (URL) async -> String? = { url in
+            var req = URLRequest(url: url); req.httpMethod = "HEAD"
+            let resp = try? await URLSession.shared.data(for: req).1 as? HTTPURLResponse
+            return resp?.statusCode == 200 ? resp?.value(forHTTPHeaderField: "ETag") : nil
+        }
+    ) async throws -> (verified: Int, quarantined: [String], unchecked: [String]) {
+        let quarantine = URL(fileURLWithPath: root).appendingPathComponent(".nao-verificados")
+        var verified = 0, quarantined: [String] = [], unchecked: [String] = []
+        for (id, path, link) in try linkedWithMD5() {
+            let file = URL(fileURLWithPath: path)
+            // md5 ja conhecido (do Humble ou ja provado pelo servidor): ok
+            guard Self.onDisk(path), let got = Self.md5Hex(of: file),
+                  !(try knownMD5s(id)).contains(got) else { continue }
+            var etag: String?
+            if let link, let url = URL(string: link) { etag = await etagOf(url) }
+            if etag == nil, !strict { unchecked.append(path); continue }
+            if let etag, Self.etagMatches(etag, file: file) {
+                let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int64
+                try rememberServerMD5(id, got, size: size ?? 0)
+                verified += 1; continue
+            }
+            try FileManager.default.createDirectory(at: quarantine, withIntermediateDirectories: true)
+            let dest = Self.freeName(in: quarantine, file.lastPathComponent)
+            try FileManager.default.moveItem(at: file, to: dest)
+            try unlinkPath(path)
+            quarantined.append(path)
+            Log.write("download", "nao verificado, movido pra quarentena: \(path) (ETag \(etag ?? "indisponível"))")
+        }
+        return (verified, quarantined, unchecked)
+    }
+
     /// Renova um pedido; erro vale so pra ele. `true` = sem sessao do
     /// Humble (nao adianta tentar os outros pedidos).
     static func renew(_ key: String, with refresh: OrderRefresh) async -> Bool {
@@ -333,7 +459,8 @@ extension LibraryDatabase {
     static let parallelDownloads = 3
 
     enum FetchOutcome: Sendable {
-        case ok((file: URL, url: URL))
+        /// serverMD5: md5 real do arquivo quando difere do Humble (provado pelo ETag)
+        case ok((file: URL, url: URL, serverMD5: (md5: String, size: Int64)?))
         /// 403/404/410: link vencido sem `exp` legivel — renova e tenta de novo
         case expired
         case cancelled
@@ -349,11 +476,21 @@ extension LibraryDatabase {
         // so https: um CSV com url=file:///… copiaria arquivo local pra
         // pasta de livros como se fosse download
         guard url.scheme?.lowercased() == "https" else { return .failed("link não é https") }
-        let tmp: URL, resp: URLResponse
-        do { (tmp, resp) = try await fetch(url) }
-        catch is CancellationError { return .cancelled }
-        catch let e as URLError where e.code == .cancelled { return .cancelled }
-        catch { return .failed(error.localizedDescription) }
+        var fetched: (URL, URLResponse)?
+        // conexao caiu/tempo esgotado no meio da fila: tenta de novo (3x)
+        // em vez de deixar o livro de fora ate a proxima rodada
+        for attempt in 1...3 where fetched == nil {
+            do { fetched = try await fetch(url) }
+            catch is CancellationError { return .cancelled }
+            catch let e as URLError where e.code == .cancelled { return .cancelled }
+            catch let e as URLError where attempt < 3 && [.networkConnectionLost, .timedOut,
+                                                          .notConnectedToInternet].contains(e.code) {
+                try? await Task.sleep(for: .seconds(2 * attempt))
+            }
+            catch { return .failed(error.localizedDescription) }
+        }
+        guard let fetched else { return .failed("sem resposta") }
+        let (tmp, resp) = fetched
         guard let code = (resp as? HTTPURLResponse)?.statusCode else {
             try? fm.removeItem(at: tmp)
             return .failed("resposta sem HTTP")
@@ -371,10 +508,23 @@ extension LibraryDatabase {
             try? fm.removeItem(at: tmp)
             return .failed(error.localizedDescription)
         }
+        var serverMD5: (md5: String, size: Int64)?
         if let want = f.md5?.lowercased() {
-            if LibraryDatabase.md5Hex(of: part) != want {
-                try? fm.removeItem(at: part)
-                return .failed("md5 não confere (arquivo corrompido)")
+            let got = LibraryDatabase.md5Hex(of: part)
+            // editora atualizou o arquivo e o Humble ainda informa o md5
+            // antigo: o ETag do CDN (md5 do objeto, sem "-N" de multipart)
+            // e o md5 do arquivo servido — bater com ele = baixou inteiro
+            let etag = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
+            if got != want {
+                let size = ((try? fm.attributesOfItem(atPath: part.path))?[.size] as? NSNumber)?.int64Value ?? 0
+                guard let got, let etag, LibraryDatabase.etagMatches(etag, file: part) else {
+                    try? fm.removeItem(at: part)
+                    return .failed("md5 não confere: veio \(got ?? "?") (\(size) bytes), "
+                                   + "Humble diz \(want) (\(f.sizeBytes ?? 0) bytes), servidor diz \(etag ?? "nada")")
+                }
+                Log.write("download", "\(f.title) (\(f.format)): md5 do Humble desatualizado, "
+                          + "conferido pelo ETag do servidor \(etag) (\(size) bytes)")
+                serverMD5 = (got, size)
             }
         } else {
             // sem md5 do Humble: ao menos o tamanho e "nao e pagina HTML"
@@ -390,10 +540,11 @@ extension LibraryDatabase {
                 return .failed("o servidor devolveu uma página, não o arquivo")
             }
         }
-        return .ok((part, url))
+        return .ok((part, url, serverMD5))
     }
 
     // MARK: - auxiliares
+
 
     static func onDisk(_ path: String?) -> Bool {
         path.map { FileManager.default.fileExists(atPath: $0) } ?? false
