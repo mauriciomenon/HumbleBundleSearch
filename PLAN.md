@@ -121,7 +121,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
   direita; ordenação persistente (autor/ano/etc.); separador marcante;
   lista monocromática no accent; fonte ±2 passos via `dynamicTypeSize`;
   colunas persistidas + reset; `…` nos cards (editar/capa/vincular);
-  pastas globais de arquivos (máx 3); log circular (flock); stats
+  pastas com livros (sem limite); log circular (flock); stats
   com contagem nos rótulos e hover isolado por gráfico
 - [x] **C15** — Baixar livros (janela própria, md5, organizar/desfazer),
   pesquisa direta e avançada (AND/OR/NAND/NOR/NOT, uma operação por ligação)
@@ -142,6 +142,12 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 
 ## Releases
 
+- **não lançado (master)** — leitor interno (PDFKit + foliate-js), download
+  conferido por ETag do CDN com histórico de md5 (schema v19), filtros de
+  download, login do Humble pelo site, Ajustes em abas, cópias apagáveis,
+  dados e capa do próprio arquivo como 1ª fonte, histórico de busca, tema
+  em todas as janelas. 169 testes.
+
 - **v1.3.0** — refinamento entre fontes e corroboração por ISBN, guarda que
   desfaz só o dano, Baixar livros + organizar, pesquisa direta/avançada,
   "Origem dos dados", Registro de atividade (log em Application Support),
@@ -157,7 +163,8 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 
 Pendente externo: sem chave do Google Books não há sinopse para ~305
 livros (Packt em sua maioria): o acesso anônimo está desativado e nenhuma
-outra fonte testada traz a sinopse. Colar a chave em Ajustes (⌘,) e rodar
+outra fonte testada traz a sinopse (o arquivo local cobre parte: 321
+sinopses vieram do EPUB). Ajustes → Metadados → Testar e salvar, e rodar
 `--enrich`. Captcha da Amazon: sem contorno; só ritmo lento, teto por
 execução e pausa de 6 h do host.
 

@@ -68,6 +68,15 @@ enum Snapshot {
 
         if let s = model.stats {
             save(StatsContent(stats: s).padding().frame(width: 560), "\(dir)/stats.png")
+            // rodape da sidebar: conferir que tudo sai no MESMO tamanho
+            save(VStack(alignment: .leading, spacing: 8) {
+                Divider().opacity(0.6)
+                SidebarStatusLine(model: model, onLogin: {})
+                AutomationFooter()
+            }.padding(12).frame(width: 300), "\(dir)/sidebar-footer.png")
+            // formatos dos Ajustes na largura da aba (nada partido no meio)
+            save(DownloadFormatControls(folder: model.booksFolder).padding(12).frame(width: 600),
+                 "\(dir)/download-formats.png")
         }
 
         // mesma lista em dark mode — pega bug de contraste

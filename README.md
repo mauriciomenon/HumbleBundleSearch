@@ -7,8 +7,9 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 
 ## O que faz
 
-- **Importa suas compras do Humble** (export JSON via Safari, ou sync direto
-  pela API com seu cookie) — idempotente, reimportar nunca duplica
+- **Importa suas compras do Humble** (export JSON, ou sync direto pela API
+  depois de entrar na conta pela janela de login do app) — idempotente,
+  reimportar nunca duplica
 - **Outras lojas via CSV** (Amazon, Fanatical, Casa do Código…) — linhas com
   ISBN criam edição de verdade e já deduplicam
 - **Todos os livros × Livros (Obras)**: "Todos" lista cada cópia comprada
@@ -17,12 +18,16 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   separa ou move cópia entre obras
 - **Obras ≠ edições ≠ cópias**: o mesmo livro em 2 bundles ou 2 lojas aparece
   como 1 obra com N cópias; edições BR/US diferentes ficam separadas
-- **Enriquecimento com fallback** (`MetadataSources`): uma cadeia única
-  Google Books → OpenLibrary → Apple Books (sem chave; cobre parte dos
-  ebooks de Packt/O'Reilly/No Starch). **Sinopse precisa da chave do Google
-  Books** (Ajustes ⌘,): o acesso anônimo foi desativado e nenhuma outra
-  fonte traz a sinopse da maioria dos Packt; sem chave o app avisa no
-  rodapé da barra lateral e esses livros ficam pendentes (sem espera
+- **Completar dados** (`MetadataSources`, `LocalMetadata`): primeiro o
+  **próprio arquivo** quando está no disco — o OPF do EPUB (título,
+  autores só com papel de autor, editora, idioma, sinopse, ISBN) e o ISBN
+  impresso nos créditos do PDF, como fonte `arquivo` (peso 1,5 no voto;
+  a data do EPUB é ignorada: costuma ser a da produção do ebook) — e a
+  **capa do arquivo** (1200 px+) vira a escolhida, menos onde a capa foi
+  escolhida à mão. Depois a cadeia Google Books → OpenLibrary → Apple Books.
+  **Sinopse da web precisa da chave do Google Books** (Ajustes → Metadados,
+  com "Testar e salvar" que faz uma busca real): a Books API v1 recusa
+  chamadas sem chave; sem ela esses livros ficam pendentes (sem espera
   falsa: "não achei" só vale se nenhuma fonte falhou e o Google não está
   bloqueado). Fonte fora do ar,
   bloqueada ou sem resultado passa a vez; resultado só vale com título
@@ -75,8 +80,13 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **Baixar livros** (janela própria: botão na barra de ferramentas ou
   Arquivo > Baixar livros…, ⌘⇧D): baixa os formatos escolhidos para
   `~/Downloads/LivrosComprados` (ou outra pasta). Cada arquivo passa pela
-  pasta interna `.baixando/` e só aparece depois do md5 do Humble
-  conferido; link vencido é renovado no Humble; o mesmo arquivo em dois
+  pasta interna `.baixando/` e só aparece conferido: md5 do Humble, ou —
+  quando a editora trocou o arquivo e o Humble ainda informa o md5 antigo —
+  o ETag do CDN reproduzido byte a byte (simples ou multipart). Os dois md5
+  ficam em `download_md5s` (vincular torrent reconhece a versão antiga e a
+  nova). Nunca baixa programas (.exe/.dmg/.pkg…); "Só livros" e limite de
+  MB por formato; falhas copiáveis/exportáveis; queda de conexão é
+  tentada de novo; link vencido é renovado no Humble; o mesmo arquivo em dois
   bundles baixa uma vez; 3 downloads em paralelo; "Só os escolhidos"
   baixa apenas os livros marcados; rodar de novo baixa só o que falta.
   **Organizar**: nome por padrão (`{titulo} - {autor} ({ano})`, tokens de
@@ -88,15 +98,22 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   e **desfazer** (tabela `file_moves`)
 - **"Devo comprar?"**: cole o link de um bundle (ou os títulos) e veja o que
   você já tem, edições que possui, títulos parecidos e assuntos próximos
-- **Arquivos locais**: até 3 pastas globais de busca + vinculação por
+- **Leitor interno**: clicar no chip PDF/EPUB/MOBI abre o livro no painel
+  da direita — PDF no PDFKit; EPUB/MOBI/AZW3/FB2/CBZ no
+  [foliate-js](https://github.com/johnfactotum/foliate-js) (MIT, commit
+  fixo em `Resources/foliate/VERSION`, sem pdf.js) num WKWebView com CSP
+  (script do livro não roda), sem rede e lendo só a pasta do foliate.
+  Letra, páginas/rolagem, colunas, entrelinha e tema, salvos
+- **Arquivos locais**: pastas onde já há livros (quantas quiser) + vinculação por
   livro (menu `…` do card Arquivos) — casamento por tamanho + md5 dos
-  downloads. Serve para torrents já baixados: cadastre a pasta em Ajustes e
+  downloads. Serve para torrents já baixados: cadastre a pasta em Ajustes → Geral e
   "Baixar livros" vincula antes de baixar, então não baixa de novo o que já
   está lá (não há download por `.torrent`)
-- **Ficha do livro**: o card "Edição" mostra sempre todos os campos ("—"
-  quando faltam) e o card "Origem dos dados", logo abaixo de "Compra", lista
-  os 12 campos com valor atual, fonte legível ("OpenLibrary · data não
-  registrada"), data e o que as outras fontes divergentes disseram
+- **Ficha do livro**: Edição, Compra, Arquivos, Sobre, Sumário e, por
+  último, "Origem dos dados": os 12 campos com valor atual, fonte legível e
+  data real ("antes de 11/10/2026" para valor gravado antes do registro por
+  campo; "confirmado em …" quando a mesma fonte repetiu o valor depois) —
+  na mesma linha quando cabe — e o que as outras fontes divergentes disseram
 - **UI**: navegação de bundle abre a ficha no meio e o 1º livro na direita;
   lista monocromática no accent do tema; fonte +/- nos menus `…`;
   proporção das 3 colunas persistida (reset no menu Filtros); status
@@ -105,7 +122,9 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   `~/Library/Application Support/HumbleBundleSearch/atividade.log` (~4 MB),
   filtro, copiar, aba do agente diário; o enriquecimento grava uma linha
   por livro (o que veio, de qual fonte, por que não veio)
-- **Tema** claro/escuro/sistema em Ajustes (⌘,)
+- **Busca** com histórico (↑/↓ no campo, relógio ao lado, até 30)
+- **Ajustes em abas** (⌘,): Geral, Conta Humble, Metadados, Downloads,
+  Leitor, Automação, Cópias. Tema (cor e claro/escuro) vale em todas as janelas
 
 ## Requisitos
 
@@ -135,9 +154,11 @@ swift run HumbleBundleSearch --shot    # PNGs da UI em /tmp/hbs-shots
 3. No app: **Importar…** → escolha o arquivo
 
 **Opção B — sync direto (M2/M3):**
-1. Faça login em humblebundle.com **no Safari** — pronto. O app lê o
-   `_simpleauth_sess` direto do `Cookies.binarycookies`, sem colar nada
-   (fallback: cole o cookie em Ajustes ⌘, se usa outro browser)
+1. Ajustes → Conta Humble → **Entrar no Humble…**: abre o login do próprio
+   site numa janela do app (armazenamento descartável). O app guarda só a
+   sessão `_simpleauth_sess` — e só depois que a API da conta responde 200
+   com ela (o Humble dá esse cookie até a visitante anônimo) — no Keychain.
+   Opcional (Avançado): reaproveitar o login do Safari quando a sessão expirar
 2. Botão **Sincronizar** na toolbar (ou `--sync` no CLI)
 
 **Sync agendado** (M3 completo — diário às 09:00 via launchd, roda
@@ -147,7 +168,7 @@ swift run HumbleBundleSearch --shot    # PNGs da UI em /tmp/hbs-shots
 ./Scripts/install_sync_agent.sh    # log em ~/Library/Logs/HumbleBundleSearch-sync.log
 ```
 
-Ou o interruptor em Ajustes. "Ligado" lá e no rodapé "Automático" quer dizer
+Ou o interruptor em Ajustes → Automação. "Ligado" lá e no rodapé "Ações automáticas" quer dizer
 carregado no launchd (`launchctl print`), não só o plist existir: serviço
 desativado (Itens de Login do macOS) aparece desligado; ligar de novo o
 reativa (`launchctl enable`).
@@ -189,9 +210,15 @@ Sources/
     Log.swift              # log circular ~4 MB (flock, corte por linha)
     CoverStore.swift       # capas persistentes + versoes por edicao
     BookCoverExtractor.swift # capa embutida de EPUB/CBZ/PDF
-    LocalFiles.swift       # pastas de busca (máx 3) + link por md5
-  HumbleBundleSearch/   # SwiftUI (views, model, tema)
-Tests/LibraryCoreTests/ # 158 testes (unidade, DBs in-memory/tmp)
+    LocalFiles.swift       # pastas com livros + link por md5 (as 2 versões)
+    LocalMetadata.swift    # metadados do próprio arquivo (OPF, ISBN do PDF)
+    Backups.swift          # cópias: listar, apagar, rotação
+    GoogleBooksKey.swift   # teste real da chave do Google
+    ReaderPaths.swift      # o que o leitor pode ler (sem sair da pasta)
+    SearchHistory.swift    # histórico de buscas
+  HumbleBundleSearch/   # SwiftUI (views, model, tema, leitor, login)
+    Resources/foliate/  # foliate-js (leitor de EPUB/MOBI) + hbs-reader
+Tests/LibraryCoreTests/ # 169 testes (unidade, DBs in-memory/tmp)
 Scripts/smoke.sh        # smoke da UI na janela real, numa cópia do banco
 ```
 
@@ -219,8 +246,9 @@ em `purchases.remote_payload`; o sync é incremental (pedido já baixado há
 reprocessar com regra nova não volta à rede.
 
 **Durabilidade** — WAL com `synchronous=FULL` (fsync por commit). Cópia
-diária em `backups/` (7 guardadas) ao abrir o app e antes de cada
-enriquecimento; Ajustes → Cópias de segurança restaura (espera um
+diária em `backups/` (7 + a primeira de cada mês) ao abrir o app e antes de cada
+enriquecimento; Ajustes → Cópias lista todas (tipo, data, tamanho), restaura
+e apaga; as de antes de migração/restauração ficam nas 3 mais recentes (restaurar espera um
 enriquecimento em andamento; cópia de esquema antigo é migrada). Todo
 enriquecimento que perder ou trocar dado bom (ISBN-13/10, autor, sinopse,
 edição, itens) é **desfeito sozinho** — só o que ELE gravou: triggers TEMP
@@ -249,7 +277,7 @@ sem perder a anterior. "Do arquivo…" extrai a capa embutida de EPUB/CBZ
 
 ## Privacidade
 
-Tudo local. O cookie de sessão é lido do arquivo de cookies do Safari
-(ou guardado no Keychain se colado à mão) — nunca no repo.
+Tudo local. A sessão do Humble vem do login na janela do app e fica no
+Keychain (ler o Safari é opcional, desligável) — nunca no repo.
 `humble-export.json` e `*.sqlite` estão no `.gitignore` — nenhum dado
 real é versionado.

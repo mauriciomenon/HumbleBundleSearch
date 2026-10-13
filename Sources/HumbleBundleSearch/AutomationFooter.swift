@@ -23,33 +23,48 @@ struct SidebarStatusLine: View {
                         model.pendingOnly = true
                     } label: {
                         Text("\(model.pendingCount) livros com dados incompletos")
+                            .font(uiStyle(.caption))
                             .foregroundStyle(Palette.accent)
                     }
                     .buttonStyle(.plain)
                     .help("Livros sem sinopse, autor, editora ou capa — clique para listar só eles")
-                    if !model.lastSync.isEmpty { Text("·").foregroundStyle(.secondary) }
+                    if !model.lastSync.isEmpty { Text("·").font(uiStyle(.caption)).foregroundStyle(.secondary) }
                 }
                 if !model.lastSync.isEmpty {
-                    Menu {
-                        ForEach(model.syncRuns) { r in
-                            Text("\(r.source) — \(String(r.finishedAt?.prefix(16) ?? "")) · \(r.purchasesSeen) compras")
-                        }
-                    } label: {
+                    // botao de texto (nao Menu): o Menu nativo ignora a fonte
+                    // e desenhava no tamanho do sistema, maior que o resto
+                    Button { showRuns = true } label: {
                         Text("Atualizado \(Self.short(model.lastSync))")
+                            .font(uiStyle(.caption))
                             .foregroundStyle(model.syncStale ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(.secondary))
                     }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .buttonStyle(.plain)
                     .help(model.syncStale ? "A sincronização diária não roda há dias" : "Histórico de sincronizações")
+                    .popover(isPresented: $showRuns) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(model.syncRuns) { r in
+                                Text("\(r.source) — \(String(r.finishedAt?.prefix(16) ?? "")) · \(r.purchasesSeen) compras")
+                                    .font(uiStyle(.caption))
+                            }
+                        }
+                        .padding(10)
+                    }
                 }
             }
             if model.sessionExpired {
                 HStack(spacing: 4) {
                     Text("Sessão do Humble expirada ·").foregroundStyle(Palette.accent)
-                    Button("Entrar…", action: onLogin).buttonStyle(.link)
+                    Button(action: onLogin) {
+                        Text("Entrar…").font(uiStyle(.caption)).underline().foregroundStyle(Palette.accent)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
+        .font(uiStyle(.caption))
     }
+
+    @State private var showRuns = false
 }
 
 /// O que o app faz sozinho, sempre a vista (automacao escondida e
@@ -61,10 +76,12 @@ struct AutomationFooter: View {
     var body: some View {
         SettingsLink {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Ações automáticas").fontWeight(.semibold).foregroundStyle(.secondary)
+                Text("Ações automáticas").font(uiStyle(.caption, weight: .semibold)).foregroundStyle(.secondary)
                 Label("Sincronizar compras e completar dados faltantes", systemImage: "clock.arrow.circlepath")
+                    .font(uiStyle(.caption))
                     .foregroundStyle(agentOn ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 Text(agentOn ? "Diário · 1× · 09:00" : "Desligado")
+                    .font(uiStyle(.caption))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 22)
             }
