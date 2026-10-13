@@ -11,8 +11,8 @@ struct AboutView: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable().frame(width: 72, height: 72)
             Text("HumbleBundleSearch").font(uiStyle(.title2, weight: .bold))
-            Text("Versão \(info["CFBundleShortVersionString"] as? String ?? "?")"
-                 + " (build \(info["CFBundleVersion"] as? String ?? "?"))")
+            // so a versao: o numero de build interno nao diz nada a quem usa
+            Text("Versão \(info["CFBundleShortVersionString"] as? String ?? "?")")
                 .font(uiStyle(.body))
             Text("commit \(info["GitCommit"] as? String ?? "?")"
                  + " · compilado \(info["BuildTimestamp"] as? String ?? "?")")

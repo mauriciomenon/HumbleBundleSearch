@@ -142,6 +142,8 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 
 ## Releases
 
+- **v1.4.1** — a versão aparece com um número só ("Versão 1.4.1"), sem
+  número de build (o `version.env` passou a ter só `MARKETING_VERSION`).
 - **v1.4.0** — leitor interno (PDFKit + foliate-js) aberto pelos chips de
   formato; download conferido pelo ETag do CDN quando o md5 do Humble está
   desatualizado, com histórico de md5 (schema v19), quarentena do não

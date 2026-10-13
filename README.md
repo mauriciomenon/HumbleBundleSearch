@@ -3,7 +3,7 @@
 App macOS nativo (SwiftUI + SQLite) para pesquisar e gerenciar sua biblioteca
 de ebooks comprados no Humble Bundle — e outras lojas.
 
-**Versão atual: v1.4.0** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
+**Versão atual: v1.4.1** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
 
 ## O que faz
 
