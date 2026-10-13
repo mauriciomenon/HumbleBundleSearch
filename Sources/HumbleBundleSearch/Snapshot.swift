@@ -77,6 +77,22 @@ enum Snapshot {
             // formatos dos Ajustes na largura da aba (nada partido no meio)
             save(DownloadFormatControls(folder: model.booksFolder).padding(12).frame(width: 600),
                  "\(dir)/download-formats.png")
+            // janela de download: situacao com numeros reais + resultado
+            // de exemplo com falhas, e as opcoes
+            await model.booksFolder.refresh(db)
+            var rep = DownloadReport()
+            rep.downloaded = 12; rep.bytes = 312_000_000; rep.linked = 2; rep.alreadyHad = 1865
+            rep.failures = ["Learning Git (pdf): HTTP 500", "Linux Pocket Guide (epub): sem link"]
+            model.booksFolder.report = rep
+            save(VStack(spacing: 16) {
+                SectionCard(title: "Situação", icon: "arrow.down.circle") {
+                    DownloadStatusSection(model: model, folder: model.booksFolder)
+                }
+                SectionCard(title: "O que baixar", icon: "slider.horizontal.3") {
+                    DownloadOptionsSection(model: model, folder: model.booksFolder)
+                }
+            }.padding().frame(width: 940), "\(dir)/download-window.png")
+            model.booksFolder.report = nil
         }
 
         // mesma lista em dark mode — pega bug de contraste

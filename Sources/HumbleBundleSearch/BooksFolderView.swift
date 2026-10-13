@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 import LibraryCore
 
-/// "Baixar livros": baixa os arquivos pra uma pasta (padrao
-/// ~/Downloads/LivrosComprados) e organiza: nome por padrao com os
-/// metadados, pasta por editora, editoras que mantem o nome; com previa
-/// antes de mexer e desfazer depois.
+/// "Baixar livros", de cima para baixo: SITUACAO (numeros grandes + o
+/// botao principal, que vira progresso/cancelar durante o download, e o
+/// resultado com as falhas), O QUE BAIXAR (pasta, livros, formatos,
+/// limites) e ORGANIZAR A PASTA (opcional). Rodape: so Fechar.
 struct BooksFolderView: View {
     let model: LibraryModel
     @Bindable var folder: BooksFolderModel
@@ -17,8 +17,11 @@ struct BooksFolderView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    SectionCard(title: "Baixar livros", icon: "arrow.down.circle") {
-                        DownloadSection(model: model, folder: folder)
+                    SectionCard(title: "Situação", icon: "arrow.down.circle") {
+                        DownloadStatusSection(model: model, folder: folder)
+                    }
+                    SectionCard(title: "O que baixar", icon: "slider.horizontal.3") {
+                        DownloadOptionsSection(model: model, folder: folder)
                     }
                     SectionCard(title: "Organizar a pasta", icon: "folder.badge.gearshape") {
                         Toggle("Ativado", isOn: $organizeEnabled)
@@ -39,11 +42,9 @@ struct BooksFolderView: View {
             Divider()
             HStack {
                 Spacer()
-                if folder.running {
-                    Button("Cancelar download", role: .cancel) { folder.stop() }
-                }
                 Button("Fechar") { dismissWindow(id: "books") }
                     .keyboardShortcut(.cancelAction)
+                    .help("O download continua com a janela fechada")
             }
             .padding(10)
         }
@@ -55,120 +56,142 @@ private func bytes(_ n: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
 }
 
-private struct DownloadSection: View {
-    let model: LibraryModel
-    @Bindable var folder: BooksFolderModel
-    @State private var choosing = false
+/// Numero grande + rotulo — os tres da situacao.
+private struct StatTile: View {
+    let value: String
+    let label: String
+    var detail: String? = nil
+    var highlight = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Pasta:").foregroundStyle(.secondary)
-                Text(folder.settings.root).textSelection(.enabled).lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                Button("Escolher…", action: choose)
-                Button("Padrão") { folder.settings.root = DownloadSettings.defaultRoot }
-                    .disabled(folder.settings.root == DownloadSettings.defaultRoot)
-                Button("Mostrar no Finder") {
-                    NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.settings.root)
-                }
-                .disabled(!FileManager.default.fileExists(atPath: folder.settings.root))
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(rounded(.title, weight: .bold)).monospacedDigit()
+                .foregroundStyle(highlight ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(.primary))
+            Text(label).font(uiStyle(.callout)).foregroundStyle(.secondary)
+            if let detail {
+                Text(detail).font(uiStyle(.caption)).foregroundStyle(.secondary)
             }
-            .disabled(folder.running)
+        }
+        .frame(minWidth: 120, alignment: .leading)
+    }
+}
 
-            DownloadFormatControls(folder: folder)
+/// Situacao: quanto ja esta na pasta, quanto falta, o que os filtros
+/// tiram; o botao principal (ou o progresso + Cancelar); o resultado.
+struct DownloadStatusSection: View {
+    let model: LibraryModel
+    @Bindable var folder: BooksFolderModel
 
-            HStack(spacing: 10) {
-                Text("Livros:").foregroundStyle(.secondary)
-                Picker("", selection: Binding(
-                    get: { folder.settings.onlyItems != nil },
-                    set: { only in
-                        folder.settings.onlyItems = only ? (folder.settings.onlyItems ?? []) : nil
-                        if only { choosing = true }
-                    })) {
-                    Text("Todos").tag(false)
-                    Text("Só os escolhidos").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                if folder.settings.onlyItems != nil {
-                    Button("Escolher…") { choosing = true }
-                }
-            }
-            .disabled(folder.running)
-            .sheet(isPresented: $choosing) {
-                BookChooser(db: model.db, chosen: Binding(
-                    get: { folder.settings.onlyItems ?? [] },
-                    set: { folder.settings.onlyItems = $0 }))
-            }
-
-
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
             if let s = folder.summary {
-                Text("\(s.files) arquivos · \(s.have) já na pasta · "
-                     + (s.files == s.have ? "nada a baixar" : "faltam \(bytes(s.bytesMissing))")
-                     + (s.skipped.isEmpty ? "" : " · \(s.skipped.count) fora pelos filtros"))
-                    .font(uiStyle(.callout))
+                let missing = s.files - s.have
+                HStack(alignment: .top, spacing: 24) {
+                    StatTile(value: s.have.formatted(), label: "na pasta",
+                             detail: "de \(s.files.formatted()) arquivos")
+                    StatTile(value: missing.formatted(), label: "faltam",
+                             detail: missing > 0 ? bytes(s.bytesMissing) : "nada a baixar",
+                             highlight: missing > 0)
+                    StatTile(value: s.skipped.count.formatted(), label: "fora pelos filtros",
+                             detail: s.skipped.isEmpty ? nil : "programas ou acima do limite")
+                    Spacer(minLength: 12)
+                    if !folder.running {
+                        Button { folder.start(model.db) } label: {
+                            Label(missing > 0 ? "Baixar o que falta" : "Nada a baixar",
+                                  systemImage: "arrow.down.circle.fill")
+                                .padding(.horizontal, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(folder.settings.formats.isEmpty || missing == 0)
+                    }
+                }
                 if !s.skipped.isEmpty {
-                    DisclosureGroup("Fora pelos filtros (\(s.skipped.count))") {
+                    DisclosureGroup("Ver o que ficou fora pelos filtros (\(s.skipped.count))") {
                         Text(s.skipped.joined(separator: "\n"))
                             .font(uiStyle(.caption)).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .font(uiStyle(.callout))
                 }
+            } else {
+                ProgressView().controlSize(.small)
             }
 
-            HStack {
-                if folder.running {
-                    Button("Parar", role: .cancel) { folder.stop() }
-                } else {
-                    Button {
-                        folder.start(model.db)
-                    } label: { Label("Baixar o que falta", systemImage: "arrow.down.circle.fill") }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(folder.settings.formats.isEmpty
-                              || (folder.summary.map { $0.files == $0.have } ?? false))
-                }
-            }
-
-            if let p = folder.progress, p.total > 0 {
-                ProgressView(value: Double(p.done), total: Double(p.total)) {
-                    Text(p.current).lineLimit(1).truncationMode(.middle)
-                } currentValueLabel: {
-                    Text("\(p.done) de \(p.total) · \(bytes(p.bytesDone)) de \(bytes(p.bytesTotal))")
+            if folder.running {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let p = folder.progress, p.total > 0 {
+                        ProgressView(value: Double(p.done), total: Double(p.total))
+                        HStack {
+                            Text(p.current.isEmpty ? "Preparando…" : p.current)
+                                .lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Text("\(p.done) de \(p.total) · \(bytes(p.bytesDone)) de \(bytes(p.bytesTotal))")
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        .font(uiStyle(.callout))
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                        Text("Preparando (renovando links, conferindo a pasta)…")
+                            .font(uiStyle(.callout)).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Cancelar download", role: .cancel) { folder.stop() }
+                    }
                 }
             }
 
             if let e = folder.error {
-                Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(Palette.accent)
+                Label(e, systemImage: "exclamationmark.triangle")
+                    .font(uiStyle(.callout)).foregroundStyle(Palette.accent)
             }
-            if let r = folder.report {
-                Text((r.cancelled ? "Parado. " : "Pronto. ")
-                     + "\(r.downloaded) baixados (\(bytes(r.bytes))), "
-                     + (r.linked == 1 ? "1 cópia vinculada" : "\(r.linked) cópias vinculadas")
-                     + ", \(r.alreadyHad) já estavam na pasta"
-                     + (r.failures.isEmpty ? "." : ", \(r.failures.count) falharam."))
-                    .font(uiStyle(.callout))
-                if !r.failures.isEmpty {
-                    DisclosureGroup("Falhas (\(r.failures.count))") {
-                        let text = r.failures.joined(separator: "\n")
-                        HStack {
-                            Button("Copiar") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(text, forType: .string)
-                            }
-                            Button("Exportar…") { export(text) }
-                            Spacer()
-                        }
-                        ScrollView {
-                            Text(text).font(uiStyle(.caption)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 240)
-                    }
-                }
-            }
-            Text("Cada arquivo passa pela pasta interna .baixando e só aparece na pasta depois de conferido (md5 do Humble). Rodar de novo baixa só o que falta.")
+            if let r = folder.report { ResultView(r: r, folder: folder) }
+
+            Text("Cada arquivo passa pela pasta interna .baixando e só entra na pasta conferido (md5 do Humble ou do servidor). Rodar de novo baixa só o que falta.")
                 .font(uiStyle(.caption)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Resultado da ultima rodada; falhas com Copiar/Exportar.
+private struct ResultView: View {
+    let r: DownloadReport
+    let folder: BooksFolderModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text((r.cancelled ? "Parado: " : "Concluído: ")
+                     + "\(r.downloaded) baixados (\(bytes(r.bytes))) · "
+                     + (r.linked == 1 ? "1 cópia vinculada" : "\(r.linked) cópias vinculadas")
+                     + " · \(r.alreadyHad) já estavam na pasta"
+                     + (r.failures.isEmpty ? "" : " · \(r.failures.count) falharam"))
+            } icon: {
+                Image(systemName: r.failures.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .foregroundStyle(Palette.accent)
+            }
+            .font(uiStyle(.callout))
+            if !r.failures.isEmpty {
+                let text = r.failures.joined(separator: "\n")
+                HStack {
+                    Text("Falhas (\(r.failures.count))").font(uiStyle(.callout, weight: .semibold))
+                    Spacer()
+                    Button("Copiar") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                    Button("Exportar…") { export(text) }
+                }
+                ScrollView {
+                    Text(text).font(uiStyle(.caption)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 200)
+                .padding(8)
+                .background(Color(.textBackgroundColor), in: .rect(cornerRadius: 8))
+            }
         }
     }
 
@@ -179,6 +202,61 @@ private struct DownloadSection: View {
         guard p.runModal() == .OK, let url = p.url else { return }
         do { try text.write(to: url, atomically: true, encoding: .utf8) }
         catch { folder.error = "Não foi possível exportar: \(error.localizedDescription)" }
+    }
+}
+
+/// O que baixar: pasta, livros (todos/escolhidos), formatos e limites.
+struct DownloadOptionsSection: View {
+    let model: LibraryModel
+    @Bindable var folder: BooksFolderModel
+    @State private var choosing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Pasta").font(uiStyle(.callout, weight: .semibold))
+                HStack {
+                    Image(systemName: "folder").foregroundStyle(Palette.accent)
+                    Text(folder.settings.root).textSelection(.enabled).lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Escolher…", action: choose)
+                    Button("Padrão") { folder.settings.root = DownloadSettings.defaultRoot }
+                        .disabled(folder.settings.root == DownloadSettings.defaultRoot)
+                    Button("Mostrar no Finder") {
+                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.settings.root)
+                    }
+                    .disabled(!FileManager.default.fileExists(atPath: folder.settings.root))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Livros").font(uiStyle(.callout, weight: .semibold))
+                HStack(spacing: 10) {
+                    Picker("", selection: Binding(
+                        get: { folder.settings.onlyItems != nil },
+                        set: { only in
+                            folder.settings.onlyItems = only ? (folder.settings.onlyItems ?? []) : nil
+                            if only { choosing = true }
+                        })) {
+                        Text("Todos").tag(false)
+                        Text("Só os escolhidos").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    if let only = folder.settings.onlyItems {
+                        Button("Escolher… (\(only.count))") { choosing = true }
+                    }
+                }
+            }
+            .sheet(isPresented: $choosing) {
+                BookChooser(db: model.db, chosen: Binding(
+                    get: { folder.settings.onlyItems ?? [] },
+                    set: { folder.settings.onlyItems = $0 }))
+            }
+
+            DownloadFormatControls(folder: folder)
+        }
+        .disabled(folder.running)
     }
 
     private func choose() {

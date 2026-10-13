@@ -84,6 +84,8 @@ public struct DownloadReport: Sendable, Equatable {
     public var cancelled = false
     /// Fora por filtro (programa, acima do limite do formato) — nao e falha.
     public var skipped: [String] = []
+
+    public init() {}
 }
 
 public enum DownloadError: Error, LocalizedError, Equatable {
