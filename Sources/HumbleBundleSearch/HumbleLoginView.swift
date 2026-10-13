@@ -82,7 +82,7 @@ private struct HumbleLoginWeb: NSViewRepresentable {
             guard !delivered else { return }
             let cookies = await store.allCookies()
             guard let c = cookies.first(where: {
-                $0.name == "_simpleauth_sess" && $0.domain.hasSuffix("humblebundle.com") && !$0.value.isEmpty
+                $0.name == "_simpleauth_sess" && SessionStore.isHumbleDomain($0.domain) && !$0.value.isEmpty
             }), !tested.contains(c.value) else { return }
             tested.insert(c.value)
             if await HumbleSession.isLoggedIn(c.value), !delivered {

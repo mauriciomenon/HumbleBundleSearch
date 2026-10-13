@@ -493,7 +493,7 @@ struct HealthCard: View {
                 }
                 if let last = EnrichJob.lastResult() {
                     Divider()
-                    Text("Último enriquecimento — "
+                    Text("Última busca de dados — "
                          + Date(timeIntervalSince1970: last.updated)
                             .formatted(date: .abbreviated, time: .shortened))
                         .font(uiStyle(.caption, weight: .semibold))

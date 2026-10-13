@@ -46,7 +46,7 @@ struct ActiveFiltersBar: View {
                        + (model.pendingCount > 0 ? " (\(model.pendingCount))" : ""),
                        isOn: $model.pendingOnly)
                 if model.pendingCount > 0 {
-                    Button("Enriquecer pendentes (\(model.pendingCount))…") {
+                    Button("Completar dados dos pendentes (\(model.pendingCount))…") {
                         model.enrichPending()
                     }
                     .disabled(model.isBusy)

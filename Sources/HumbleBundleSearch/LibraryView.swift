@@ -325,7 +325,7 @@ struct LibraryView: View {
             }
             ToolbarItem {
                 Button { model.enrich() } label: {
-                    Label("Enriquecer", systemImage: "wand.and.stars")
+                    Label("Completar dados", systemImage: "wand.and.stars")
                 }
                 // enrichBusy inclui o processo separado — isBusy sozinho
                 // deixava o botao clicavel com o filho ja rodando
@@ -643,62 +643,16 @@ struct LibraryView: View {
                 colSidebarFrac > 0 ? colSidebarFrac * winW : winW / 3)),
             nonce: colResetID))
         .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: 4) {
-                // causa dos "N pendentes que nunca melhoram": sem chave o Google
-                // Books nao responde (acesso anonimo desativado) e e ele que traz
-                // sinopse dos Packt etc. — dizer isso, nao so contar pendentes
-                if model.googleKeyMissing && model.pendingCount > 0 {
-                    Label("\(model.pendingCount) livros pendentes — Google Books sem chave",
-                          systemImage: "key.fill")
-                        .font(uiStyle(.caption2, weight: .semibold))
-                        .foregroundStyle(Palette.accent)
-                    Text("O Google desativou o acesso anônimo; sem a chave grátis o "
-                         + "enriquecimento não acha sinopses.")
-                        .font(uiStyle(.caption2)).foregroundStyle(.secondary)
-                    SettingsLink { Text("Configurar em Ajustes → Metadados").font(uiStyle(.caption2)) }
-                        .buttonStyle(.link)
-                }
-                if model.sessionExpired {
-                    Label("Sessão do Humble expirada",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(uiStyle(.caption2, weight: .semibold))
-                        .foregroundStyle(Palette.accent)
-                    Button("Entrar no Humble…") { showLogin = true }
-                        .buttonStyle(.link).font(uiStyle(.caption2))
-                } else if model.syncStale {
-                    Label("Sync diário não roda há dias",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(uiStyle(.caption2, weight: .semibold))
-                        .foregroundStyle(Palette.accent)
-                }
-                if !model.lastSync.isEmpty {
-                    Menu {
-                        ForEach(model.syncRuns) { r in
-                            Label(
-                                "\(r.source) — \(String(r.finishedAt?.prefix(16) ?? "")) · \(r.purchasesSeen) compras",
-                                systemImage: "clock")
-                        }
-                    } label: {
-                        Label("Atualizado \(String(model.lastSync.prefix(10)))",
-                              systemImage: model.sessionExpired || model.syncStale
-                                  ? "exclamationmark.triangle.fill"
-                                  : "checkmark.circle.fill")
-                            .font(uiStyle(.caption2))
-                            .foregroundStyle(model.sessionExpired || model.syncStale
-                                             ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(.secondary))
-                            // .hierarchical segue o tint; .multicolor
-                            // ignorava o .secondary e pintava verde sempre
-                            .symbolRenderingMode(.hierarchical)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .help("Histórico de sincronizações")
-                }
-                Divider()
+            // rodape: status numa linha so, mesma fonte; acoes automaticas
+            // embaixo. Detalhe tecnico (Google sem chave etc.) fica nos Ajustes.
+            VStack(alignment: .leading, spacing: 8) {
+                Divider().opacity(0.6)
+                SidebarStatusLine(model: model, onLogin: { showLogin = true })
                 AutomationFooter()
             }
+            .font(uiStyle(.caption))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.bottom, 8)
         }
         .confirmationDialog("Apagar \"\(deleteConfirm?.title ?? "")\"?",
                             isPresented: Binding(
@@ -818,8 +772,8 @@ struct LibraryView: View {
                                 model.enrichSelected(Set(retryable))
                             } label: {
                                 Label(retryable.count > 1
-                                      ? "Tentar enriquecer \(retryable.count) itens"
-                                      : "Tentar enriquecer",
+                                      ? "Tentar completar dados \(retryable.count) itens"
+                                      : "Tentar completar dados",
                                       systemImage: "arrow.triangle.2.circlepath")
                             }
                             // sem isso o menu disparava lote concorrente
@@ -964,7 +918,7 @@ struct PurchaseDetailView: View {
 struct PurchaseDetailContent: View {
     let purchase: PurchaseRow
     let items: [ItemRow]
-    var busy = false // desabilita "Tentar enriquecer" do context menu
+    var busy = false // desabilita "Tentar completar dados" do context menu
     var onSelectItem: ((Int64) -> Void)? = nil
     var onDeleteItem: ((Int64) -> Void)? = nil
     var onEnrichItem: ((Int64) -> Void)? = nil
@@ -1068,7 +1022,7 @@ struct PurchaseDetailContent: View {
                             Button {
                                 onEnrichItem?(it.id)
                             } label: {
-                                Label("Tentar enriquecer",
+                                Label("Tentar completar dados",
                                       systemImage: "arrow.triangle.2.circlepath")
                             }
                             .disabled(busy) // idem guard do enrichRunning
@@ -1392,7 +1346,7 @@ struct ItemDetailContent: View {
                         MetaField(label: "Série", value: e?.series)
                     }
                     if edition == nil {
-                        Text("Sem metadados — rode Enriquecer")
+                        Text("Sem metadados — use Completar dados")
                             .font(uiStyle(.caption)).foregroundStyle(.secondary)
                     }
                     if let cats = edition?.categories, !cats.isEmpty {
@@ -1633,7 +1587,7 @@ struct ItemDetailView: View {
                                           Log.write("enrich",
                                               "item \(row.id) '\(row.remoteName)': "
                                               + "sem match em GB/OL — fica pendente")
-                                          model.alertTitle = "Enriquecimento"
+                                          model.alertTitle = "Completar dados"
                                           model.alertMessage =
                                               "Sem resultado ainda — as fontes "
                                               + "externas não indexaram este título."

@@ -42,6 +42,13 @@ public enum SessionStore {
         }
     }
 
+    /// Cookie de sessao so de "humblebundle.com" ou subdominio — hasSuffix
+    /// sozinho aceitava "evilhumblebundle.com".
+    public static func isHumbleDomain(_ domain: String) -> Bool {
+        let d = domain.lowercased().drop { $0 == "." }
+        return d == "humblebundle.com" || d.hasSuffix(".humblebundle.com")
+    }
+
     public static func clear() {
         try? FileManager.default.removeItem(at: fileURL)
     }

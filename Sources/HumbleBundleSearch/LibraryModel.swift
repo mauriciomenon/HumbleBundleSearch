@@ -156,7 +156,7 @@ final class LibraryModel {
         let labels: [String: String] = [
             "import": "Importando…", "sync": "Sincronizando…",
             "link": "Vinculando arquivos…", "report": "Gerando relatório…",
-            "enrich": "Enriquecendo…",
+            "enrich": "Completando dados…",
         ]
         busyOps += 1
         if busyLabel == nil { busyLabel = labels[op] }
@@ -421,7 +421,7 @@ final class LibraryModel {
         // guarda dele mediria a restauracao como dano): segura o lock dele
         guard let lockFd = EnrichJob.acquireLock() else {
             alertTitle = "Restauração adiada"
-            alertMessage = "Um enriquecimento está em andamento. Cancele ou espere terminar e restaure de novo."
+            alertMessage = "Uma busca de dados está em andamento. Cancele ou espere terminar e restaure de novo."
             return
         }
         defer { close(lockFd) }
@@ -768,7 +768,7 @@ final class LibraryModel {
             return
         }
         if let items, items.isEmpty {
-            alertTitle = "Enriquecimento"
+            alertTitle = "Completar dados"
             alertMessage = "Nenhum item pendente no momento."
             return
         }
@@ -796,11 +796,11 @@ final class LibraryModel {
         do {
             try p.run()
         } catch {
-            alertTitle = "Falha no enriquecimento"
+            alertTitle = "Falha ao completar dados"
             alertMessage = error.localizedDescription
             return
         }
-        enrichProgress = "Enriquecendo em segundo plano…"
+        enrichProgress = "Completando dados em segundo plano…"
         startEnrichMonitor()
     }
 
@@ -833,7 +833,7 @@ final class LibraryModel {
                     self.pendingCount = pend
                     if moved { await self.reloadItems(debounced: false) }
                     self.enrichProgress = st.phase.isEmpty
-                        ? "Enriquecendo em segundo plano (restam \(pend))…"
+                        ? "Completando dados em segundo plano (restam \(pend))…"
                         : "\(st.phase) — restam \(pend)"
                     continue
                 }
@@ -848,7 +848,7 @@ final class LibraryModel {
             guard let self else { return }
             EnrichJob.clear()
             await self.load()
-            self.alertTitle = "Enriquecimento"
+            self.alertTitle = "Completar dados"
             if self.enrichUserCancelled {
                 self.alertMessage =
                     "Cancelado — o que já foi gravado continua na biblioteca."
@@ -987,16 +987,16 @@ final class LibraryModel {
         // Sem alerta aqui era no-op mudo — o chamador trata nil como
         // "alerta ja exibido" e nao mostraria nada.
         guard !enrichRunning, !enrichChildRunning, !backgroundEnrichAlive() else {
-            alertTitle = "Enriquecimento"
-            alertMessage = "Já existe um enriquecimento em andamento."
+            alertTitle = "Completar dados"
+            alertMessage = "Já existe uma busca de dados em andamento."
             return nil
         }
         // o MESMO flock do enriquecimento em lote: o --daily, --refine,
         // --corroborate e --repair --apply nao rodam junto com este livro
         // (a sonda por status nao ve os que so seguram o lock)
         guard let lockFd = EnrichJob.acquireLock() else {
-            alertTitle = "Enriquecimento"
-            alertMessage = "Outro enriquecimento ou refino está rodando — tente de novo em instantes."
+            alertTitle = "Completar dados"
+            alertMessage = "Outra busca de dados está rodando — tente de novo em instantes."
             return nil
         }
         enrichRunning = true
@@ -1014,21 +1014,21 @@ final class LibraryModel {
                     try await db.enrichBook(id) ?? []
                 }
                 guard let changed = out else {
-                    alertTitle = "Enriquecimento desfeito"
+                    alertTitle = "Completar dados: desfeito"
                     alertMessage = "As fontes trariam dados piores (\(damage.summary)); nada foi alterado."
                     return nil
                 }
                 _ = await db.prefetchCovers()
                 await load()
                 if !changed.isEmpty {
-                    alertTitle = "Enriquecimento"
+                    alertTitle = "Completar dados"
                     alertMessage = "Preenchido: " + changed
                         .map { "\($0.field) (\($0.source))" }
                         .joined(separator: ", ")
                 }
                 return !changed.isEmpty
             } catch {
-                alertTitle = "Falha ao enriquecer"
+                alertTitle = "Falha ao completar dados"
                 alertMessage = error.localizedDescription
                 return nil
             }

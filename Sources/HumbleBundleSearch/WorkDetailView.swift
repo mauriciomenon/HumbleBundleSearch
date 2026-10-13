@@ -145,7 +145,7 @@ struct WorkDetailView: View {
                                     unlinkConfirm = c
                                 }
                                 .controlSize(.small)
-                                .help("Tira a cópia da edição — volta para a fila de enriquecimento")
+                                .help("Tira a cópia da edição — volta para a fila de dados a completar")
                             }
                             if c.id != group.last?.id { Divider() }
                         }
@@ -189,7 +189,7 @@ struct WorkDetailView: View {
             Button("Cancelar", role: .cancel) { unlinkConfirm = nil }
         } message: {
             Text("A cópia sai da edição e volta para a fila de "
-                 + "enriquecimento — a próxima passada tenta casá-la de novo.")
+                 + "busca de dados — a próxima passada tenta casá-la de novo.")
         }
         .confirmationDialog("Absorver a obra nesta?",
                             isPresented: $mergeConfirm,

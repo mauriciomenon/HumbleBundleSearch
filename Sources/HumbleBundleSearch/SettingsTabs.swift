@@ -78,6 +78,7 @@ struct MetadataSettings: View {
                     Button("2. Criar a chave") { NSWorkspace.shared.open(GoogleBooksKey.credentialsURL) }
                 }
                 Hint("No Google Cloud: em 1, clique “Ativar”; em 2, “Criar credenciais” → “Chave de API” e copie. É grátis (cerca de 1000 buscas por dia).")
+                Hint("Por que é necessária: a Books API v1 não atende mais chamadas sem chave (a cota anônima é recusada), então sem chave o app não consulta o Google — e é dele que vem a maior parte das sinopses e dados de edição que faltam. A chave fica no Keychain; o agente diário também lê a variável GOOGLE_BOOKS_API_KEY.")
                 SecureField("3. Cole a chave aqui", text: $key).textFieldStyle(.roundedBorder)
                 HStack {
                     Button(testing ? "Testando…" : "Testar e salvar") { Task { await test() } }

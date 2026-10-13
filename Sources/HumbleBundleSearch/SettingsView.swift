@@ -115,7 +115,7 @@ private struct AutomationSettings: View {
         // TUDO que roda sem clique explicito fica aqui, com liga/desliga
         Form {
             Section("Rodar sozinho") {
-                Toggle("Sincronizar e enriquecer todo dia às 09:00 (app fechado)", isOn: $agentOn)
+                Toggle("Sincronizar compras e completar dados faltantes todo dia às 09:00 (app fechado)", isOn: $agentOn)
                     .onChange(of: agentOn) { _, on in
                         do {
                             if on { try SyncAgent.install() } else { try SyncAgent.uninstall() }
@@ -126,9 +126,9 @@ private struct AutomationSettings: View {
                     }
                 if let agentError { Text(agentError).font(uiStyle(.caption)).foregroundStyle(.red) }
                 Hint("Baixa compras novas do Humble e busca metadados só dos livros pendentes.")
-                Toggle("Continuar o enriquecimento depois de fechar o app", isOn: $enrichSurvives)
-                Toggle("Buscar capas que faltam quando aparecem na lista", isOn: $coversOnDisplay)
-                Hint("Desligado: só o Enriquecer baixa capas.")
+                Toggle("Continuar completando dados depois de fechar o app", isOn: $enrichSurvives)
+                Toggle("Buscar na internet a capa de livro que ainda não tem nenhuma guardada", isOn: $coversOnDisplay)
+                Hint("Todas as capas ficam guardadas no banco da biblioteca (tabela cover_blobs) e a lista exibe de lá, sem rede. Esta opção só age quando um livro aparece na lista SEM capa guardada: busca uma vez e guarda. Desligado: só “Completar dados” busca capas.")
             }
             Section("Registros") {
                 HStack {
@@ -175,7 +175,7 @@ private struct BackupSettings: View {
             } header: {
                 Text("Cópias da biblioteca · \(list.count) · \(size(list.reduce(0) { $0 + $1.bytes }))")
             } footer: {
-                Hint("Uma por dia (as 7 mais recentes e a primeira de cada mês), e uma antes de cada atualização do banco, enriquecimento ou restauração (as 3 mais recentes de cada tipo). Todo enriquecimento é conferido no fim e desfeito se perder dado bom.")
+                Hint("Uma por dia (as 7 mais recentes e a primeira de cada mês), e uma antes de cada atualização do banco, busca de dados ou restauração (as 3 mais recentes de cada tipo). Toda busca de dados é conferida no fim e desfeito se perder dado bom.")
             }
         }
         .formStyle(.grouped)

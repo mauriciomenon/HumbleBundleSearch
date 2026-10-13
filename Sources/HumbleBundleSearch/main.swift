@@ -61,7 +61,7 @@ private func runEnrichItemsJob(_ db: LibraryDatabase, _ ids: [Int64]) async thro
         var changed = 0
         for (n, id) in ids.enumerated() {
             if Task.isCancelled { break }
-            EnrichJob.update("Enriquecendo \(n + 1)/\(ids.count)…")
+            EnrichJob.update("Completando dados \(n + 1)/\(ids.count)…")
             do {
                 if let c = try await db.enrichBook(id), !c.isEmpty { changed += 1 }
             } catch is CancellationError { break } catch {
@@ -109,7 +109,7 @@ private func runEnrichJob(_ db: LibraryDatabase) async throws -> Bool {
             + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
             + " · restam \(pend) pendentes"
     } else {
-        summary = "DESFEITO em parte pela proteção: o enriquecimento piorou "
+        summary = "DESFEITO em parte pela proteção: a busca de dados piorou "
             + "dados (\(damage.summary)); só esses livros voltaram ao estado de antes, "
             + "o resto do que foi preenchido ficou."
     }
