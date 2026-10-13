@@ -142,11 +142,17 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 
 ## Releases
 
-- **não lançado (master)** — leitor interno (PDFKit + foliate-js), download
-  conferido por ETag do CDN com histórico de md5 (schema v19), filtros de
-  download, login do Humble pelo site, Ajustes em abas, cópias apagáveis,
-  dados e capa do próprio arquivo como 1ª fonte, histórico de busca, tema
-  em todas as janelas. 169 testes.
+- **v1.4.0** — leitor interno (PDFKit + foliate-js) aberto pelos chips de
+  formato; download conferido pelo ETag do CDN quando o md5 do Humble está
+  desatualizado, com histórico de md5 (schema v19), quarentena do não
+  provado, filtros (só livros, programas bloqueados, limite por formato) e
+  janela reorganizada (Situação / O que baixar / Organizar), também na barra
+  lateral; login do Humble pelo site na janela do app (sessão validada,
+  Keychain); Ajustes em abas com cópias apagáveis e chave do Google testada;
+  dados e capa do próprio arquivo como 1ª fonte (321 sinopses, 150 ISBNs,
+  727 capas na biblioteca real); Origem dos dados com data real; histórico
+  de busca; tema em todas as janelas; "Completar dados" no lugar de
+  "Enriquecer". 169 testes.
 
 - **v1.3.0** — refinamento entre fontes e corroboração por ISBN, guarda que
   desfaz só o dano, Baixar livros + organizar, pesquisa direta/avançada,

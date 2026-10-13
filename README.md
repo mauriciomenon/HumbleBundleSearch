@@ -3,7 +3,7 @@
 App macOS nativo (SwiftUI + SQLite) para pesquisar e gerenciar sua biblioteca
 de ebooks comprados no Humble Bundle — e outras lojas.
 
-**Versão atual: v1.3.0** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
+**Versão atual: v1.4.0** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
 
 ## O que faz
 
@@ -77,8 +77,9 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   que valem. Maiúsculas/acentos por condição. A consulta fica salva entre aberturas; menu **Salvas** guarda
   pesquisas com nome. As mesmas condições valem no **Filtrar** da lista de
   livros ("Condições avançadas…", chip removível)
-- **Baixar livros** (janela própria: botão na barra de ferramentas ou
-  Arquivo > Baixar livros…, ⌘⇧D): baixa os formatos escolhidos para
+- **Baixar livros** (janela própria: item na barra lateral, botão na barra
+  de ferramentas ou Arquivo > Baixar livros…, ⌘⇧D; seções Situação, O que
+  baixar e Organizar): baixa os formatos escolhidos para
   `~/Downloads/LivrosComprados` (ou outra pasta). Cada arquivo passa pela
   pasta interna `.baixando/` e só aparece conferido: md5 do Humble, ou —
   quando a editora trocou o arquivo e o Humble ainda informa o md5 antigo —
