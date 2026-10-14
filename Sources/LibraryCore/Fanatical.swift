@@ -55,6 +55,12 @@ public enum Fanatical {
 
     static func link(order: String, file: String) -> String { "\(linkPrefix)\(order)/\(file)" }
 
+    /// "fanatical.com" ou subdominio — nunca "evilfanatical.com".
+    public static func isOwnHost(_ host: String?) -> Bool {
+        guard let h = host?.lowercased() else { return false }
+        return h == "fanatical.com" || h.hasSuffix(".fanatical.com")
+    }
+
     /// "fanatical:<pedido>/<arquivo>" → (pedido, arquivo).
     static func parseLink(_ s: String) -> (order: String, file: String)? {
         guard s.hasPrefix(linkPrefix) else { return nil }
@@ -69,21 +75,40 @@ public enum Fanatical {
     }
 }
 
-/// Chamadas autenticadas. Pelo RateGate (espacamento e pausa por host),
-/// sem arquivar resposta: pedido tem dado pessoal e link assinado.
+/// Chamadas autenticadas, em sessao propria sem redirecionamento e sem
+/// arquivar resposta (pedido tem dado pessoal e link assinado).
 public struct FanaticalAPI: Sendable {
     let token: String
     public init(token: String) { self.token = token }
+
+    /// Sessao propria que NAO segue redirecionamento: o URLSession repete o
+    /// header `authorization` no destino do redirect, e o token iria para
+    /// outro host (revisao de seguranca de 14/10). Redirect = erro.
+    static let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 30
+        return URLSession(configuration: cfg, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
 
     func get(_ path: String) async throws -> Data {
         var req = URLRequest(url: URL(string: Fanatical.base + path)!)
         req.setValue(token, forHTTPHeaderField: "authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("1", forHTTPHeaderField: RateGate.noArchiveHeader)
-        do {
-            return try await RateGate.shared.data(for: req).0
-        } catch let e as RateGate.HTTPStatus where e.code == 401 {
-            throw Fanatical.NotLoggedIn()
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await Self.session.data(for: req) }
+        catch { throw Redact.networkError(error) }
+        guard let http = resp as? HTTPURLResponse,
+              http.url?.host == URL(string: Fanatical.base)?.host else { throw URLError(.badServerResponse) }
+        switch http.statusCode {
+        case 200: return data
+        case 401, 403: throw Fanatical.NotLoggedIn()
+        default: throw RateGate.HTTPStatus(code: http.statusCode)
         }
     }
 

@@ -74,8 +74,10 @@ private struct FanaticalLoginWeb: NSViewRepresentable {
         func stop() { timer?.invalidate(); timer = nil }
 
         private func check() async {
-            guard !delivered, let web,
-                  web.url?.host?.hasSuffix("fanatical.com") == true else { return }
+            // so a pagina da propria Fanatical: hasSuffix sozinho aceitava
+            // "evilfanatical.com" (revisao de seguranca de 14/10)
+            guard !delivered, let web, web.url?.scheme == "https",
+                  Fanatical.isOwnHost(web.url?.host) else { return }
             let raw = try? await web.evaluateJavaScript("localStorage.getItem('bsauth')") as? String
             guard let raw, let data = raw.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

@@ -76,6 +76,14 @@ let fanaticalOrderJSON = """
     #expect(name == "Livro.pdf")
 }
 
+@Test func fanaticalHostCheck() {
+    #expect(Fanatical.isOwnHost("www.fanatical.com"))
+    #expect(Fanatical.isOwnHost("fanatical.com"))
+    #expect(!Fanatical.isOwnHost("evilfanatical.com"))
+    #expect(!Fanatical.isOwnHost("fanatical.com.evil.net"))
+    #expect(!Fanatical.isOwnHost(nil))
+}
+
 @Test func fanaticalLinkRoundTrip() {
     let l = Fanatical.link(order: "o1", file: "f9")
     #expect(Fanatical.parseLink(l)! == ("o1", "f9"))
