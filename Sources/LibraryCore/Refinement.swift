@@ -417,11 +417,19 @@ extension LibraryDatabase {
         ("brasilapi", { try await BrasilAPI.fetch(isbn: $0) }),
     ]
 
+    /// Amazon espaca 15 s por chamada (senao captcha): 40 livros eram 10+ min
+    /// parados nesta fase. Teto por rodada; o livro sem o voto da Amazon
+    /// fica com as outras fontes (e volta em 7 dias se so uma respondeu).
+    public static let corroborationBudget = ["amazon": 8]
+
     /// Ate `limit` edicoes com ISBN ainda nao corroboradas (ou ha 90+ dias):
     /// pergunta a todas as fontes, guarda o que cada uma disse e refina.
     @discardableResult
     public func corroborate(limit: Int = 40,
-                            sources: [(name: String, fetch: ISBNSource)] = corroborationSources) async throws -> Int {
+                            sources: [(name: String, fetch: ISBNSource)] = corroborationSources,
+                            budget: [String: Int] = corroborationBudget,
+                            progress: (@Sendable (String) -> Void)? = nil) async throws -> Int {
+        var left = budget
         let rows: [(Int64, Int64, String)] = try await db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT e.id, e.work_id, COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) AS isbn
@@ -432,12 +440,17 @@ extension LibraryDatabase {
                 """, arguments: [limit]).map { ($0["id"], $0["work_id"], $0["isbn"]) }
         }
         var done = 0
-        for (eid, wid, isbn) in rows {
+        for (n, (eid, wid, isbn)) in rows.enumerated() {
             if Task.isCancelled { break }
+            progress?("Conferindo em várias fontes… \(n + 1)/\(rows.count)")
             let i13 = LibraryDatabase.normalizeISBN(isbn).flatMap {
                 $0.count == 13 ? $0 : LibraryDatabase.isbn13Of10($0) } ?? isbn
             var answered = 0
             for s in sources {
+                if let b = left[s.name] {
+                    guard b > 0 else { continue } // teto da rodada: nao conta
+                    left[s.name] = b - 1
+                }
                 do {
                     guard let draft = try await s.fetch(i13) else { answered += 1; continue }
                     answered += 1

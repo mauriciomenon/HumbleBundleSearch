@@ -28,6 +28,14 @@ final class EnrichJobTests: XCTestCase {
         try? FileManager.default.removeItem(at: tmp)
     }
 
+    /// Reserva das 09:30 pula se as 09:00 ja rodou; dia seguinte roda.
+    func testClaimDailyOncePerDay() {
+        let d1 = Date(timeIntervalSince1970: 1_791_000_000)
+        XCTAssertTrue(EnrichJob.claimDaily(now: d1))
+        XCTAssertFalse(EnrichJob.claimDaily(now: d1.addingTimeInterval(1800)))
+        XCTAssertTrue(EnrichJob.claimDaily(now: d1.addingTimeInterval(86_400)))
+    }
+
     /// O app le o que o "filho" escreveu — pid + fase preservados.
     func testStatusRoundTrip() {
         XCTAssertNil(EnrichJob.read())

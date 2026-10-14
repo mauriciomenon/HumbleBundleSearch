@@ -485,6 +485,10 @@ struct HumbleBundleSearchApp: App {
         if CommandLine.arguments.contains("--sync")
             || CommandLine.arguments.contains("--daily") {
             let alsoEnrich = CommandLine.arguments.contains("--daily")
+            if alsoEnrich && !EnrichJob.claimDaily() {
+                print("daily: já rodou hoje — reserva das 09:30 pulada")
+                exit(0)
+            }
             runCLI("sync") { db, box in
                 // a importacao grava pedidos/itens/downloads: copia do dia
                 // ANTES (antes so o enriquecimento, depois, fazia a copia)

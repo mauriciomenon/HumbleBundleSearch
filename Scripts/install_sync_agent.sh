@@ -20,12 +20,12 @@ cat > "$PLIST" <<EOF
 <plist version="1.0"><dict>
   <key>Label</key><string>com.menon.humblebundlesearch.sync</string>
   <key>ProgramArguments</key><array>
-    <string>/bin/bash</string><string>-c</string>
-    <string>"$BIN" --sync &amp;&amp; "$BIN" --enrich</string>
+    <string>/usr/bin/env</string><string>$BIN</string><string>--daily</string>
   </array>
-  <key>StartCalendarInterval</key><dict>
-    <key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer>
-  </dict>
+  <key>StartCalendarInterval</key><array>
+    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>30</integer></dict>
+  </array>
   <key>StandardOutPath</key><string>$LOG</string>
   <key>StandardErrorPath</key><string>$LOG</string>
 </dict></plist>

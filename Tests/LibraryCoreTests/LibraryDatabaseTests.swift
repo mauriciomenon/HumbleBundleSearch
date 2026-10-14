@@ -1866,6 +1866,11 @@ import GRDB
     }
     #expect(await RateGate().isBlocked("blocked.example.invalid"))
     #expect(await !RateGate().isBlocked("free.example.invalid"))
+    // chave nova salva: unblock tira do banco — outro processo deixa de ver
+    let g = RateGate()
+    await g.unblock("blocked.example.invalid")
+    #expect(await !g.isBlocked("blocked.example.invalid"))
+    #expect(await !RateGate().isBlocked("blocked.example.invalid"))
 }
 
 /// Sync incremental: so pula pedido do Humble com payload gravado ha

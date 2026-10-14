@@ -1130,7 +1130,7 @@ extension LibraryDatabase {
         // lote de livros, e o visivel passa a ser o que elas concordam —
         // uma fonte sozinha com erro (titulo de trabalho do OL) nao decide
         progress?("Conferindo em várias fontes…")
-        _ = try await corroborate(limit: 40)
+        _ = try await corroborate(limit: 40, progress: progress)
         progress?("Refinando dados entre fontes…")
         _ = try refineAll()
         // capa do proprio livro (alta resolucao) vence as da web, menos a

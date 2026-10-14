@@ -36,6 +36,30 @@ public enum EnrichJob {
 
     private static var lockURL: URL { dir.appendingPathComponent("enrich.lock") }
 
+    /// `--daily` roda 09:00 e de novo 09:30 (reserva). App ad-hoc: cada
+    /// reinstalacao troca o cdhash e o macOS mata o 1o spawn do agente
+    /// (Launch Constraint Violation); o launchd so refaz a constraint no
+    /// spawn seguinte. A reserva cobre isso — e pula se o dia ja rodou.
+    /// Marca no INICIO: quem morre no spawn nunca chega aqui.
+    public static func claimDaily(now: Date = Date()) -> Bool {
+        let url = dir.appendingPathComponent("daily.stamp")
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        let today = f.string(from: now)
+        if (try? String(contentsOf: url, encoding: .utf8)) == today { return false }
+        do {
+            try FileManager.default.createDirectory(
+                at: dir, withIntermediateDirectories: true)
+            try today.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            // sem marca a reserva roda de novo — melhor que pular o dia
+            Log.write("job", "falha ao marcar rodada diaria: \(error)")
+        }
+        return true
+    }
+
     /// Execucao aberta por ESTE processo (o filho).
     nonisolated(unsafe) private static var currentRun: Int64?
 

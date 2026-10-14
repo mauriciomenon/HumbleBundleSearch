@@ -59,10 +59,15 @@ public actor RateGate {
                 try Row.fetchAll(d, sql: "SELECT host, until FROM host_blocks WHERE until > ?",
                                  arguments: [now])
             }
+            // o banco manda (todo bloqueio local tambem e gravado la): um
+            // `unblock` de outro processo — chave nova salva no app — vale
+            // aqui; antes o MAX com a memoria segurava o bloqueio antigo
+            var fresh: [String: Date] = [:]
             for r in rows {
                 let host: String = r["host"], until: Date = r["until"]
-                blockedUntil[host] = max(blockedUntil[host] ?? .distantPast, until)
+                fresh[host] = until
             }
+            blockedUntil = fresh
         } catch {
             Log.write("rate", "falha ao ler bloqueios do banco: \(error)")
         }
@@ -202,6 +207,21 @@ public actor RateGate {
     public func blockHost(_ host: String, for seconds: TimeInterval, reason: String) {
         block(host, until: Date().addingTimeInterval(seconds), code: 0)
         Log.write("rate", "\(host) barrado: \(reason)")
+    }
+
+    /// Tira o bloqueio (memoria e banco) — chave do Google testada e salva:
+    /// o 429 de antes era da cota anonima, nao vale para a chave nova.
+    public func unblock(_ host: String) {
+        blockedUntil[host] = nil
+        guard let q = SharedDatabase.queue else { return }
+        do {
+            try q.write { d in
+                try d.execute(sql: "DELETE FROM host_blocks WHERE host = ?", arguments: [host])
+            }
+            Log.write("rate", "\(host) desbloqueado")
+        } catch {
+            Log.write("rate", "falha ao desbloquear \(host): \(error)")
+        }
     }
 
     private func block(_ host: String, until: Date, code: Int) {

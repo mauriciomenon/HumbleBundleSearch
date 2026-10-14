@@ -30,17 +30,23 @@ enum SyncAgent {
         }
         // sem bash -c: o path do binario ia cru pro shell — quote/$( )
         // no nome da pasta virava injecao. --daily roda sync+enrich.
+        // /usr/bin/env na frente: o macOS prende a launch constraint do
+        // agente ao cdhash do 1o programa; o app e ad-hoc e cada
+        // reinstalacao troca o cdhash -> 1a rodada morta (14/10, Launch
+        // Constraint Violation). env e da Apple e nao muda. A reserva das
+        // 09:30 (EnrichJob.claimDaily) cobre se mesmo assim falhar.
         let plist = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0"><dict>
           <key>Label</key><string>\(label)</string>
           <key>ProgramArguments</key><array>
-            <string>\(bin.xmlEscaped)</string><string>--daily</string>
+            <string>/usr/bin/env</string><string>\(bin.xmlEscaped)</string><string>--daily</string>
           </array>
-          <key>StartCalendarInterval</key><dict>
-            <key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer>
-          </dict>
+          <key>StartCalendarInterval</key><array>
+            <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+            <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>30</integer></dict>
+          </array>
           <key>StandardOutPath</key><string>\(logURL.path.xmlEscaped)</string>
           <key>StandardErrorPath</key><string>\(logURL.path.xmlEscaped)</string>
         </dict></plist>

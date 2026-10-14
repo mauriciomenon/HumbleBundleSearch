@@ -81,6 +81,30 @@ private func c(_ s: String, _ v: String) -> Refinement.Candidate { .init(source:
     #expect(t?.value.lowercased() == "python fluente")
 }
 
+/// Amazon (15 s por chamada) tem teto por rodada: passado o teto, a fonte
+/// e pulada e o livro segue corroborado pelas outras.
+@Test func corroborateCapsAmazonPerRun() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    for i in 0..<3 {
+        let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k\(i)", title: "B\(i)"))
+        var it = Item(purchaseId: p, remoteName: "Livro \(i)", machineName: "l\(i)")
+        it.id = try await lib.upsertItem(it)
+        var d = EditionDraft(); d.title = "Livro \(i)"; d.source = "openlibrary"
+        d.isbn13 = ["9781805125068", "9781492077213", "9781098101602"][i]
+        try await lib.apply(d, to: it)
+    }
+    final class Count: @unchecked Sendable { var n = 0 }
+    let amazon = Count(), other = Count()
+    let n = try await lib.corroborate(limit: 5, sources: [
+        ("amazon", { _ in amazon.n += 1; return nil }),
+        ("openlibrary", { _ in other.n += 1; return nil }),
+    ], budget: ["amazon": 1])
+    #expect(n == 3)
+    #expect(amazon.n == 1)
+    #expect(other.n == 3)
+}
+
 /// Fluxo inteiro sem rede: livro com titulo de trabalho do OpenLibrary e
 /// editora errada; a corroboracao (fontes falsas) e o refinamento corrigem;
 /// edicao manual depois nao e desfeita por nova rodada.

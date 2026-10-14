@@ -107,6 +107,8 @@ struct MetadataSettings: View {
         // so guarda chave que o Google aceitou (cota esgotada = chave boa)
         if r == .ok || r == .quota {
             hasKey = Keychain.set(k, account: "google_books_key")
+            // chave respondeu agora: o bloqueio de 24 h veio da cota anonima
+            if r == .ok && hasKey { await RateGate.shared.unblock("www.googleapis.com") }
             result = GoogleBooksKey.message(r) + (hasKey ? " Chave salva." : " Mas não foi possível salvar no Keychain.")
         } else {
             result = GoogleBooksKey.message(r)
