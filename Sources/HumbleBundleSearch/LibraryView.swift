@@ -938,7 +938,7 @@ struct LibraryView: View {
                 Label("Biblioteca vazia", systemImage: "books.vertical")
             } description: {
                 Text("Importe um humble-export.json (script em export-humble.js)\n"
-                     + "ou entre no Humble em Ajustes → Conta Humble e clique em Sincronizar.")
+                     + "ou entre no Humble em Ajustes → Contas e clique em Sincronizar.")
             } actions: {
                 Button("Importar arquivo…") { showImporter = true }
                     .buttonStyle(.borderedProminent)

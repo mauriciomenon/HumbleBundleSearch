@@ -11,6 +11,9 @@ struct HumbleAccountSettings: View {
     @SwiftUI.State private var login = false
     @SwiftUI.State private var confirmLogout = false
     @Pref("auto.readSafariSession") private var readSafari = true
+    @SwiftUI.State private var fanaticalOn = Fanatical.token != nil
+    @SwiftUI.State private var fanaticalLogin = false
+    @SwiftUI.State private var confirmFanaticalLogout = false
 
     private var saved: String? { SessionStore.load() ?? Keychain.get(account: "humble_session") }
 
@@ -53,9 +56,47 @@ struct HumbleAccountSettings: View {
                 Toggle("Se a sessão expirar, reaproveitar o login do Safari", isOn: $readSafari)
                 Hint("Lê só o cookie de sessão do Humble no arquivo de cookies do Safari, para o sync diário seguir sem pedir login. Desligado: quando expirar, o app pede para entrar de novo.")
             }
+            Section("Fanatical") {
+                if fanaticalOn {
+                    Label("Conectado: pedidos, livros e download da Fanatical.",
+                          systemImage: "checkmark.circle.fill").foregroundStyle(Palette.accent)
+                } else {
+                    Label("Não conectado.", systemImage: "person.crop.circle.badge.questionmark")
+                }
+                HStack {
+                    Button(fanaticalOn ? "Entrar com outra conta…" : "Entrar na Fanatical…") { fanaticalLogin = true }
+                    if fanaticalOn {
+                        Button("Sincronizar agora") { Task { await model.syncFanatical() } }
+                            .disabled(model.isBusy)
+                    }
+                    Spacer()
+                    if fanaticalOn {
+                        Button("Sair…", role: .destructive) { confirmFanaticalLogout = true }
+                            .confirmationDialog("Sair da conta da Fanatical?",
+                                                isPresented: $confirmFanaticalLogout) {
+                                Button("Sair", role: .destructive) {
+                                    Keychain.delete(account: Fanatical.tokenAccount)
+                                    fanaticalOn = false
+                                }
+                            } message: {
+                                Text("Os livros já importados continuam na biblioteca; baixar novos arquivos pede entrar de novo.")
+                            }
+                    }
+                }
+                Hint("Abre o login do próprio site da Fanatical numa janela do app, com armazenamento descartável. O app guarda só o token de sessão, no Keychain. Livros entram na biblioteca; jogos e bônus vão para Extras.")
+            }
         }
         .formStyle(.grouped)
         .task { await refresh() }
+        .sheet(isPresented: $fanaticalLogin) {
+            FanaticalLoginView { ok in
+                fanaticalLogin = false
+                if ok {
+                    fanaticalOn = true
+                    Task { await model.syncFanatical() } // importa ja, como o usuario espera
+                }
+            }
+        }
         .sheet(isPresented: $login) {
             HumbleLoginView { ok in
                 login = false

@@ -14,7 +14,7 @@ struct SettingsView: View {
             GeneralSettings(model: model)
                 .tabItem { Label("Geral", systemImage: "gearshape") }
             HumbleAccountSettings(model: model)
-                .tabItem { Label("Conta Humble", systemImage: "person.crop.circle") }
+                .tabItem { Label("Contas", systemImage: "person.crop.circle") }
             MetadataSettings()
                 .tabItem { Label("Metadados", systemImage: "text.book.closed") }
             DownloadSettingsTab(folder: model.booksFolder)

@@ -4,11 +4,12 @@ Uma biblioteca local dos livros que você comprou no Humble Bundle (e em outras 
 
 ## Primeiros passos
 
-- **Entrar no Humble:** Ajustes → Conta Humble → Entrar. Abre o site oficial numa janela do app; faça o login normal (senha, Google/Apple, código por e-mail).
+- **Entrar no Humble:** Ajustes → Contas → Entrar. Abre o site oficial numa janela do app; faça o login normal (senha, Google/Apple, código por e-mail).
 - **Sincronizar:** menu Biblioteca → Sincronizar com o Humble (⌘R). Traz as compras novas; repetir nunca duplica.
 - **Completar dados:** Biblioteca → Completar dados (⌘E). Busca autor, sinopse, ano e capa nas fontes ligadas em Ajustes → Metadados.
 - **Baixar livros:** Arquivo → Baixar livros (⇧⌘D). Cada arquivo é conferido pelo md5 do Humble ou do servidor antes de ser aceito.
-- **Outras lojas:** Arquivo → Importar (⌘I) aceita o CSV de Amazon, Fanatical e outras.
+- **Fanatical:** Ajustes → Contas → Entrar na Fanatical. Depois do login o app importa os pedidos sozinho; para atualizar, Biblioteca → Sincronizar com a Fanatical (⌥⌘R). Livros entram na biblioteca e baixam como os do Humble (conferidos pelo md5); jogos e bônus vão para Extras.
+- **Outras lojas:** Arquivo → Importar (⌘I) aceita o CSV de Amazon e outras.
 
 ## Atalhos úteis
 
@@ -23,12 +24,13 @@ Em Ajustes → Metadados cada fonte pode ser desligada: Google Books (precisa de
 ## Segurança e privacidade
 
 - **Sua senha nunca passa pelo app.** O login é feito no próprio site do Humble, numa janela com armazenamento descartável: nada fica no Safari nem em outro navegador. O app guarda só o cookie de sessão do Humble, e só depois de confirmar que ele dá acesso à sua conta.
-- **Onde a sessão fica:** no Keychain do macOS e num arquivo legível apenas pelo seu usuário (permissão 0600) na pasta de dados do app. O arquivo existe para o agente das 09:00 funcionar sem depender do Keychain destravado. "Sair…" em Ajustes → Conta Humble apaga os dois.
-- **Sessão do Safari (opcional):** se você já está logado no Humble pelo Safari, o app pode ler apenas o cookie do Humble do arquivo de cookies do Safari. Desligue em Ajustes → Conta Humble se preferir só o login pela janela do app.
+- **Onde a sessão fica:** no Keychain do macOS e num arquivo legível apenas pelo seu usuário (permissão 0600) na pasta de dados do app. O arquivo existe para o agente das 09:00 funcionar sem depender do Keychain destravado. "Sair…" em Ajustes → Contas apaga os dois.
+- **Sessão do Safari (opcional):** se você já está logado no Humble pelo Safari, o app pode ler apenas o cookie do Humble do arquivo de cookies do Safari. Desligue em Ajustes → Contas se preferir só o login pela janela do app.
 - **Chave do Google:** fica no Keychain. Nunca vai para o banco de dados, para o log nem para o arquivo de respostas guardadas.
 - **Pedidos de acesso ao Keychain:** na primeira abertura o macOS pergunta se o app pode ler a chave do Google e a sessão do Humble. Clique "Sempre permitir". Atualizações do app não perguntam de novo.
 - **Tudo é local.** Biblioteca, cópias diárias, log e capas ficam em ~/Library/Application Support/HumbleBundleSearch. Não há conta própria do app, servidor do autor nem telemetria.
-- **Sites que o app acessa:** humblebundle.com (sua conta e os downloads), o CDN de imagens do Humble, e as fontes de metadados que estiverem ligadas. Nenhum outro.
+- **Fanatical:** o login também é feito no site oficial, numa janela descartável. O app guarda só o token de sessão no Keychain; "Sair…" em Ajustes → Contas apaga. O link de cada arquivo é pedido na hora do download e nunca é guardado.
+- **Sites que o app acessa:** humblebundle.com (sua conta e os downloads), o CDN de imagens do Humble, fanatical.com e o servidor de arquivos dela (se você conectar a conta), e as fontes de metadados que estiverem ligadas. Nenhum outro.
 - **Rodar sozinho:** o agente diário (09:00, com reserva às 09:30) e o "continuar depois de fechar o app" ficam em Ajustes → Automação, com liga/desliga.
 - **Primeira abertura:** o app é assinado com um certificado do autor, sem a notarização paga da Apple. O macOS avisa na primeira abertura; vá em Ajustes do Sistema → Privacidade e Segurança → "Abrir Mesmo Assim".
 

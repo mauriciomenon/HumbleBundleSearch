@@ -137,7 +137,7 @@ private func runCLI(_ label: String,
             SharedDatabase.attach(db)
             try await work(db, box)
         } catch is LibraryDatabase.SyncAuthError {
-            print("sync: sem sessão do Humble — entre na conta em Ajustes → Conta Humble")
+            print("sync: sem sessão do Humble — entre na conta em Ajustes → Contas")
             box.code = 1
         } catch {
             print("\(label) failed: \(error)")

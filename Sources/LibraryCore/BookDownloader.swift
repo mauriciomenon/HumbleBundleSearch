@@ -97,7 +97,7 @@ public enum DownloadError: Error, LocalizedError, Equatable {
             let f = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
             return "Espaço insuficiente: faltam \(f(n)), há \(f(a)) livres."
         case .noSession:
-            return "Links do Humble expirados e nenhuma sessão do Humble disponível — entre na sua conta em Ajustes → Conta Humble."
+            return "Links do Humble expirados e nenhuma sessão do Humble disponível — entre na sua conta em Ajustes → Contas."
         }
     }
 }
@@ -274,7 +274,8 @@ extension LibraryDatabase {
         // pro pedido: os arquivos dele caem em "sem link"/"recusado" e os
         // outros pedidos seguem (antes um erro parava o download inteiro)
         var noSession = false
-        for key in Set(queue.filter { $0.url.map { Self.isExpired($0) } ?? true }.map(\.gamekey)) {
+        for key in Set(queue.filter { $0.url.map { Self.isExpired($0) } ?? true }.map(\.gamekey))
+        where !key.hasPrefix(Fanatical.linkPrefix) {
             if Task.isCancelled || noSession { break }
             tick("Renovando links do pedido…")
             refreshed.insert(key)
@@ -282,6 +283,7 @@ extension LibraryDatabase {
         }
         if noSession { r.failures.append(DownloadError.noSession.errorDescription ?? "sem sessão") }
         queue = try queue.map { f in var f = f; f.url = try urlOf(f.downloadId); return f }
+        queue = await Self.resolveStoreLinks(queue)
 
         // ate 2 rodadas: a 2a so com os que voltaram 403/410 e cujo pedido
         // ainda nao tinha sido renovado
@@ -345,7 +347,10 @@ extension LibraryDatabase {
                     if Task.isCancelled { r.cancelled = true; group.cancelAll() } else { launch() }
                 }
             }
-            for key in Set(retry.map(\.gamekey)) where !r.cancelled && !noSession {
+            // Fanatical: o link e pedido de novo em resolveStoreLinks; nao ha
+            // "renovar pedido" do Humble para ela
+            for key in Set(retry.map(\.gamekey)) where !r.cancelled && !noSession
+                && !key.hasPrefix(Fanatical.linkPrefix) {
                 refreshed.insert(key)
                 if await Self.renew(key, with: refreshOrder) {
                     noSession = true
@@ -353,6 +358,7 @@ extension LibraryDatabase {
                 }
             }
             queue = try retry.map { f in var f = f; f.url = try urlOf(f.downloadId); return f }
+            queue = await Self.resolveStoreLinks(queue)
         }
 
         // copias: vinculam ao arquivo ja baixado do mesmo md5
@@ -587,7 +593,9 @@ extension LibraryDatabase {
     /// Nome do arquivo no Humble (ultimo pedaco do caminho do link), ou
     /// titulo + formato quando o link nao tem nome util.
     static func fileName(for f: PlannedFile, url: URL) -> String {
-        let last = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
+        var last = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
+        // Fanatical: "cbd8…6685e.Hands-On Data….pdf" — md5 na frente do nome
+        last = last.replacingOccurrences(of: #"^[0-9a-f]{32}\."#, with: "", options: .regularExpression)
         let name = last.contains(".") ? last : "\(f.title).\(f.format.lowercased())"
         return sanitize(name)
     }

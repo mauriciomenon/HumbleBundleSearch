@@ -597,12 +597,13 @@ public actor LibraryDatabase {
     /// NAO e livro — nao entra na fila nem e "enriquecido" com livro alheio.
     static func isBookSQL(item i: String) -> String {
         """
-        ((EXISTS (SELECT 1 FROM downloads bk WHERE bk.item_id = \(i).id
+        (COALESCE(json_extract(\(i).extras, '$.type'), '') <> 'game' AND (
+         (EXISTS (SELECT 1 FROM downloads bk WHERE bk.item_id = \(i).id
                   AND lower(bk.format) IN (\(bookFormats)))
           AND NOT (\(likeAny("\(i).remote_name", notBookNames))))
          OR NOT EXISTS (SELECT 1 FROM purchases bp
                         JOIN stores bs ON bs.id = bp.store_id
-                        WHERE bp.id = \(i).purchase_id AND bs.name = 'humble'))
+                        WHERE bp.id = \(i).purchase_id AND bs.name = 'humble')))
         """
     }
 
@@ -626,6 +627,7 @@ public actor LibraryDatabase {
         ((EXISTS (SELECT 1 FROM downloads xd WHERE xd.item_id = \(i).id)
           AND NOT EXISTS (SELECT 1 FROM downloads xb WHERE xb.item_id = \(i).id
                           AND lower(xb.format) IN (\(bookFormats))))
+         OR COALESCE(json_extract(\(i).extras, '$.type'), '') = 'game'
          OR \(likeAny("\(i).remote_name", notBookNames + uncatalogedNames)))
         """
     }

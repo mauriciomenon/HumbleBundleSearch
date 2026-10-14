@@ -124,7 +124,7 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   filtro, copiar, aba do agente diário; o enriquecimento grava uma linha
   por livro (o que veio, de qual fonte, por que não veio)
 - **Busca** com histórico (↑/↓ no campo, relógio ao lado, até 30)
-- **Ajustes em abas** (⌘,): Geral, Conta Humble, Metadados, Downloads,
+- **Ajustes em abas** (⌘,): Geral, Contas (Humble e Fanatical), Metadados, Downloads,
   Leitor, Automação, Cópias. Tema (cor e claro/escuro) vale em todas as janelas
 
 ## Requisitos
@@ -190,7 +190,7 @@ de novo.
 3. No app: **Importar…** → escolha o arquivo
 
 **Opção B — sync direto (M2/M3):**
-1. Ajustes → Conta Humble → **Entrar no Humble…**: abre o login do próprio
+1. Ajustes → Contas → **Entrar no Humble…**: abre o login do próprio
    site numa janela do app (armazenamento descartável). O app guarda só a
    sessão `_simpleauth_sess` — e só depois que a API da conta responde 200
    com ela (o Humble dá esse cookie até a visitante anônimo) — no Keychain.
@@ -332,10 +332,10 @@ O mesmo conteúdo, escrito para quem usa o app, está no menu Ajuda (⌘?,
   criado já com permissão 0600 (arquivo temporário + rename atômico, sem
   janela em que fique legível por outros). O arquivo existe porque o
   agente launchd não pode depender de um Keychain destravado.
-- "Sair…" (Ajustes → Conta Humble) apaga os dois.
+- "Sair…" (Ajustes → Contas) apaga os dois.
 
 **Sessão do Safari (opcional)**
-- Com `auto.readSafariSession` ligado (padrão; Ajustes → Conta Humble), o
+- Com `auto.readSafariSession` ligado (padrão; Ajustes → Contas), o
   app lê do `Cookies.binarycookies` do Safari apenas o cookie do Humble.
   Desligado, vale só o login pela janela do app.
 
@@ -354,6 +354,12 @@ O mesmo conteúdo, escrito para quem usa o app, está no menu Ajuda (⌘?,
   - 503 isolado é repetido antes de pausar.
 - Hosts acessados:
   - `humblebundle.com`: conta e downloads;
+  - `fanatical.com` e o servidor de arquivos dela, só se a conta for
+    conectada. O login é feito num `WKWebView` descartável; o app lê só
+    `localStorage.bsauth.token`, aceito depois que `/api/user/orders` responde
+    200, e o guarda no Keychain (`fanatical_token`). O link assinado de cada
+    arquivo (`/api/user/download/<pedido>/<arquivo>`) é pedido na hora do
+    download e nunca é gravado (`Fanatical.swift`);
   - o CDN de imagens do Humble;
   - as fontes de metadados ligadas em Ajustes → Metadados (Google Books,
     Open Library, Apple Books, BrasilAPI, páginas de editora, Amazon).

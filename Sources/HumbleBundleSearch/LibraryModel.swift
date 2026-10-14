@@ -648,6 +648,31 @@ final class LibraryModel {
         }
     }
 
+    /// Pedidos da Fanatical (token da janela de login em Ajustes → Contas).
+    func syncFanatical() async {
+        guard let db else { return }
+        guard let token = Fanatical.token else {
+            alertTitle = "Fanatical"
+            alertMessage = "Entre na sua conta da Fanatical em Ajustes → Contas (⌘,)."
+            return
+        }
+        await withBusy("sync") {
+            do {
+                let r = try await db.syncFanatical(FanaticalAPI(token: token))
+                alertTitle = "Fanatical"
+                alertMessage = "\(r.orders) pedidos, \(r.items) itens (\(r.games) jogos/bônus em Extras), \(r.files) arquivos."
+                await load()
+            } catch is Fanatical.NotLoggedIn {
+                alertTitle = "Fanatical"
+                alertMessage = "A sessão da Fanatical expirou — entre de novo em Ajustes → Contas."
+            } catch {
+                alertTitle = "Falha ao sincronizar a Fanatical"
+                alertMessage = Redact.secrets(error.localizedDescription)
+                Log.write("sync", "fanatical falhou: \(error)")
+            }
+        }
+    }
+
     func syncHumble() async {
         guard let db else { return }
         await withBusy("sync") {
@@ -668,7 +693,7 @@ final class LibraryModel {
             } catch is LibraryDatabase.SyncAuthError {
                 sessionExpired = true
                 alertTitle = "Sincronização"
-                alertMessage = "Sem sessão do Humble — entre na sua conta em Ajustes → Conta Humble (⌘,)"
+                alertMessage = "Sem sessão do Humble — entre na sua conta em Ajustes → Contas (⌘,)"
             } catch {
                 alertTitle = "Falha na sincronização"
                 alertMessage = error.localizedDescription

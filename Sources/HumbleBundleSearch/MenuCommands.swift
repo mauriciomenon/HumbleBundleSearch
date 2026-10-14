@@ -73,6 +73,9 @@ struct AppCommands: Commands {
             Button("Sincronizar com o Humble") { Task { await model.syncHumble() } }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(model.isBusy)
+            Button("Sincronizar com a Fanatical") { Task { await model.syncFanatical() } }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(model.isBusy)
             Button("Completar dados") { model.enrich() }
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(model.enrichBusy)
