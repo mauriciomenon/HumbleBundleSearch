@@ -461,6 +461,30 @@ enum Schema {
                 END;
                 """)
         }
+        // dentro de um gatilho, o OR IGNORE perde para a politica do comando
+        // que disparou: o upsert de downloads (ON CONFLICT DO UPDATE) com um
+        // md5 que o arquivo ja tinha abortava com UNIQUE (1o sync da
+        // Fanatical, 14/10). WHERE NOT EXISTS nao gera conflito nenhum.
+        m.registerMigration("v20-download-md5-trigger-no-conflict") { db in
+            try db.execute(sql: """
+                DROP TRIGGER IF EXISTS downloads_md5_ins;
+                DROP TRIGGER IF EXISTS downloads_md5_upd;
+                CREATE TRIGGER downloads_md5_ins AFTER INSERT ON downloads
+                WHEN length(NEW.md5) = 32 BEGIN
+                    INSERT INTO download_md5s(download_id, md5, source, size_bytes)
+                    SELECT NEW.id, lower(NEW.md5), 'humble', NEW.size_bytes
+                    WHERE NOT EXISTS (SELECT 1 FROM download_md5s
+                                      WHERE download_id = NEW.id AND md5 = lower(NEW.md5));
+                END;
+                CREATE TRIGGER downloads_md5_upd AFTER UPDATE OF md5 ON downloads
+                WHEN length(NEW.md5) = 32 BEGIN
+                    INSERT INTO download_md5s(download_id, md5, source, size_bytes)
+                    SELECT NEW.id, lower(NEW.md5), 'humble', NEW.size_bytes
+                    WHERE NOT EXISTS (SELECT 1 FROM download_md5s
+                                      WHERE download_id = NEW.id AND md5 = lower(NEW.md5));
+                END;
+                """)
+        }
         return m
     }()
 }

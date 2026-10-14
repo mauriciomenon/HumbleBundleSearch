@@ -185,9 +185,14 @@ extension LibraryDatabase {
         let itemId = try upsertItem(Item(purchaseId: purchase, remoteName: item.name,
                                          machineName: "fanatical:" + item._id, extras: json))
         r.items += 1
+        // formato e a chave do arquivo no item: o 2o arquivo do mesmo formato
+        // vira "pdf 2" (como no Humble) em vez de sobrescrever o 1o
+        var seen: [String: Int] = [:]
         for file in (item.downloads ?? []).flatMap({ $0.files ?? [] }) {
             guard var fmt = file.format?.lowercased(), !fmt.isEmpty else { continue }
             if fmt == "mixed" { fmt = "zip" }
+            seen[fmt, default: 0] += 1
+            if seen[fmt]! > 1 { fmt += " \(seen[fmt]!)" }
             _ = try upsertDownload(Download(
                 itemId: itemId, format: fmt, sizeBytes: file.size,
                 url: Fanatical.link(order: order, file: file._id), md5: file.md5))
