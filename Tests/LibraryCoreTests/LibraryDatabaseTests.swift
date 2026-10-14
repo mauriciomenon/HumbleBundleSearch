@@ -1866,6 +1866,10 @@ import GRDB
     }
     #expect(await RateGate().isBlocked("blocked.example.invalid"))
     #expect(await !RateGate().isBlocked("free.example.invalid"))
+    // 503 e instabilidade, nao cota: nao barra o Google por 24 h
+    #expect(RateGate.defaultCooldown(for: "www.googleapis.com", status: 503) == 900)
+    #expect(RateGate.defaultCooldown(for: "www.googleapis.com", status: 429) == 86_400)
+    #expect(RateGate.defaultCooldown(for: "openlibrary.org", status: 429) == 3600)
     // chave nova salva: unblock tira do banco — outro processo deixa de ver
     let g = RateGate()
     await g.unblock("blocked.example.invalid")

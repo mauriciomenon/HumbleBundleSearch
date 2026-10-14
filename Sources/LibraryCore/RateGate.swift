@@ -107,10 +107,13 @@ public actor RateGate {
         }
     }
 
-    /// Bloqueio sem `Retry-After`: cota diária do Google zera em ~24 h;
-    /// o resto costuma liberar em 1 h.
-    static func defaultCooldown(for host: String) -> TimeInterval {
-        host == "www.googleapis.com" ? 24 * 3600 : 3600
+    /// Bloqueio sem `Retry-After`: cota diária do Google (429/403) zera em
+    /// ~24 h; o resto costuma liberar em 1 h. 503 é servidor fora do ar
+    /// por instantes, não cota: 15 min (14/10 um 503 do Google na 1ª
+    /// chamada barrou a chave nova por 24 h).
+    static func defaultCooldown(for host: String, status: Int) -> TimeInterval {
+        if status == 503 { return 15 * 60 }
+        return host == "www.googleapis.com" ? 24 * 3600 : 3600
     }
 
     /// GET pelo portão. 200 → dados; 429/403/503 → bloqueia o host e
@@ -165,7 +168,8 @@ public actor RateGate {
             return (data, http)
         case 429, 403, 503:
             let retry = http.value(forHTTPHeaderField: "Retry-After")
-                .flatMap(TimeInterval.init) ?? Self.defaultCooldown(for: host)
+                .flatMap(TimeInterval.init)
+                ?? Self.defaultCooldown(for: host, status: http.statusCode)
             let until = Date().addingTimeInterval(retry)
             block(host, until: until, code: http.statusCode)
             throw Blocked(host: host, until: until)

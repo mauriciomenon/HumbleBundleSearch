@@ -34,5 +34,5 @@ EOF
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl enable "gui/$(id -u)/com.menon.humblebundlesearch.sync"  # desativado = bootstrap falha e nada roda
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "instalado: sync+enrich diário 09:00 → $PLIST (log: $LOG)"
+echo "instalado: sync+enrich diário 09:00 (reserva 09:30) → $PLIST (log: $LOG)"
 echo "remover:   launchctl bootout gui/$(id -u) '$PLIST'"
