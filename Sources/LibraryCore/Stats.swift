@@ -17,6 +17,8 @@ public struct LibraryStats: Sendable {
     public var itemsPerStore: [StatPoint] = []
     public var totalPurchases = 0
     public var totalItems = 0
+    /// Itens da secao Extras (fora de toda contagem de livros).
+    public var totalExtras = 0
     public var totalWorks = 0
     /// Selo da barra lateral "Livros (Obras)": mesma contagem da lista.
     public var worksListed = 0
@@ -36,7 +38,9 @@ public enum HealthGap: String, CaseIterable, Sendable {
     /// Condicao sobre `i` (items), `e` (editions) e `w` (works), ambos
     /// LEFT JOIN — livro sem edicao conta como sem todos os metadados.
     var condition: String {
-        let book = LibraryDatabase.isBookSQL(item: "i")
+        // extras (cupom, jogo, previa, revista) nao sao lacuna da biblioteca:
+        // contam so em `.nonBook`, que aponta para a secao Extras
+        let book = "NOT \(LibraryDatabase.extrasSQL(item: "i"))"
         let gap: String
         switch self {
         case .noTitle: gap = "COALESCE(TRIM(w.title),'') = ''"
@@ -159,16 +163,22 @@ extension LibraryDatabase {
                 GROUP BY s.name ORDER BY value DESC, label
                 """)
             s.totalPurchases = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM purchases") ?? 0
-            s.totalItems = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM items") ?? 0
+            // extras (cupom, jogo, previa, revista) nao contam como livro
+            let lib = "NOT \(LibraryDatabase.extrasSQL(item: "i"))"
+            s.totalItems = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM items i WHERE \(lib)") ?? 0
+            s.totalExtras = try Int.fetchOne(d, sql: """
+                SELECT COUNT(*) FROM items i WHERE \(LibraryDatabase.extrasSQL(item: "i"))
+                """) ?? 0
             // mesma unidade da Pesquisa e da saude: obra com copia, e livro
             // ainda sem edicao conta como obra propria (obra sem copia nao)
             s.totalWorks = try Int.fetchOne(d, sql: """
                 SELECT COUNT(DISTINCT COALESCE(e.work_id, -i.id))
-                FROM items i LEFT JOIN editions e ON e.id = i.edition_id
+                FROM items i LEFT JOIN editions e ON e.id = i.edition_id WHERE \(lib)
                 """) ?? 0
             // o que a lista "Livros (Obras)" mostra: so obras com edicao e copia
             s.worksListed = try Int.fetchOne(d, sql: """
                 SELECT COUNT(DISTINCT e.work_id) FROM items i JOIN editions e ON e.id = i.edition_id
+                WHERE \(lib)
                 """) ?? 0
             s.totalDownloads = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM downloads") ?? 0
             s.totalBytes = try Int64.fetchOne(d,

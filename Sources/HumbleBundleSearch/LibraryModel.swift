@@ -7,10 +7,14 @@ enum SidebarSel: Hashable {
     case stats
     case compare
     case search
+    /// cupom, jogo, assinatura, previa, revista: listados com download,
+    /// fora de toda contagem de livros
+    case extras
     case purchase(Int64)
 
     var key: String {
         switch self {
+        case .extras: "extras"
         case .all: "all"
         case .works: "works"
         case .stats: "stats"
@@ -25,6 +29,15 @@ enum SidebarSel: Hashable {
         if case .purchase = self { return true }
         return false
     }
+}
+
+/// Pedido da barra de menus para a janela principal — quem executa e a
+/// janela (ela tem as sheets, a selecao e os paineis). Cada observador
+/// zera so os casos que atende.
+enum UICommand: Equatable {
+    case addBook, importFile, exportCSV, resetColumns, back
+    case readSelected, enrichSelected, deleteSelected, mergeSelected
+    case focusSearch, advancedConditions
 }
 
 @Observable @MainActor
@@ -196,6 +209,11 @@ final class LibraryModel {
     private var purchasesSortedBy: LibraryDatabase.PurchaseSort?
     var dupOnly = false
     var selection: SidebarSel = .all
+    var uiCommand: UICommand?
+    /// Itens/obras selecionados na janela — a barra de menus habilita
+    /// "Ler", "Apagar", "Mesclar" por aqui.
+    var selectedItemCount = 0
+    var selectedWorkCount = 0
 
     var pendingCount = 0
     /// Sem chave do Google Books o enriquecimento nao tem fonte de sinopse.
@@ -393,6 +411,7 @@ final class LibraryModel {
         case .stats: "Estatísticas"
         case .compare: "Comparar bundle"
         case .search: "Pesquisa"
+        case .extras: "Extras (não contam)"
         case .purchase(let id):
             purchases.first { $0.id == id }?.title ?? "bundle"
         }
@@ -572,6 +591,8 @@ final class LibraryModel {
                 // detalhe caía num fallback duplicado
                 items = (try await db?.itemRows(
                     purchaseId: selectedPurchaseId, sort: sortMode)) ?? []
+            case .extras:
+                items = (try await db?.itemRows(scope: .extras, sort: sortMode)) ?? []
             case .all:
                 let fuzzy = fuzzyMode && !searchText.isEmpty
                 var rows = try await db?.itemRows(
@@ -580,7 +601,7 @@ final class LibraryModel {
                     publisher: publisherFilter, year: yearFilter,
                     pubYear: pubYearFilter, author: authorFilter,
                     store: storeFilter, pendingOnly: pendingOnly,
-                    sort: sortMode) ?? []
+                    scope: .library, sort: sortMode) ?? []
                 if fuzzy {
                     rows = rows
                         .compactMap { row -> (ItemRow, Int)? in

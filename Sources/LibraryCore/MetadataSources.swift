@@ -36,7 +36,13 @@ public enum MetadataSources {
     /// NENHUMA fonte respondeu (sem internet, todas barradas): nao e "livro
     /// nao encontrado". Quem marca "ja tentei" NAO pode marcar nesse caso —
     /// senao uma rodada offline trava centenas de livros por 30 dias.
-    public struct Unreachable: Error {}
+    public struct Unreachable: Error, CustomStringConvertible {
+        public init() {}
+        // no log aparecia "Unreachable()" — parecia defeito do app
+        public var description: String {
+            "nenhuma fonte respondeu agora (fora do ar ou em pausa) — tenta de novo depois"
+        }
+    }
 
     public static func byTitle(_ title: String) async throws -> EditionDraft? {
         try await byTitle(title, payee: nil)
@@ -84,16 +90,16 @@ public enum MetadataSources {
     /// passa a vez; se TODAS falharam sem responder, lanca `Unreachable`.
     static func first(_ chain: [(name: String, fetch: Source)], _ query: String,
                       accept: (EditionDraft) -> Bool) async throws -> EditionDraft? {
-        var answered = false
         var failed = false
         for source in chain {
             if Task.isCancelled { return nil }
             do {
                 let d = try await source.fetch(query)
-                answered = true
                 if let d, accept(d) { return d }
             } catch let e as RateGate.HTTPStatus where e.code == 404 || e.code == 410 {
-                answered = true // "nao existe" e resposta
+                continue // "nao existe" e resposta
+            } catch is SourceDisabled {
+                continue // desligada em Ajustes: nao perguntou, nao falhou
             } catch is BrasilAPI.NotApplicable {
                 continue // ISBN nao brasileiro: a fonte nao se aplica, nao falhou
             } catch {
@@ -103,8 +109,9 @@ public enum MetadataSources {
         }
         // "nao achei" so vale quando NENHUMA fonte falhou: Google sem cota +
         // OpenLibrary sem o livro gravava 30 dias de espera para um livro que
-        // o Google nunca chegou a procurar (341 pendentes sem nunca serem tentados)
-        if !answered || failed { throw Unreachable() }
+        // o Google nunca chegou a procurar (341 pendentes sem nunca serem tentados).
+        // Todas puladas (desligadas/nao se aplicam) = nada a perguntar: nil.
+        if failed { throw Unreachable() }
         return nil
     }
 }
@@ -126,6 +133,41 @@ public enum AppleBooks {
         ]
         let (data, _) = try await RateGate.shared.data(from: c.url!)
         return parse(data, title: title)
+    }
+
+    /// Sinopse do Apple para um livro que JA tem autor conhecido. Ultima
+    /// fonte de sinopse: Google e OpenLibrary nao tem a de muito ebook
+    /// Packt/Apress/Pearson (ensaio com rede, 14/10), o Apple tem.
+    public static func synopsis(title: String, authors: [String]) async throws -> String? {
+        let words = title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        guard words.count >= 2, !authors.isEmpty else { return nil }
+        var c = URLComponents(string: "https://itunes.apple.com/search")!
+        c.queryItems = [
+            URLQueryItem(name: "term", value: title),
+            URLQueryItem(name: "entity", value: "ebook"),
+            URLQueryItem(name: "limit", value: "5"),
+        ]
+        let (data, _) = try await RateGate.shared.data(from: c.url!)
+        return pickSynopsis(data, title: title, authors: authors)
+    }
+
+    /// Titulo principal identico E pelo menos um autor em comum (sobrenome):
+    /// o Apple nao informa editora, entao o autor e a trava contra pegar a
+    /// sinopse de um homonimo. Varios candidatos que passam: o mais longo.
+    static func pickSynopsis(_ data: Data, title: String, authors: [String]) -> String? {
+        func lastNames(_ names: [String]) -> Set<String> {
+            Set(names.compactMap { n in
+                n.split(whereSeparator: { $0 == " " || $0 == "." }).last
+                    .map { LibraryDatabase.normalizeTitle(String($0)) }
+            }.filter { $0.count >= 2 })
+        }
+        let known = lastNames(authors)
+        guard !known.isEmpty else { return nil }
+        return drafts(data, title: title)
+            .filter { !lastNames($0.authors).isDisjoint(with: known) }
+            .compactMap { $0.description }
+            .filter { $0.count >= 80 }
+            .max(by: { $0.count < $1.count })
     }
 
     /// Resultado cujo titulo bate; separado pra teste sem rede. Dois
@@ -185,6 +227,8 @@ public enum AppleBooks {
     /// Action".
     static func sameMainTitle(_ a: String, _ b: String) -> Bool {
         func core(_ s: String) -> String {
+            // "Data Structures & Algorithms" = "Data Structures and Algorithms"
+            let s = s.replacingOccurrences(of: " & ", with: " and ")
             var m = s.split(separator: ":", maxSplits: 1).first.map(String.init) ?? s
             m = m.replacingOccurrences(
                 of: #"[,(\-–]?\s*(\d+(st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(edition|ed\.?)\)?"#,

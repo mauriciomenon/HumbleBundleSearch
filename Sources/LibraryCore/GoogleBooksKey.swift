@@ -25,7 +25,7 @@ public enum GoogleBooksKey {
             let (data, resp) = try await fetch(URLRequest(url: c.url!))
             return interpret(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, body: data)
         } catch {
-            return .other(error.localizedDescription)
+            return .other(Redact.secrets(error.localizedDescription))
         }
     }
 

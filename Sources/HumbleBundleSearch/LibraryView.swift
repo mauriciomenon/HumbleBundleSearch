@@ -91,6 +91,7 @@ struct LibraryView: View {
     @State private var showImporter = false
     @State private var showLogin = false
     @State private var showAddBook = false
+    @FocusState private var toolbarSearchFocused: Bool
     @State private var deleteConfirm: PurchaseRow?
     // 0 = padrão atual; ±1/±2 = um passo de Dynamic Type por vez
     @Pref("uiFontSize") private var fontStep = 0
@@ -213,10 +214,6 @@ struct LibraryView: View {
         // seu .searchable: trocar Todos<->Obras removia um e inseria
         // outro com o mesmo identificador e o NSToolbar abortava o app
         // (crash 2026-10-09); em Stats/Comparar/bundle nem havia busca.
-        .searchable(text: $model.searchText, placement: .toolbar,
-                    prompt: model.selection == .works
-                        ? "Buscar obras: título ou autor"
-                        : "Buscar na biblioteca: título, autor, editora, ISBN")
         .onChange(of: model.searchText) { _, q in
             // busca e global: digitar fora das listas leva pra Todos
             switch model.selection {
@@ -244,6 +241,35 @@ struct LibraryView: View {
             model.readerError = nil
         }
         .onChange(of: model.selection) { model.closeReader() }
+        // barra de menus: habilita Ler/Apagar/Mesclar e executa pedidos
+        .onChange(of: selectedItems, initial: true) { model.selectedItemCount = selectedItems.count }
+        .onChange(of: selectedWorks, initial: true) { model.selectedWorkCount = selectedWorks.count }
+        .onChange(of: model.uiCommand) { _, cmd in
+            guard let cmd else { return }
+            switch cmd {
+            case .addBook: showAddBook = true
+            case .importFile: showImporter = true
+            case .exportCSV: exportCSV()
+            case .resetColumns: resetColumns()
+            case .back: goBack()
+            case .readSelected:
+                guard let id = effectiveItemSelection,
+                      let row = model.items.first(where: { $0.id == id }),
+                      let f = formatList(row.formats).first else { break }
+                Task { await model.openReader(itemId: id, format: f,
+                                              title: row.displayTitle ?? row.remoteName) }
+            case .enrichSelected:
+                let ids = model.items.filter { selectedItems.contains($0.id) && $0.needsEnrich }.map(\.id)
+                if !ids.isEmpty { model.enrichSelected(Set(ids)) }
+            case .deleteSelected:
+                if !selectedItems.isEmpty { deleteItemsConfirm = selectedItems }
+            case .mergeSelected:
+                if selectedWorks.count > 1 { mergeConfirm = selectedWorks }
+            case .focusSearch: toolbarSearchFocused = true
+            case .advancedConditions: return // ActiveFiltersBar
+            }
+            model.uiCommand = nil
+        }
         .task {
             // o agente diário grava no banco por fora — sem poll, o app
             // aberto exibia "sync parado"/pendências de ontem pra sempre
@@ -261,104 +287,59 @@ struct LibraryView: View {
             return !providers.isEmpty
         }
         .toolbar {
+            // atalhos moraram aqui; agora estao na barra de menus (que
+            // funciona sem mouse e sem a toolbar visivel) — repetir aqui
+            // registraria o mesmo atalho duas vezes
+            // blocos: exibicao | operacoes do dia a dia | avancado (o enrich
+            // mexe em todos os dados) — no macOS 26+ cada bloco vira uma
+            // capsula separada
             ToolbarItem {
-                // filtros sairam daqui pro botao Filtrar acima da lista —
-                // o icone sem rotulo na toolbar ninguem achava
-                Menu {
-                    Picker("Ordenar por", selection: $model.sortMode) {
-                        Text("Título").tag(LibraryDatabase.ItemSort.title)
-                        Text("Autor").tag(LibraryDatabase.ItemSort.author)
-                        Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
-                        Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
-                        Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
-                        Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
-                    }
-                    Divider()
-                    Menu("Tamanho da fonte") { FontSizeMenuItems() }
-                    // tema so existia em Ajustes (⌘,) — ninguem achava
-                    Picker("Tema", selection: $appTheme) {
-                        ForEach(AppTheme.allCases) { t in
-                            Text(t.name).tag(t.rawValue)
-                        }
-                    }
-                    Button("Restaurar proporção de colunas") {
-                        colGen += 1 // invalida writes agendados
-                        colArmed = false
-                        colSidebarFrac = 0; colMiddleFrac = 0
-                        // o autosave do NSSplitView e regravado durante a
-                        // sessao — sem apagar, o proximo launch restaura
-                        // o pixel antigo e ignora os tercos
-                        for k in UserDefaults.standard
-                            .dictionaryRepresentation().keys
-                        where k.hasSuffix(", SidebarNavigationSplitView") {
-                            UserDefaults.standard.removeObject(forKey: k)
-                        }
-                        colResetID += 1
-                    }
-                } label: {
-                    Label("Opções", systemImage: "ellipsis.circle")
+                // era "Opções" com reticencias: ninguem sabia o que tinha
+                Menu { DisplayMenuItems(model: model) } label: {
+                    Label("Exibição", systemImage: "textformat.size")
                 }
+                .help("Exibição: ordem da lista, aparência (sistema/claro/escuro), cor do tema, tamanho do texto, colunas")
             }
-            ToolbarItem {
-                Button {
-                    let p = NSSavePanel()
-                    p.nameFieldStringValue = "biblioteca.csv"
-                    p.allowedContentTypes = [.commaSeparatedText]
-                    if p.runModal() == .OK, let url = p.url {
-                        Task {
-                            if let csv = await model.exportCSV() {
-                                do {
-                                    try csv.write(to: url, atomically: true,
-                                                  encoding: .utf8)
-                                } catch {
-                                    model.alertTitle = "Falha na exportação"
-                                    model.alertMessage = error.localizedDescription
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Exportar CSV", systemImage: "square.and.arrow.up")
+            if #available(macOS 26, *) { ToolbarSpacer(.fixed) }
+            ToolbarItemGroup {
+                Button { Task { await model.syncHumble() } } label: {
+                    Label("Sincronizar", systemImage: "arrow.triangle.2.circlepath")
                 }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-                .help("Exporta a biblioteca inteira em CSV (re-importável)")
+                .disabled(model.isBusy)
+                .help("Sincronizar (⌘R): busca compras novas na sua conta do Humble")
+                Button { showAddBook = true } label: {
+                    Label("Adicionar", systemImage: "plus")
+                }
+                .help("Adicionar livro (⇧⌘N): cadastra um livro à mão, de qualquer loja ou físico")
+                Button { showImporter = true } label: {
+                    Label("Importar…", systemImage: "tray.and.arrow.down")
+                }
+                .help("Importar (⌘I): lê um humble-export.json ou um CSV exportado pelo app")
+                Button { exportCSV() } label: {
+                    Label("Exportar CSV", systemImage: "tray.and.arrow.up")
+                }
+                .help("Exportar CSV (⇧⌘E): salva a biblioteca inteira numa planilha (dá para importar de volta)")
+                Button { openWindow(id: "books") } label: {
+                    Label("Baixar livros", systemImage: "arrow.down.circle")
+                }
+                .help("Baixar livros (⇧⌘D): baixa e organiza os arquivos dos livros numa pasta")
             }
-            ToolbarItem {
+            if #available(macOS 26, *) { ToolbarSpacer(.fixed) }
+            ToolbarItemGroup {
                 Button { model.enrich() } label: {
                     Label("Completar dados", systemImage: "wand.and.stars")
                 }
                 // enrichBusy inclui o processo separado — isBusy sozinho
                 // deixava o botao clicavel com o filho ja rodando
                 .disabled(model.enrichBusy)
-                .keyboardShortcut("e", modifiers: .command)
-                .help("Busca metadados (ISBN, autor, editora, capa, sinopse) no Google Books e OpenLibrary")
+                .help("Completar dados (⌘E): busca ISBN, autor, editora, capa e sinopse no Google Books, OpenLibrary e outras fontes")
             }
-            ToolbarItem {
-                Button { Task { await model.syncHumble() } } label: {
-                    Label("Sincronizar", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(model.isBusy)
-                .keyboardShortcut("r", modifiers: .command)
-                .help("Busca compras novas na sua conta do Humble (Ajustes → Conta Humble)")
-            }
-            ToolbarItem {
-                Button { showAddBook = true } label: {
-                    Label("Adicionar", systemImage: "plus")
-                }
-                .help("Adiciona um livro manualmente (qualquer loja, até físico)")
-            }
-            ToolbarItem {
-                Button { showImporter = true } label: {
-                    Label("Importar…", systemImage: "square.and.arrow.down")
-                }
-                .keyboardShortcut("i", modifiers: .command)
-            }
-            ToolbarItem {
-                Button { openWindow(id: "books") } label: {
-                    Label("Baixar livros", systemImage: "arrow.down.circle")
-                }
-                .help("Baixa e organiza os arquivos dos livros numa pasta (janela própria, ⌘⇧D)")
-            }
+            if #available(macOS 26, *) { ToolbarSpacer(.fixed) }
+            // campo proprio no lugar do .searchable: o nativo nao deixa
+            // mudar largura nem a cor da borda (cinza atenuado). Mesmo
+            // visual, 50% mais largo, contorno em cor cheia. Um item fixo
+            // so: dois .searchable trocando derrubavam o NSToolbar (09/10)
+            ToolbarItem { toolbarSearch }
             ToolbarItem(placement: .status) {
                 // enrich em processo separado nao sobe isBusy — entra
                 // aqui pelo enrichChildRunning (banner + Cancelar=kill)
@@ -476,6 +457,58 @@ struct LibraryView: View {
         model.pushBack(items: selectedItems, works: selectedWorks)
     }
 
+    private var toolbarSearch: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(model.selection == .works
+                          ? "Buscar obras: título ou autor"
+                          : "Buscar na biblioteca: título, autor, editora, ISBN",
+                      text: $model.searchText)
+                .textFieldStyle(.plain)
+                .focused($toolbarSearchFocused)
+            if !model.searchText.isEmpty {
+                Button { model.searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Limpar busca")
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .frame(width: 330) // nativo ~220
+        .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)).themeShadow())
+        .overlay(Capsule().stroke(Palette.accent, lineWidth: 1))
+    }
+
+    private func exportCSV() {
+        let p = NSSavePanel()
+        p.nameFieldStringValue = "biblioteca.csv"
+        p.allowedContentTypes = [.commaSeparatedText]
+        guard p.runModal() == .OK, let url = p.url else { return }
+        Task {
+            guard let csv = await model.exportCSV() else { return }
+            do {
+                try csv.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                model.alertTitle = "Falha na exportação"
+                model.alertMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func resetColumns() {
+        colGen += 1 // invalida writes agendados
+        colArmed = false
+        colSidebarFrac = 0; colMiddleFrac = 0
+        // o autosave do NSSplitView e regravado durante a sessao — sem
+        // apagar, o proximo launch restaura o pixel antigo e ignora os tercos
+        for k in UserDefaults.standard.dictionaryRepresentation().keys
+        where k.hasSuffix(", SidebarNavigationSplitView") {
+            UserDefaults.standard.removeObject(forKey: k)
+        }
+        colResetID += 1
+    }
+
     private func goBack() {
         guard let s = model.popBack() else { return }
         selectedItems = s.items
@@ -494,7 +527,7 @@ struct LibraryView: View {
                     Label("Voltar para \(model.sectionName(last.selection))",
                           systemImage: "chevron.backward")
                 }
-                .keyboardShortcut("[", modifiers: .command)
+                // ⌘[ mora no menu Exibir → Voltar (vale mesmo sem esta barra)
                 .help("Volta para onde você estava (⌘[)")
                 Spacer()
             }
@@ -584,6 +617,13 @@ struct LibraryView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Abre a janela Baixar livros (⌘⇧D)")
+                // cupom, jogo, assinatura, previa, revista: aqui com download,
+                // fora de toda contagem (badge cinza, nao o do tema)
+                sideLabel("Extras (não contam)", "gift")
+                    .foregroundStyle(.secondary)
+                    .help("Itens que vieram nas compras mas não são livros catalogáveis: cupons, jogos, assinaturas, prévias de lançamento e revistas. Ficam aqui para baixar e não entram em nenhuma contagem.")
+                    .badge(model.stats?.totalExtras ?? 0)
+                    .tag(SidebarSel.extras)
             } header: {
                 Text("Biblioteca")
                     .font(rounded(.caption, weight: .bold))
@@ -847,6 +887,7 @@ struct LibraryView: View {
                 }
                 detailContent
             }
+            .environment(\.themeDecor, false)
         }
     }
 
@@ -1247,6 +1288,8 @@ struct ItemDetailContent: View {
     var onLinkItem: (() -> Void)? = nil
     /// Vincula varrendo as pastas com livros configuradas (Ajustes → Geral).
     var onLinkAll: (() -> Void)? = nil
+    /// Baixa um arquivo (formato) que ainda nao esta no disco.
+    var onDownloadFile: ((String) -> Void)? = nil
     /// False até o primeiro fetch terminar — senão "Metadados pendentes"
     /// pisca no hero durante o carregamento de um livro completo.
     var loaded = true
@@ -1316,7 +1359,7 @@ struct ItemDetailContent: View {
 
                 // metadados em grade — "Editar metadados" (com trocar capa
                 // dentro) mora no menu "…" do cabeçalho do card
-                SectionCard(title: "Edição", icon: "info.circle") {
+                SectionCard(title: "Dados do Livro", icon: "info.circle") {
                     // menu sempre visível (fonte/config vivem aqui) — só
                     // "Editar metadados" depende de haver edição
                     Menu {
@@ -1349,37 +1392,14 @@ struct ItemDetailContent: View {
                         MetaField(label: "ISBN-10", value: e?.isbn10)
                         MetaField(label: "Páginas", value: e?.pages.map(String.init))
                         MetaField(label: "Idioma", value: e?.language)
-                        MetaField(label: "Tipo",
-                                  value: e?.kind.map { $0 == "print" ? "Físico" : "Digital" })
-                        MetaField(label: "Local", value: e?.place)
-                        MetaField(label: "Série", value: e?.series)
+                        // lista de cidades → pais da sede (PublicationPlace)
+                        MetaField(label: "Local", value: PublicationPlace.display(
+                            place: e?.place,
+                            publisher: e?.publisher ?? extrasValue(row.extras, "payee")))
                     }
                     if edition == nil {
                         Text("Sem metadados — use Completar dados")
                             .font(uiStyle(.caption)).foregroundStyle(.secondary)
-                    }
-                    if let cats = edition?.categories, !cats.isEmpty {
-                        FlowLayout(spacing: 6) {
-                            ForEach(cats, id: \.self) { cat in
-                                Text(cat)
-                                    .font(uiStyle(.caption2, weight: .medium))
-                                    .padding(.horizontal, 7).padding(.vertical, 3)
-                                    .background(Palette.accent.opacity(0.15), in: .capsule)
-                                    .foregroundStyle(Palette.accent)
-                            }
-                        }
-                    }
-                    if let src = edition?.sourceURL {
-                        Button {
-                            NSWorkspace.shared.open(src)
-                        } label: {
-                            Label("Fonte: \(edition?.sourceName ?? "externa")",
-                                  systemImage: "arrow.up.right.square")
-                                .font(uiStyle(.caption, weight: .semibold))
-                        }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .help("Abre o volume que originou estes metadados")
-                        .padding(.top, 2)
                     }
                 }
 
@@ -1437,6 +1457,13 @@ struct ItemDetailContent: View {
                     }
                 }
 
+                if let desc = edition?.description, !desc.isEmpty {
+                    SectionCard(title: "Sobre", icon: "text.alignleft") {
+                        Text(HTMLEntities.decode(desc)).font(uiStyle(.callout)).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+
                 if !downloads.isEmpty {
                     SectionCard(title: "Arquivos", icon: "arrow.down.doc") {
                         // menu sempre visível — as ações de vínculo ficam
@@ -1465,59 +1492,23 @@ struct ItemDetailContent: View {
                         .fixedSize()
                         .help("Vincula arquivos locais por md5")
                     } content: {
-                        ForEach(downloads) { dl in
-                            HStack {
-                                FormatChip(format: dl.format,
-                                           action: onOpenFormat.map { open in { open(dl.format) } })
-                                if let path = dl.localPath,
-                                   case .volumeOffline(let vol) = LocalFileStatus.of(path) {
-                                    // disco externo desplugado: o arquivo existe,
-                                    // so nao da pra abrir agora — nao e "sumiu"
-                                    Label("disco “\(vol)” desconectado",
-                                          systemImage: "externaldrive.badge.xmark")
-                                        .font(uiStyle(.caption))
-                                        .foregroundStyle(.secondary)
-                                        .help("Conecte o disco para abrir: \(path)")
-                                } else if let path = dl.localPath,
-                                          LocalFileStatus.of(path) == .missing {
-                                    Label("arquivo não encontrado",
-                                          systemImage: "questionmark.folder")
-                                        .font(uiStyle(.caption))
-                                        .foregroundStyle(Palette.accent)
-                                        .help("Movido ou apagado: \(path). Use "
-                                              + "\"Vincular arquivos\" para achar de novo.")
-                                } else if let path = dl.localPath {
-                                    Image(systemName: "internaldrive")
-                                        .foregroundStyle(Palette.accent)
-                                        .help("No disco: \(path)")
-                                    Button("Revelar") {
-                                        NSWorkspace.shared.activateFileViewerSelecting(
-                                            [URL(fileURLWithPath: path)])
-                                    }
-                                    .controlSize(.small)
-                                    .buttonStyle(.borderless)
-                                    Button("Abrir") {
-                                        NSWorkspace.shared.open(
-                                            URL(fileURLWithPath: path))
-                                    }
-                                    .controlSize(.small)
-                                    .buttonStyle(.borderless)
-                                    .help("Abre no aplicativo padrão do formato")
+                        // Grid: chips de largura diferente (pdf/epub/supplement)
+                        // desalinhavam icone, Revelar e Abrir de uma linha pra outra
+                        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                            ForEach(downloads) { dl in
+                                GridRow {
+                                    FormatChip(format: dl.format,
+                                               action: onOpenFormat.map { open in { open(dl.format) } })
+                                    fileStatusCells(dl)
+                                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                                    Text(dl.sizeBytes.map {
+                                        ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+                                    } ?? "")
+                                    .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                                    .gridColumnAlignment(.trailing)
                                 }
-                                Spacer()
-                                Text(dl.sizeBytes.map {
-                                    ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
-                                } ?? "")
-                                .font(uiStyle(.caption)).foregroundStyle(.secondary)
                             }
                         }
-                    }
-                }
-
-                if let desc = edition?.description, !desc.isEmpty {
-                    SectionCard(title: "Sobre", icon: "text.alignleft") {
-                        Text(desc).font(uiStyle(.callout)).foregroundStyle(.secondary)
-                            .textSelection(.enabled)
                     }
                 }
 
@@ -1533,11 +1524,59 @@ struct ItemDetailContent: View {
                     }
                 }
 
-                // por ultimo: de onde veio cada dado que esta na ficha
-                if !provenance.isEmpty {
+                // fora do padrao da ficha: tipo, serie, assuntos — so o que existe
+                let kind = edition?.kind.map { $0 == "print" ? "Físico" : "Digital" }
+                let series = edition?.series.flatMap { $0.isEmpty ? nil : $0 }
+                let cats = edition?.categories ?? []
+                if kind != nil || series != nil || !cats.isEmpty {
+                    SectionCard(title: "Dados Complementares", icon: "square.stack.3d.up") {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
+                                  spacing: 12) {
+                            if let kind { MetaField(label: "Tipo", value: kind) }
+                            if let series { MetaField(label: "Série", value: series) }
+                        }
+                        if !cats.isEmpty {
+                            FlowLayout(spacing: 6) {
+                                ForEach(cats, id: \.self) { cat in
+                                    Text(cat)
+                                        .font(uiStyle(.caption2, weight: .medium))
+                                        .padding(.horizontal, 7).padding(.vertical, 3)
+                                        .background(Palette.accent.opacity(0.15), in: .capsule)
+                                        .foregroundStyle(Palette.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // por ultimo: de onde veio cada dado. Uma linha (a fonte do
+                // registro) visivel; o detalhe por campo fica recolhido
+                if !provenance.isEmpty || edition?.sourceURL != nil {
                     SectionCard(title: "Origem dos dados", icon: "point.3.connected.trianglepath.dotted") {
                         VStack(alignment: .leading, spacing: 8) {
-                            ForEach(provenance) { p in ProvenanceRow(p: p) }
+                            if let src = edition?.sourceURL {
+                                Button {
+                                    NSWorkspace.shared.open(src)
+                                } label: {
+                                    Label("Fonte: \(edition?.sourceName ?? "externa")",
+                                          systemImage: "arrow.up.right.square")
+                                        .font(uiStyle(.callout))
+                                }
+                                .buttonStyle(.plain).foregroundStyle(Palette.accent)
+                                .help("Abre o registro que originou estes metadados")
+                            } else if let first = provenance.first {
+                                ProvenanceRow(p: first)
+                            }
+                            let rest = edition?.sourceURL != nil ? provenance : Array(provenance.dropFirst())
+                            if !rest.isEmpty {
+                                DisclosureGroup("De onde veio cada campo (\(rest.count))") {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        ForEach(rest) { p in ProvenanceRow(p: p) }
+                                    }
+                                    .padding(.top, 6)
+                                }
+                                .font(uiStyle(.callout))
+                            }
                         }
                     }
                 }
@@ -1545,9 +1584,51 @@ struct ItemDetailContent: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    /// Estado do arquivo em 3 colunas da grade (icone · Revelar · Abrir);
+    /// aviso de disco/arquivo ausente ocupa as 3.
+    @ViewBuilder
+    private func fileStatusCells(_ dl: Download) -> some View {
+        if let path = dl.localPath,
+           case .volumeOffline(let vol) = LocalFileStatus.of(path) {
+            // disco externo desplugado: o arquivo existe, so nao abre agora
+            Label("disco “\(vol)” desconectado", systemImage: "externaldrive.badge.xmark")
+                .font(uiStyle(.caption)).foregroundStyle(.secondary)
+                .help("Conecte o disco para abrir: \(path)")
+                .gridCellColumns(3)
+        } else if let path = dl.localPath, LocalFileStatus.of(path) == .missing {
+            Label("arquivo não encontrado", systemImage: "questionmark.folder")
+                .font(uiStyle(.caption)).foregroundStyle(Palette.accent)
+                .help("Movido ou apagado: \(path). Use \"Vincular arquivos\" para achar de novo.")
+                .gridCellColumns(3)
+        } else if let path = dl.localPath {
+            Image(systemName: "internaldrive")
+                .foregroundStyle(Palette.accent)
+                .help("No disco: \(path)")
+            Button("Revelar") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            }
+            .controlSize(.small).buttonStyle(.borderless)
+            Button("Abrir") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                .controlSize(.small).buttonStyle(.borderless)
+                .help("Abre no aplicativo padrão do formato")
+        } else if let onDownloadFile {
+            Button {
+                onDownloadFile(dl.format)
+            } label: {
+                Label("Baixar", systemImage: "arrow.down.circle")
+            }
+            .controlSize(.small).buttonStyle(.borderless)
+            .help("Baixa este arquivo para a pasta de download (Ajustes → Downloads)")
+            .gridCellColumns(3)
+        } else {
+            Color.clear.frame(width: 1, height: 1).gridCellColumns(3)
+        }
+    }
 }
 
 struct ItemDetailView: View {
+    @Environment(\.openWindow) private var openWindow
     let row: ItemRow
     var model: LibraryModel
     var onShowWork: ((Int64) -> Void)? = nil
@@ -1610,6 +1691,10 @@ struct ItemDetailView: View {
                                       await model.linkConfiguredFolders()
                                       downloads = await model.read("arquivos do livro") { try await model.db?.downloads(itemId: row.id) } ?? []
                                   }
+                              },
+                              onDownloadFile: { format in
+                                  model.booksFolder.startOne(model.db, item: row.id, format: format)
+                                  openWindow(id: "books") // progresso e resultado ficam la
                               },
                               loaded: loaded, provenance: provenance)
                 .padding()

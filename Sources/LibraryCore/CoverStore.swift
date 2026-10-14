@@ -278,6 +278,8 @@ extension LibraryDatabase {
             let data: Data
             do { (data, _) = try await RateGate.shared.data(from: url) } catch is RateGate.Blocked {
                 continue // host barrado: nao e falha da capa
+            } catch is SourceDisabled {
+                continue // fonte desligada em Ajustes: nao registra "nao achei"
             } catch {
                 try? await db.write { try LibraryDatabase.noteMiss($0, subject: "edition", id: eid, step: .cover) }
                 continue

@@ -147,6 +147,41 @@ swift run HumbleBundleSearch --clear-lookups [passo]   # libera esperas "já pro
 swift run HumbleBundleSearch --shot    # PNGs da UI em /tmp/hbs-shots
 ```
 
+## Assinatura (quem compila o release)
+
+O app é assinado com um certificado local autoassinado, **"HumbleBundleSearch
+Local"**, não com Developer ID. Só quem gera o release precisa dele. Quem
+baixa o app não roda nada: o app já chega assinado.
+
+```bash
+./Scripts/make_signing_identity.sh   # uma vez por Mac; cria o certificado no Keychain de login
+./Scripts/package_app.sh             # usa o certificado sozinho se ele existir
+codesign -d -r- HumbleBundleSearch.app   # deve mostrar "certificate leaf = H…"
+```
+
+Por que existe: assinatura ad-hoc muda a cada build. O Keychain prende o
+"Sempre permitir" à assinatura, então cada versão nova voltava a pedir
+acesso à chave do Google e à sessão do Humble. O launchd também prende a
+launch constraint do agente das 09:00 à assinatura. Com o certificado fixo,
+a identidade do app (`identifier … and certificate leaf = H"…"`) é a mesma
+em todas as versões: o usuário permite uma vez e as atualizações não pedem
+de novo.
+
+- **`CSSMERR_TP_NOT_TRUSTED`** em `security find-identity` é esperado:
+  certificado autoassinado não tem cadeia até a Apple. Isso não impede a
+  assinatura nem muda o Keychain. Não marque o certificado como confiável.
+- **Gatekeeper** continua tratando o app como de desenvolvedor não
+  identificado (igual ao ad-hoc). Na primeira abertura de um app baixado:
+  Ajustes do Sistema → Privacidade e Segurança → "Abrir Mesmo Assim". Só
+  um Developer ID com notarização tira esse aviso.
+- **Guarde o certificado.** Exporte "HumbleBundleSearch Local" com a chave
+  privada (Acesso às Chaves → Exportar, `.p12`) e importe no Mac novo. Um
+  certificado novo muda a identidade, e todo usuário vê o pedido de acesso
+  mais uma vez.
+- Sem o certificado, `package_app.sh` cai para ad-hoc. `SIGNING_MODE=adhoc`
+  força ad-hoc, e `APP_IDENTITY="Developer ID Application: …"` usa um
+  Developer ID com hardened runtime.
+
 ## Importar do Humble
 
 **Opção A — export manual (M1):**
@@ -276,9 +311,74 @@ como alternativa. O sheet de edição mostra todas e troca com um clique,
 sem perder a anterior. "Do arquivo…" extrai a capa embutida de EPUB/CBZ
 (via unzip+OPF) ou a primeira página de PDF (PDFKit).
 
-## Privacidade
+## Segurança e privacidade
 
-Tudo local. A sessão do Humble vem do login na janela do app e fica no
-Keychain (ler o Safari é opcional, desligável) — nunca no repo.
-`humble-export.json` e `*.sqlite` estão no `.gitignore` — nenhum dado
-real é versionado.
+O mesmo conteúdo, escrito para quem usa o app, está no menu Ajuda (⌘?,
+`Sources/HumbleBundleSearch/Resources/Ajuda.md`).
+
+**Login no Humble** (`HumbleLoginView.swift`)
+- A senha nunca passa pelo app: o login é feito no site oficial, num
+  `WKWebView` com `websiteDataStore = .nonPersistent()`. Nada fica no
+  Safari nem em outro navegador.
+- O app captura só o cookie `_simpleauth_sess`, de `humblebundle.com`
+  ou subdomínio (`SessionStore.isHumbleDomain`; "evilhumblebundle.com" é
+  recusado). E só o aceita depois que `/api/v1/user/order` responde 200
+  com ele: visitante anônimo também recebe o cookie, mas leva 401.
+
+**Onde a sessão fica**
+- No Keychain (serviço `com.menon.humblebundlesearch`, conta
+  `humble_session`).
+- Em `~/Library/Application Support/HumbleBundleSearch/humble_session`,
+  criado já com permissão 0600 (arquivo temporário + rename atômico, sem
+  janela em que fique legível por outros). O arquivo existe porque o
+  agente launchd não pode depender de um Keychain destravado.
+- "Sair…" (Ajustes → Conta Humble) apaga os dois.
+
+**Sessão do Safari (opcional)**
+- Com `auto.readSafariSession` ligado (padrão; Ajustes → Conta Humble), o
+  app lê do `Cookies.binarycookies` do Safari apenas o cookie do Humble.
+  Desligado, vale só o login pela janela do app.
+
+**Chave do Google Books**
+- Fica no Keychain (conta `google_books_key`), ou na variável de ambiente
+  `GOOGLE_BOOKS_API_KEY` para uso pela CLI.
+- O arquivo de respostas (`source_records`) tira `key`, `api_key`, `apikey`
+  e `token` da URL antes de gravar: a chave nunca vai para o banco nem para
+  o log.
+- Cada segredo é lido do Keychain uma vez por execução (`Keychain.swift`).
+
+**Rede**
+- Toda chamada a terceiros passa por `RateGate`:
+  - espaçamento por host;
+  - pausa com espera crescente quando o site recusa (429, 403, 503);
+  - 503 isolado é repetido antes de pausar.
+- Hosts acessados:
+  - `humblebundle.com`: conta e downloads;
+  - o CDN de imagens do Humble;
+  - as fontes de metadados ligadas em Ajustes → Metadados (Google Books,
+    Open Library, Apple Books, BrasilAPI, páginas de editora, Amazon).
+    Fonte desligada é recusada no próprio `RateGate`, inclusive pelo agente
+    diário.
+- Só ISBN ou título vai para as fontes de metadados.
+- Página de editora só por `https`.
+- Download só é aceito com o md5 do Humble, o md5/ETag do servidor ou o
+  tamanho completo com formato válido. Fora disso o arquivo vai para a
+  quarentena.
+
+**Dados locais**
+- O que fica em `~/Library/Application Support/HumbleBundleSearch`:
+  biblioteca (`library.sqlite`), opções (`app_prefs`), capas, cópias
+  diárias e o log.
+- Não há servidor do autor, conta própria do app nem telemetria.
+- `humble-export.json` e `*.sqlite` estão no `.gitignore`: nenhum dado
+  real é versionado.
+
+**Automação**
+- O que roda sem clique fica em Ajustes → Automação e pode ser desligado:
+  - agente launchd às 09:00, com reserva às 09:30 e uma rodada por dia;
+  - enriquecimento que continua depois de fechar o app;
+  - busca de capa ao exibir.
+
+**Distribuição**
+- Assinatura com certificado local fixo, sem notarização. Detalhes na
+  seção "Assinatura" acima.

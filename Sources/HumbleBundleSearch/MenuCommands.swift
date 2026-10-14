@@ -1,0 +1,132 @@
+import SwiftUI
+import LibraryCore
+
+/// Itens de exibicao — os mesmos no botao "Exibição" da toolbar e no menu
+/// Exibir: ordem, aparencia, cor do tema, tamanho do texto, colunas.
+struct DisplayMenuItems: View {
+    @Bindable var model: LibraryModel
+    @Pref("appearance") private var appearance = 0
+    @Pref("appTheme") private var appTheme = AppTheme.padrao.rawValue
+
+    var body: some View {
+        Picker("Ordenar por", selection: $model.sortMode) {
+            Text("Título").tag(LibraryDatabase.ItemSort.title)
+            Text("Autor").tag(LibraryDatabase.ItemSort.author)
+            Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
+            Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
+            Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
+            Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
+        }
+        Divider()
+        // so existia em Ajustes: agora junto da cor do tema
+        Picker("Aparência", selection: $appearance) {
+            Text("Seguir o sistema").tag(0)
+            Text("Clara").tag(1)
+            Text("Escura").tag(2)
+        }
+        Picker("Cor do tema", selection: $appTheme) {
+            ForEach(AppTheme.allCases) { t in Text(t.name).tag(t.rawValue) }
+        }
+        Menu("Tamanho do texto") { FontSizeMenuItems() }
+        Divider()
+        Button("Restaurar proporção de colunas") { model.uiCommand = .resetColumns }
+    }
+}
+
+/// Barra de menus: tudo que a janela faz tambem sai pelo teclado. Poucas
+/// categorias — Arquivo, Editar, Exibir e Ajuda do sistema, mais uma
+/// "Biblioteca" para o que mexe nos dados (sincronizar, completar,
+/// filtros, livro selecionado).
+struct AppCommands: Commands {
+    let model: LibraryModel
+    let openWindow: OpenWindowAction
+
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("Sobre o HumbleBundleSearch") { openWindow(id: "about") }
+        }
+        CommandGroup(after: .newItem) {
+            Button("Adicionar livro…") { model.uiCommand = .addBook }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Importar…") { model.uiCommand = .importFile }
+                .keyboardShortcut("i", modifiers: .command)
+            Button("Exportar CSV…") { model.uiCommand = .exportCSV }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+            Divider()
+            Button("Baixar livros…") { openWindow(id: "books") }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .textEditing) {
+            Button("Buscar na biblioteca") { model.uiCommand = .focusSearch }
+                .keyboardShortcut("f", modifiers: .command)
+        }
+        CommandGroup(before: .toolbar) {
+            sections
+            Button("Voltar") { model.uiCommand = .back }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(model.backStack.isEmpty)
+            Divider()
+            DisplayMenuItems(model: model)
+            Divider()
+        }
+        CommandMenu("Biblioteca") {
+            Button("Sincronizar com o Humble") { Task { await model.syncHumble() } }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(model.isBusy)
+            Button("Completar dados") { model.enrich() }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(model.enrichBusy)
+            Button("Completar dados dos pendentes (\(model.pendingCount))") { model.enrichPending() }
+                .disabled(model.isBusy || model.pendingCount == 0)
+            Divider()
+            Section("Livro selecionado") {
+                Button("Ler") { model.uiCommand = .readSelected }
+                    .keyboardShortcut("o", modifiers: .command)
+                    .disabled(model.selectedItemCount == 0)
+                Button("Tentar completar dados do selecionado") { model.uiCommand = .enrichSelected }
+                    .keyboardShortcut("e", modifiers: [.command, .option])
+                    .disabled(model.selectedItemCount == 0 || model.isBusy)
+                Button("Mesclar obras selecionadas…") { model.uiCommand = .mergeSelected }
+                    .disabled(model.selectedWorkCount < 2)
+                Button("Apagar selecionado…") { model.uiCommand = .deleteSelected }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .disabled(model.selectedItemCount == 0)
+            }
+            Divider()
+            Section("Filtros") {
+                @Bindable var m = model
+                Toggle("Só pendentes de metadados", isOn: $m.pendingOnly)
+                Toggle("Só obras duplicadas", isOn: $m.dupOnly)
+                Toggle("Busca fuzzy", isOn: $m.fuzzyMode)
+                Button("Condições avançadas…") {
+                    if model.selection != .all { model.selection = .all }
+                    model.uiCommand = .advancedConditions
+                }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                Button("Limpar filtros") {
+                    let q = model.searchText // como o "Limpar" da faixa: a busca fica
+                    model.clearFilters()
+                    model.searchText = q
+                }
+            }
+        }
+        CommandGroup(replacing: .help) {
+            Button("Ajuda do HumbleBundleSearch") { openWindow(id: "help") }
+                .keyboardShortcut("?", modifiers: .command)
+            Divider()
+            Button("Registro de atividade") { openWindow(id: "log") }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+        }
+    }
+
+    /// ⌘1…⌘5: as secoes fixas da barra lateral.
+    @ViewBuilder private var sections: some View {
+        let fixed: [(SidebarSel, KeyEquivalent)] = [
+            (.all, "1"), (.works, "2"), (.stats, "3"), (.compare, "4"), (.search, "5")]
+        ForEach(fixed, id: \.0) { sel, key in
+            Button(model.sectionName(sel)) { model.selection = sel }
+                .keyboardShortcut(key, modifiers: .command)
+        }
+        Divider()
+    }
+}

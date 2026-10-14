@@ -2,11 +2,13 @@ import SwiftUI
 import ImageIO
 import LibraryCore
 
-/// Tema = cor de destaque. Fundo/superfície/texto seguem claro/escuro
-/// do sistema (picker "Aparência") — os temas famosos entram pelo accent.
+/// Tema = cor de destaque + (em alguns) a superficie dos cartoes. Fundo
+/// da janela e texto seguem claro/escuro do sistema (picker "Aparência").
 enum AppTheme: String, CaseIterable, Identifiable {
-    case padrao, dracula, gruvbox, everforest, xp, paper, mint,
-         tokyoNight, monokai, dark
+    // skyBlue guarda o rawValue antigo "paper": quem escolheu o azul
+    // continua no azul; o Paper de verdade (pastel amarelado) e novo
+    case padrao, dracula, gruvbox, everforest, xp, skyBlue = "paper",
+         paper = "paperPastel", mint, tokyoNight, monokai, dark
 
     var id: String { rawValue }
 
@@ -17,31 +19,50 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .gruvbox: "Gruvbox"
         case .everforest: "Everforest"
         case .xp: "XP"
+        case .skyBlue: "Sky Blue"
         case .paper: "Paper"
         case .mint: "Mint"
         case .tokyoNight: "Tokyo Night"
         case .monokai: "Monokai"
-        case .dark: "Dark"
+        case .dark: "GitHub Dark"
         }
     }
 
-    /// Accent canônico de cada paleta, com tom próprio pra claro e escuro:
-    /// o tom de fundo escuro (laranja do sistema, amarelo gruvbox…) ficava
-    /// lavado e ilegível sobre fundo branco. Claro usa a variante "light"
-    /// oficial da paleta quando existe (gruvbox light, Alucard, Tokyo Day).
+    /// Accent de cada paleta, com tom próprio pra claro e escuro: o tom de
+    /// fundo escuro ficava lavado e ilegível sobre branco. Claro usa a
+    /// variante "light" oficial da paleta quando existe.
     var accent: Color {
         let (light, dark): (UInt32, UInt32) = switch self {
         case .padrao: (0xC2410C, 0xFF9F0A)      // laranja queimado / system
-        case .dracula: (0x644AC9, 0xBD93F9)     // purple
-        case .gruvbox: (0xB57614, 0xFABD2F)     // yellow
-        case .everforest: (0x8DA101, 0xA7C080)  // green
+        case .dracula: (0x644AC9, 0xBD93F9)     // Alucard / purple
+        case .gruvbox: (0xC26F10, 0xEDA43F)     // yellow gruvbox, um passo pro laranja
+        case .everforest: (0x7A8C00, 0x93AD6B)  // verde um tom mais escuro
         case .xp: (0x0054E3, 0x3D8BFF)          // Luna blue
-        case .paper: (0x005F87, 0x5FAFD7)       // PaperColor blue
+        case .skyBlue: (0x005F87, 0x5FAFD7)     // o antigo "Paper" (PaperColor blue)
+        case .paper: (0x8A6A2F, 0xD6B77A)       // tinta ocre sobre papel creme
         case .mint: (0x2A8C68, 0x3EB489)        // mint green
-        case .tokyoNight: (0x2E7DE9, 0x7AA2F7)  // blue
-        case .monokai: (0xD0105C, 0xF92672)     // pink
-        case .dark: (0x007AFF, 0x0A84FF)        // system blue
+        case .tokyoNight: (0x5A4A78, 0x7AA2F7)  // Tokyo Night Light purple / night blue
+        case .monokai: (0x6F8C0F, 0xA6E22E)     // verde Monokai (funcoes)
+        case .dark: (0x24292F, 0xC9D1D9)        // GitHub: cinza tinta / cinza claro
         }
+        return Color(nsColor: NSColor(name: nil) { ap in
+            let isDark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return NSColor(Color(hex: isDark ? dark : light))
+        })
+    }
+
+    /// Superficie dos cartoes nos temas cuja identidade e o fundo (papel
+    /// creme, oliva do Monokai, marinho do Tokyo Night, cinzas do GitHub).
+    /// nil = cartao padrao do sistema.
+    var surface: Color? {
+        let pair: (UInt32, UInt32)? = switch self {
+        case .paper: (0xFBF5E1, 0x2E2B22)
+        case .tokyoNight: (0xE6E7ED, 0x1F2335)
+        case .monokai: (0xFAFAF4, 0x2D2E27)
+        case .dark: (0xF6F8FA, 0x161B22)
+        default: nil
+        }
+        guard let (light, dark) = pair else { return nil }
         return Color(nsColor: NSColor(name: nil) { ap in
             let isDark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return NSColor(Color(hex: isDark ? dark : light))
@@ -72,6 +93,37 @@ enum Palette {
     /// Lido a cada eval de view — a raiz observa @Pref("appTheme"),
     /// então trocar o tema re-renderiza a árvore inteira com a cor nova.
     static var accent: Color { AppTheme.current.accent }
+}
+
+extension EnvironmentValues {
+    /// Desligada no painel da direita (detalhe/leitor), que fica como esta.
+    @Entry var themeDecor = true
+}
+
+/// Sombra suave na cor do tema: o tema aparece no relevo, sem pintar
+/// fundo nem texto. Discreta de proposito (15%, raio 6).
+private struct ThemeShadow: ViewModifier {
+    @Environment(\.themeDecor) private var on
+    func body(content: Content) -> some View {
+        content.shadow(color: on ? Palette.accent.opacity(0.15) : .clear, radius: 6, y: 2)
+    }
+}
+
+extension View {
+    func themeShadow() -> some View { modifier(ThemeShadow()) }
+}
+
+/// Fundo de cartao: superficie do tema (Paper, Monokai…) ou a do sistema.
+/// O painel da direita (themeDecor = false) fica sempre com a do sistema.
+struct CardSurface: ShapeStyle {
+    func resolve(in env: EnvironmentValues) -> Color {
+        (env.themeDecor ? AppTheme.current.surface : nil)
+            ?? Color(.controlBackgroundColor)
+    }
+}
+
+extension ShapeStyle where Self == CardSurface {
+    static var cardSurface: CardSurface { CardSurface() }
 }
 
 /// Fator de escala da UI (menus "…"): ±15% por passo, persistido em
@@ -321,7 +373,12 @@ struct StatCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.opacity(0.10), in: .rect(cornerRadius: 12))
+        // base opaca: sombra de fundo translucido (10%) quase some
+        .background {
+            RoundedRectangle(cornerRadius: 12).fill(.cardSurface)
+                .overlay(RoundedRectangle(cornerRadius: 12).fill(tint.opacity(0.10)))
+                .themeShadow()
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(tint.opacity(0.25), lineWidth: 1)
@@ -372,8 +429,9 @@ struct SectionCard<Content: View, Trailing: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // fundo com um toque do tema (4%) e borda levemente tingida
         .background {
-            RoundedRectangle(cornerRadius: 14).fill(Color(.controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 14).fill(.cardSurface)
                 .overlay(RoundedRectangle(cornerRadius: 14).fill(Palette.accent.opacity(0.04)))
+                .themeShadow()
         }
         .overlay {
             RoundedRectangle(cornerRadius: 14)

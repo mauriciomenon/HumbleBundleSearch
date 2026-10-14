@@ -971,7 +971,23 @@ extension LibraryDatabase {
             current.title = curTitle; current.isbn13 = storedISBN
             if Self.isSameBook(current, as: item) {
                 Log.write("enrich", "item \(itemId): mantém edição com ISBN \(storedISBN) — resultado novo sem ISBN")
-                return await tryPublisherPage(itemId, pubFetch: pubFetch)
+                // mesmo livro: a edicao fica, mas a sinopse que veio nao se
+                // perde — so preenche obra ainda sem sinopse
+                var kept = false
+                if let desc = resolved.description, !desc.isEmpty {
+                    kept = try await db.write { d in
+                        try Self.setSource(d, resolved.source)
+                        try d.execute(sql: """
+                            UPDATE works SET description = ?
+                            WHERE id = (SELECT e.work_id FROM items i JOIN editions e
+                                        ON e.id = i.edition_id WHERE i.id = ?)
+                              AND COALESCE(description,'') = ''
+                            """, arguments: [desc, itemId])
+                        return d.changesCount > 0
+                    }
+                }
+                let page = await tryPublisherPage(itemId, pubFetch: pubFetch)
+                return kept || page
             }
         }
         // edicao CORRIGIDA A MAO (proveniencia manual): nao e trocada — o
@@ -1064,19 +1080,29 @@ extension LibraryDatabase {
     ) async -> Bool {
         let row: (eid: Int64, wid: Int64, url: String?, cover: String, wdesc: String)?
         do {
+            // respeita a espera do registro de buscas: cada "Completar
+            // pendentes" contava mais uma tentativa e empurrava 33 edicoes
+            // para 2027 (14/10)
             row = try await db.read({ d in
             try Row.fetchOne(d, sql: """
                 SELECT e.id AS eid, e.work_id AS wid,
                        json_extract(i.extras,'$.url') AS url,
+                       COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) AS isbn,
                        COALESCE(json_extract(e.extras,'$.cover'),'') AS cover,
                        (SELECT COALESCE(w.description,'') FROM works w
                         WHERE w.id = e.work_id) AS wdesc
                 FROM items i JOIN editions e ON e.id = i.edition_id
                 WHERE i.id = ?
+                  AND \(Self.dueSQL(subject: "edition", id: "e.id", step: .publisher))
                 """, arguments: [itemId])
-            .map { (eid: $0["eid"] as Int64, wid: $0["wid"] as Int64,
-                    url: $0["url"] as String?, cover: $0["cover"] as String,
-                    wdesc: $0["wdesc"] as String) }
+            .map { r in
+                let isbn: String? = r["isbn"]
+                let raw: String? = r["url"]
+                return (eid: r["eid"] as Int64, wid: r["wid"] as Int64,
+                        url: raw.flatMap { PublisherMeta.usableURL($0, isbn: isbn) },
+                        cover: r["cover"] as String,
+                        wdesc: r["wdesc"] as String)
+            }
             })
         } catch {
             // leitura que falha nao e "sem pagina": registra
@@ -1133,6 +1159,10 @@ extension LibraryDatabase {
         _ = try await corroborate(limit: 40, progress: progress)
         progress?("Refinando dados entre fontes…")
         _ = try refineAll()
+        // a conferencia/refino trazem autor e a sinopse pode ter chegado nesta
+        // rodada: o esqueleto que ficou completo sai de pendente ja, nao amanha
+        let done = try await promoteCompleteSkeletons()
+        if done > 0 { Log.write("enrich", "\(done) livro(s) completados nesta rodada saíram de pendentes") }
         // capa do proprio livro (alta resolucao) vence as da web, menos a
         // escolhida a mao — no fim, depois de toda fonte que traz capa
         progress?("Capas dos arquivos…")
@@ -1155,12 +1185,14 @@ extension LibraryDatabase {
         fetch: @Sendable (String) async -> PublisherMeta.Result
             = PublisherMeta.fetch
     ) async throws -> Int {
+        try await resetBrokenPublisherLookups()
         let rows: [(eid: Int64, wid: Int64, url: String)] = try await db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT e.id AS eid, e.work_id AS wid,
                        -- MIN(): sem agregado o SQLite escolhe a url de
                        -- uma copia arbitraria — imprevisivel entre runs
-                       MIN(json_extract(i.extras,'$.url')) AS url
+                       MIN(json_extract(i.extras,'$.url')) AS url,
+                       COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) AS isbn
                 FROM items i JOIN editions e ON e.id = i.edition_id
                 WHERE (COALESCE(json_extract(e.extras,'$.cover'),'') = ''
                        OR (SELECT COALESCE(w.description,'') FROM works w
@@ -1174,7 +1206,9 @@ extension LibraryDatabase {
             .compactMap { r in
                 guard let eid = r["eid"] as? Int64,
                       let wid = r["wid"] as? Int64,
-                      let url = r["url"] as? String else { return nil }
+                      let raw = r["url"] as? String,
+                      let url = PublisherMeta.usableURL(raw, isbn: r["isbn"] as? String)
+                else { return nil }
                 return (eid, wid, url)
             }
         }
@@ -1192,6 +1226,21 @@ extension LibraryDatabase {
         }
         if n > 0 { Log.write("enrich", "publisherPass: \(n) itens via página da editora") }
         return n
+    }
+
+    /// Uma vez: apaga o registro de buscas da pagina da editora gravado
+    /// antes de 14/10 — "nunca mais" por ter buscado so a home do site, e
+    /// esperas infladas pelo retry por item que ignorava o registro.
+    static let publisherResetKey = "maint.publisherLookupsReset"
+    func resetBrokenPublisherLookups() async throws {
+        guard PrefStore.shared.get(Self.publisherResetKey, as: Bool.self) != true else { return }
+        let n = try await db.write { d in
+            try d.execute(sql: "DELETE FROM lookups WHERE step = ?",
+                          arguments: [LookupStep.publisher.rawValue])
+            return d.changesCount
+        }
+        PrefStore.shared.set(Self.publisherResetKey, true)
+        if n > 0 { Log.write("enrich", "páginas de editora: \(n) esperas antigas apagadas (uma vez)") }
     }
 
     /// Escreve capa/sinopse vindas da página da editora — compartilhado
@@ -1402,6 +1451,74 @@ extension LibraryDatabase {
         return payee
     }
 
+    /// Chave de comparacao de autor: sem acento, caixa, espaco e pontuacao
+    /// ("Mikko Hyppönen" = "Mikko Hypponen", "J P Vossen" = "JP Vossen").
+    static func authorKey(_ name: String) -> String {
+        name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            .filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// Junta autores que so diferem em acento/caixa/espaco: cada fonte
+    /// grafava de um jeito e a mesma obra chegava a ter os dois (14/10).
+    /// Fica a grafia com acento (a correta); sem acento, a mais usada.
+    /// Nada se perde: as ligacoes obra-autor passam para o que fica.
+    @discardableResult
+    public func mergeFoldedAuthors() async throws -> Int {
+        try await db.write { d in
+            let rows = try Row.fetchAll(d, sql: """
+                SELECT a.id, a.name, (SELECT COUNT(*) FROM work_authors wa
+                                      WHERE wa.author_id = a.id) AS uses
+                FROM authors a ORDER BY a.id
+                """)
+            var groups: [String: [(id: Int64, name: String, uses: Int)]] = [:]
+            for r in rows {
+                let name: String = r["name"]
+                groups[Self.authorKey(name), default: []].append((r["id"], name, r["uses"]))
+            }
+            var merged = 0
+            for (key, g) in groups where g.count > 1 && !key.isEmpty {
+                let keep = g.max { a, b in
+                    let ax = a.name.unicodeScalars.contains { !$0.isASCII }
+                    let bx = b.name.unicodeScalars.contains { !$0.isASCII }
+                    if ax != bx { return !ax }          // com acento vence
+                    if a.uses != b.uses { return a.uses < b.uses }
+                    return a.id > b.id                  // empate: o mais antigo
+                }!
+                for dup in g where dup.id != keep.id {
+                    // INSERT OR IGNORE: obra que ja tinha os dois nao duplica
+                    try d.execute(sql: """
+                        INSERT OR IGNORE INTO work_authors(work_id, author_id, role, position)
+                        SELECT work_id, ?, role, position FROM work_authors WHERE author_id = ?
+                        """, arguments: [keep.id, dup.id])
+                    try d.execute(sql: "DELETE FROM work_authors WHERE author_id = ?", arguments: [dup.id])
+                    try d.execute(sql: "DELETE FROM authors WHERE id = ?", arguments: [dup.id])
+                    merged += 1
+                }
+            }
+            if merged > 0 { Log.write("enrich", "\(merged) autor(es) repetido(s) por acento/caixa juntados") }
+            return merged
+        }
+    }
+
+    /// Esqueleto que JA tem ISBN, autor e sinopse (vindos do payload do
+    /// Humble, da pagina da editora ou do arquivo local) deixa de ser
+    /// esqueleto: so o upgrade pela cadeia limpava a marca, e com o Google
+    /// fora ele terminava em Unreachable — 29 livros completos seguiam
+    /// "pendentes" para sempre (14/10). Sem rede.
+    @discardableResult
+    public func promoteCompleteSkeletons() async throws -> Int {
+        try await db.write { d in
+            try d.execute(sql: """
+                UPDATE editions SET extras = json_remove(extras, '$.skeleton')
+                WHERE json_extract(extras, '$.skeleton') = 1
+                  AND COALESCE(NULLIF(isbn13,''), NULLIF(isbn10,'')) IS NOT NULL
+                  AND COALESCE((SELECT description FROM works w WHERE w.id = editions.work_id),'') <> ''
+                  AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = editions.work_id)
+                """)
+            return d.changesCount
+        }
+    }
+
     /// Esqueléticas com ISBN salvo ganham os metadados completos quando uma
     /// fonte passa a indexá-las (Packt novos → GB após reset de quota). Sem
     /// ISBN, tenta variantes de título. Desmarca skeleton ao casar.
@@ -1411,6 +1528,9 @@ extension LibraryDatabase {
         fetch: @Sendable (String, String?) async throws -> EditionDraft? = MetadataSources.byTitle(_:payee:),
         isbnFetch: @Sendable (String) async throws -> EditionDraft? = MetadataSources.byISBN
     ) async throws -> Int {
+        try await mergeFoldedAuthors()
+        let promoted = try await promoteCompleteSkeletons()
+        if promoted > 0 { Log.write("enrich", "\(promoted) livro(s) já completos saíram de pendentes") }
         struct E: Sendable { var id: Int64; var title: String; var isbn: String?; var item: Item }
         var upgraded = 0
         var cursor: Int64 = 0
@@ -2047,6 +2167,18 @@ extension LibraryDatabase {
         case combined
     }
 
+    /// Sinopse do Apple (rede). Trocavel em teste; no runner de teste a
+    /// padrao nao sai na rede (os testes de passada usam fontes falsas).
+    nonisolated(unsafe) static var appleSynopsisFetch:
+        @Sendable (String, [String]) async throws -> String? = { title, authors in
+            let runner = ProcessInfo.processInfo.processName
+            if runner == "xctest" || runner.hasPrefix("swiftpm-testing") { return nil }
+            return try await AppleBooks.synopsis(title: title, authors: authors)
+        }
+    private func appleSynopsis(_ title: String, _ authors: [String]) async throws -> String? {
+        try await Self.appleSynopsisFetch(title, authors)
+    }
+
     /// Preenche descrição/assuntos (nível de obra) e lugar/sumário
     /// (nível de edição) de UMA edição via ISBN. `prefetched` reaproveita
     /// o draft que o chamador já buscou (enrichItemCore) — sem fetch duplo.
@@ -2085,7 +2217,9 @@ extension LibraryDatabase {
         // (/isbn/{isbn}.json) cobre; e é a MESMA chamada que traz lugar/toc
         var olAnswer: OpenLibraryData??  // nil = não perguntou/falhou
         if (needDesc && ((mDesc?.isEmpty ?? true) || mCats.isEmpty)) || needOL {
-            do { olAnswer = .some(try await olFetch(isbn)); responded = true } catch { failed = true }
+            do { olAnswer = .some(try await olFetch(isbn)); responded = true }
+            catch is SourceDisabled {} // desligado em Ajustes: nao perguntou, nao falhou
+            catch { failed = true }
         }
         if let o = olAnswer ?? nil {
             ol = o
@@ -2097,6 +2231,30 @@ extension LibraryDatabase {
             if mCats.isEmpty { mCats = o.subjects }
             if mSid?.isEmpty ?? true, let k = o.key {
                 mSid = k; mSource = "openlibrary"
+            }
+        }
+        // ultima fonte de sinopse: Apple Books pelo titulo, so com autor
+        // conhecido batendo (pickSynopsis). Sem autor na obra: nao arrisca.
+        if needDesc, mDesc?.isEmpty ?? true {
+            let (title, authors) = try await db.read { d -> (String?, [String]) in
+                let t = try String.fetchOne(d, sql: "SELECT title FROM works WHERE id = ?",
+                                            arguments: [workId])
+                let a = try String.fetchAll(d, sql: """
+                    SELECT a.name FROM work_authors wa JOIN authors a ON a.id = wa.author_id
+                    WHERE wa.work_id = ? ORDER BY wa.position
+                    """, arguments: [workId])
+                return (t, a)
+            }
+            if let title, !authors.isEmpty {
+                do {
+                    if let s = try await appleSynopsis(title, authors) {
+                        mDesc = s; mSource = "apple_books"
+                    }
+                    responded = true
+                } catch is SourceDisabled {
+                } catch {
+                    failed = true // Apple fora/pausado: nao e "ninguem tem"
+                }
             }
         }
         let desc = mDesc, cats = mCats, sid = mSid, src = mSource, olData = ol
@@ -2181,7 +2339,10 @@ extension LibraryDatabase {
         }
         // uma linha por livro: o que veio, de onde, e por que nao veio
         let why = failed
-            ? (googleBlocked ? "Google bloqueado/sem chave — tenta de novo"
+            // "bloqueado/sem chave" junto fazia a chave boa parecer quebrada
+            ? (googleBlocked ? (GoogleBooks.apiKey == nil
+                                ? "Google sem chave (Ajustes → Metadados) — tenta de novo"
+                                : "Google em pausa após erro do servidor — tenta de novo")
                              : "uma fonte falhou — tenta de novo")
             : (wroteDesc || olData != nil ? "" : "nenhuma fonte tem — espera registrada")
         Log.write("enrich", "ed.\(id) isbn \(isbn): sinopse "
@@ -2251,7 +2412,11 @@ extension LibraryDatabase {
                     JOIN works w ON w.id = e.work_id
                     WHERE e.id > ?
                       AND COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) IS NOT NULL
-                      AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 0
+                      -- esqueleto entra quando ja tem autor (a conferencia por
+                      -- ISBN identificou o livro): antes nunca buscava sinopse e
+                      -- ficava pendente para sempre (5 Apress/Deitel, 14/10)
+                      AND (COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 0
+                           OR EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = e.work_id))
                       AND (\(whereExtra))
                     ORDER BY e.id LIMIT ?
                     """, arguments: [after, limit])
@@ -2311,6 +2476,25 @@ extension LibraryDatabase {
 /// oreilly.com, packtpub.com…) — capa oficial em alta resolução e sinopse
 /// quando GB/OL não cobrem. Backend de último recurso, não substitui o GB.
 public enum PublisherMeta {
+    /// URL do payload que vale buscar. O Humble manda so a pagina inicial
+    /// para Pearson/Apress/O'Reilly ("informit.com/", "apress.com/us"):
+    /// buscar a home "respondia" e gravava "nunca mais" sem dado nenhum
+    /// (46 livros, 14/10). Home da InformIT vira a pagina do produto pelo
+    /// ISBN; outra home → nil. Wiley vinha em http:// e era recusada.
+    public static func usableURL(_ raw: String, isbn: String?) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("http://") { s = "https://" + s.dropFirst("http://".count) }
+        guard let c = URLComponents(string: s), let host = c.host?.lowercased() else { return nil }
+        let path = c.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        // "" ou so locale ("us", "en-us", "gp") = pagina inicial
+        let isHome = path.isEmpty || (path.count <= 5 && !path.contains("/") && c.query == nil)
+        guard isHome else { return s }
+        if host.hasSuffix("informit.com"), let isbn, !isbn.isEmpty {
+            return "https://www.informit.com/store/product.aspx?isbn=\(isbn)"
+        }
+        return nil
+    }
+
     public struct Result: Sendable {
         public var cover: String?
         public var description: String?
@@ -2323,7 +2507,8 @@ public enum PublisherMeta {
     public static func fetch(_ urlString: String) async -> Result {
         guard let url = URL(string: urlString),
               url.scheme == "https", // agente roda sozinho — http e MITMavel
-              let host = url.host, host.contains(".") else { return Result() }
+              let host = url.host, host.contains("."),
+              MetadataSourceGroup.publishers.isEnabled else { return Result() }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
         req.setValue("HumbleBundleSearch/1.0", forHTTPHeaderField: "User-Agent")
@@ -2335,6 +2520,11 @@ public enum PublisherMeta {
             code = 200
         } catch let e as RateGate.HTTPStatus {
             (data, resp, code) = (Data(), URLResponse(), e.code)
+        } catch is RateGate.Blocked {
+            // host em pausa: recusado sem rede. Uma linha por livro lotava o
+            // log ("fetch falhou (bloqueado até…)" x centenas); o resumo
+            // "rate:" do fim da passada ja conta as recusas
+            return Result()
         } catch {
             Log.write("publisher", "\(host): fetch falhou (\(error))")
             return Result()
@@ -2549,7 +2739,7 @@ public enum OpenLibrary {
         d.workISBNs = (d0["isbn"] as? [String]) ?? []
         d.publishers = (d0["publisher"] as? [String]) ?? []
         d.pages = d0["number_of_pages_median"] as? Int
-        d.place = (d0["publish_place"] as? [String])?.first
+        d.place = (d0["publish_place"] as? [String]).flatMap { $0.isEmpty ? nil : $0.joined(separator: "; ") }
         d.language = (d0["language"] as? [String])?.first
         if let preferredISBN {
             if preferredISBN.count == 13 { d.isbn13 = preferredISBN }
@@ -2595,7 +2785,7 @@ public enum OpenLibrary {
         d.pages = (obj["number_of_pages"] as? Int).flatMap { $0 > 0 ? $0 : nil }
         d.language = ((obj["languages"] as? [[String: Any]])?.first?["key"] as? String)
             .map { String($0.split(separator: "/").last ?? "") }.flatMap { $0.isEmpty ? nil : $0 }
-        d.place = (obj["publish_places"] as? [String])?.first
+        d.place = (obj["publish_places"] as? [String]).flatMap { $0.isEmpty ? nil : $0.joined(separator: "; ") }
         if isbn.count == 13 { d.isbn13 = isbn } else { d.isbn10 = isbn }
         d.normalizeISBNs()
         return d.title == nil ? nil : d
@@ -2608,8 +2798,13 @@ public enum OpenLibrary {
         else { return nil }
         var out = OpenLibraryData()
         out.key = obj["key"] as? String
-        out.place = (obj["publish_places"] as? [[String: Any]])?.first?["name"] as? String
-            ?? (obj["publish_place"] as? [String])?.first
+        // a lista inteira: a 1a cidade em ordem alfabetica ("Beijing" da
+        // O'Reilly) virava o local da edicao; PublicationPlace decide a exibicao
+        let places = ((obj["publish_places"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
+            + ((obj["publish_place"] as? [String]) ?? [])
+        var seen = Set<String>()
+        let unique = places.filter { seen.insert($0).inserted }
+        out.place = unique.isEmpty ? nil : unique.joined(separator: "; ")
         // "May 8, 2018" / "2018" / "2018-05" — o filtro de ano usa os 4
         // primeiros chars; datas com mês por extenso viram só o ano.
         if let pd = obj["publish_date"] as? String {

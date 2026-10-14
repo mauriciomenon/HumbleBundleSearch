@@ -64,7 +64,7 @@ public enum Log {
     static func writeLine(to file: URL, maxBytes: Int,
                           category: String, message: String) {
         lock.lock(); defer { lock.unlock() }
-        let line = "\(fmt.string(from: Date())) \(category): \(message)\n"
+        let line = "\(fmt.string(from: Date())) \(category): \(Redact.secrets(message))\n"
         guard let data = line.data(using: .utf8) else { return }
         // O_APPEND: create+append atômico, sem truncar arquivo existente
         let fd = open(file.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)

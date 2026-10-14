@@ -460,7 +460,7 @@ struct HealthCard: View {
         (.noDescription, "sem sinopse", "text.alignleft"),
         (.skeleton, "só com o título do Humble", "questionmark.square.dashed"),
         (.noCover, "sem capa", "photo"),
-        (.nonBook, "itens que não são livro (fora da fila)", "gamecontroller"),
+        (.nonBook, "extras: não são livros ou não têm catálogo (seção Extras, fora da contagem)", "gift"),
     ]
 
     var body: some View {

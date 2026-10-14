@@ -89,6 +89,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>${MACOS_MIN_VERSION}</string>
     <key>LSUIElement</key><${LSUI_VALUE}/>
     <key>CFBundleIconFile</key><string>Icon</string>
+    <!-- menus do sistema (File/Arquivo/Archivo…) seguem o idioma do macOS -->
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>pt-BR</string><string>es</string></array>
     <key>BuildTimestamp</key><string>${BUILD_TIMESTAMP}</string>
     <key>GitCommit</key><string>${GIT_COMMIT}</string>
 </dict>
@@ -201,7 +204,14 @@ if [[ ! -f "$APP_ENTITLEMENTS" ]]; then
 PLIST
 fi
 
-if [[ "$SIGNING_MODE" == "adhoc" || -z "$APP_IDENTITY" ]]; then
+LOCAL_IDENTITY="HumbleBundleSearch Local" # Scripts/make_signing_identity.sh
+if [[ -z "$SIGNING_MODE" && -z "$APP_IDENTITY" ]] \
+   && security find-certificate -c "$LOCAL_IDENTITY" >/dev/null 2>&1; then
+  # identidade fixa entre builds: o Keychain nao pede acesso de novo a cada
+  # build, e a launch constraint do agente diario nao quebra. Sem
+  # --timestamp/--options runtime: certificado local, nao Developer ID
+  CODESIGN_ARGS=(--force --sign "$LOCAL_IDENTITY")
+elif [[ "$SIGNING_MODE" == "adhoc" || -z "$APP_IDENTITY" ]]; then
   CODESIGN_ARGS=(--force --sign "-")
 else
   CODESIGN_ARGS=(--force --timestamp --options runtime --sign "$APP_IDENTITY")

@@ -452,6 +452,7 @@ public actor LibraryDatabase {
                          year: String? = nil, pubYear: String? = nil,
                          author: String? = nil, store: String? = nil,
                          pendingOnly: Bool = false,
+                         scope: ItemScope = .all,
                          sort: ItemSort = .title) throws -> [ItemRow] {
         let publisherIsNull = publisher == Self.noPublisherLabel
         let publisherVals = publisherIsNull ? nil
@@ -480,6 +481,11 @@ public actor LibraryDatabase {
             var conds: [String] = []
             var args: [any DatabaseValueConvertible?] = []
             if let purchaseId { conds.append("i.purchase_id = ?"); args.append(purchaseId) }
+            switch scope {
+            case .library: conds.append("NOT \(Self.extrasSQL(item: "i"))")
+            case .extras: conds.append(Self.extrasSQL(item: "i"))
+            case .all: break
+            }
             if let q = Self.ftsQuery(search) {
                 conds.append("i.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)")
                 args.append(q)
@@ -591,12 +597,45 @@ public actor LibraryDatabase {
     /// NAO e livro — nao entra na fila nem e "enriquecido" com livro alheio.
     static func isBookSQL(item i: String) -> String {
         """
-        (EXISTS (SELECT 1 FROM downloads bk WHERE bk.item_id = \(i).id
-                 AND lower(bk.format) IN (\(bookFormats)))
+        ((EXISTS (SELECT 1 FROM downloads bk WHERE bk.item_id = \(i).id
+                  AND lower(bk.format) IN (\(bookFormats)))
+          AND NOT (\(likeAny("\(i).remote_name", notBookNames))))
          OR NOT EXISTS (SELECT 1 FROM purchases bp
                         JOIN stores bs ON bs.id = bp.store_id
                         WHERE bp.id = \(i).purchase_id AND bs.name = 'humble'))
         """
+    }
+
+    /// Brinde do Humble que vem como PDF mas nao e livro ("Discount Coupon
+    /// for 50% Off Premium Editions", 107 KB).
+    static let notBookNames = ["%coupon%", "%voucher%", "%gift card%",
+                               "%subscription offer%", "%suscription offer%"]
+
+    /// Livro legivel que nenhuma fonte cataloga: previa de lancamento e
+    /// revista. Fica na biblioteca, mas nao conta como pendente — a fila
+    /// nunca zeraria por eles.
+    static let uncatalogedNames = ["early access%", "%magazine%"]
+
+    /// Extras: nao-livro (jogo, cupom, assinatura) e livro sem catalogo
+    /// (previa, revista). Ficam na secao "Extras", com download, e fora de
+    /// toda contagem da biblioteca.
+    static func extrasSQL(item i: String) -> String {
+        // tem arquivo e nenhum e de livro (jogo/instalador), ou o nome diz
+        // brinde/sem catalogo. Item sem arquivo nenhum (CSV, manual) nao e extra.
+        """
+        ((EXISTS (SELECT 1 FROM downloads xd WHERE xd.item_id = \(i).id)
+          AND NOT EXISTS (SELECT 1 FROM downloads xb WHERE xb.item_id = \(i).id
+                          AND lower(xb.format) IN (\(bookFormats))))
+         OR \(likeAny("\(i).remote_name", notBookNames + uncatalogedNames)))
+        """
+    }
+
+    /// Quais itens uma lista mostra.
+    public enum ItemScope: Sendable { case library, extras, all }
+
+    /// `lower(col) LIKE p1 OR lower(col) LIKE p2 …` (padroes fixos do codigo).
+    static func likeAny(_ column: String, _ patterns: [String]) -> String {
+        patterns.map { "lower(\(column)) LIKE '\($0)'" }.joined(separator: " OR ")
     }
 
     /// UMA definicao de "pendente de metadados" — antes copiada em tres
@@ -604,7 +643,7 @@ public actor LibraryDatabase {
     /// Sem edicao, esqueletica, ou com ISBN mas sem sinopse nem tentativa.
     static func pendingSQL(item i: String, edition e: String, work w: String) -> String {
         """
-        (\(isBookSQL(item: i)) AND (
+        (\(isBookSQL(item: i)) AND NOT (\(likeAny("\(i).remote_name", uncatalogedNames))) AND (
             \(i).edition_id IS NULL
             OR json_extract(\(e).extras,'$.skeleton') = 1
             OR (COALESCE(\(w).description,'') = ''

@@ -55,10 +55,21 @@ final class BooksFolderModel {
         }
     }
 
-    func start(_ db: LibraryDatabase?) {
+    /// Baixa so um arquivo (botao "Baixar" da ficha — inclusive extras, como
+    /// cupom e instalador). Usa as opcoes de sempre so com item/formato
+    /// trocados, sem gravar nada nelas.
+    func startOne(_ db: LibraryDatabase?, item: Int64, format: String) {
+        var s = settings
+        s.onlyItems = [item]
+        s.formats = [format]
+        s.maxMB = nil // clique explicito: o limite de tamanho nao vale aqui
+        start(db, settings: s)
+    }
+
+    func start(_ db: LibraryDatabase?, settings override: DownloadSettings? = nil) {
         guard let db, task == nil else { return }
         error = nil; report = nil
-        let s = settings
+        let s = override ?? settings
         task = Task { [weak self] in
             do {
                 // torrents/pastas ja baixados (Ajustes → pastas de busca):

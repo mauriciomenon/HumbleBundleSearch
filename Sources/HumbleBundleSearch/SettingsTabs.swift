@@ -9,6 +9,7 @@ struct HumbleAccountSettings: View {
     enum State { case checking, connected, expired, none }
     @SwiftUI.State private var state = State.checking
     @SwiftUI.State private var login = false
+    @SwiftUI.State private var confirmLogout = false
     @Pref("auto.readSafariSession") private var readSafari = true
 
     private var saved: String? { SessionStore.load() ?? Keychain.get(account: "humble_session") }
@@ -31,12 +32,19 @@ struct HumbleAccountSettings: View {
                 HStack {
                     Button(state == .connected ? "Entrar com outra conta…" : "Entrar no Humble…") { login = true }
                         .buttonStyle(.borderedProminent)
+                    Spacer()
                     if saved != nil {
-                        Button("Sair", role: .destructive) {
-                            SessionStore.clear()
-                            Keychain.delete(account: "humble_session")
-                            state = .none
-                        }
+                        Button("Sair…", role: .destructive) { confirmLogout = true }
+                            .confirmationDialog("Sair da conta do Humble?",
+                                                isPresented: $confirmLogout) {
+                                Button("Sair", role: .destructive) {
+                                    SessionStore.clear()
+                                    Keychain.delete(account: "humble_session")
+                                    state = .none
+                                }
+                            } message: {
+                                Text("A sincronização (manual e diária) para até você entrar de novo.")
+                            }
                     }
                 }
                 Hint("Abre a página de login do próprio Humble numa janela do app. Você entra como sempre (senha, Google, Apple, código por e-mail) e o app guarda só a sessão, no Keychain. Nada é salvo no navegador.")
@@ -68,10 +76,22 @@ struct MetadataSettings: View {
     @State private var key = Keychain.get(account: "google_books_key") ?? ""
     @State private var result: String?
     @State private var testing = false
+    @State private var confirmDelete = false
     @State private var hasKey = Keychain.get(account: "google_books_key") != nil
 
     var body: some View {
         Form {
+            Section("Fontes consultadas") {
+                ForEach(MetadataSourceGroup.allCases) { g in
+                    Toggle(isOn: Binding(get: { g.isEnabled }, set: { g.setEnabled($0) })) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(g.title)
+                            Hint(g.detail)
+                        }
+                    }
+                }
+                Hint("O Humble não entra aqui: é de onde vem a sua biblioteca (título, editora, capa). Desligar uma fonte vale também para o agente das 09:00.")
+            }
             Section("Google Books (sinopses e dados de edição)") {
                 HStack {
                     Button("1. Ativar a Books API") { NSWorkspace.shared.open(GoogleBooksKey.enableURL) }
@@ -83,11 +103,20 @@ struct MetadataSettings: View {
                 HStack {
                     Button(testing ? "Testando…" : "Testar e salvar") { Task { await test() } }
                         .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || testing)
+                    // longe do Testar e com confirmacao: lado a lado, um
+                    // clique errado apagava a chave sem perguntar
+                    Spacer()
                     if hasKey {
-                        Button("Apagar chave", role: .destructive) {
-                            Keychain.delete(account: "google_books_key")
-                            key = ""; hasKey = false; result = nil
-                        }
+                        Button("Apagar chave…", role: .destructive) { confirmDelete = true }
+                            .confirmationDialog("Apagar a chave do Google?",
+                                                isPresented: $confirmDelete) {
+                                Button("Apagar", role: .destructive) {
+                                    Keychain.delete(account: "google_books_key")
+                                    key = ""; hasKey = false; result = nil
+                                }
+                            } message: {
+                                Text("Sem a chave o app não consulta o Google Books (sinopses e dados de edição). Para voltar, cole a chave de novo.")
+                            }
                     }
                 }
                 if let result { Text(result).font(uiStyle(.callout)) }

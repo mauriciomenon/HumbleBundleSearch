@@ -59,6 +59,9 @@ private func runEnrichItemsJob(_ db: LibraryDatabase, _ ids: [Int64]) async thro
     }
     let (out, damage) = try await db.guarded(snapshotDir: dir) { () async throws -> Int in
         var changed = 0
+        // completos que so carregavam a marca de esqueleto: sem rede
+        try await db.mergeFoldedAuthors()
+        if try await db.promoteCompleteSkeletons() > 0 { changed += 1 }
         for (n, id) in ids.enumerated() {
             if Task.isCancelled { break }
             EnrichJob.update("Completando dados \(n + 1)/\(ids.count)…")
@@ -174,6 +177,12 @@ private func runCLI(_ label: String,
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var reopenMainWindow: (() -> Void)?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // dica (.help) quase na hora ao passar o mouse — o padrao do macOS
+        // espera ~1-2 s e parecia que o botao nao tinha explicacao
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 100])
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication,
                                        hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
@@ -268,7 +277,7 @@ struct HumbleBundleSearchApp: App {
                                   + "\(d.publisher ?? "-") | \(d.pubDate ?? "-") | \(d.pages.map(String.init) ?? "-") pág "
                                   + "| isbn \(d.isbn13 ?? "-") | \(d.source)")
                         } else { print("\(s.name): nada") }
-                    } catch { print("\(s.name): erro \(error)") }
+                    } catch { print("\(s.name): erro " + Redact.secrets("\(error)")) }
                 }
             }
         }
@@ -550,19 +559,14 @@ struct HumbleBundleSearchApp: App {
                 .tint(Palette.accent)
         }
         .defaultSize(width: 1500, height: 880)
-        .commands {
-            CommandGroup(replacing: .appInfo) {
-                Button("Sobre o HumbleBundleSearch") {
-                    openWindow(id: "about")
-                }
-            }
-            CommandGroup(after: .newItem) {
-                Button("Baixar livros…") { openWindow(id: "books") }
-                    .keyboardShortcut("d", modifiers: [.command, .shift])
-                Button("Registro de atividade…") { openWindow(id: "log") }
-                    .keyboardShortcut("l", modifiers: [.command, .option])
-            }
+        .commands { AppCommands(model: model, openWindow: openWindow) }
+        Window("Ajuda", id: "help") {
+            HelpView()
+                .frame(minWidth: 620, minHeight: 480)
+                .preferredColorScheme(colorScheme)
+                .tint(Palette.accent)
         }
+        .defaultSize(width: 760, height: 720)
         Window("Registro de atividade", id: "log") {
             ActivityLogView()
                 .frame(minWidth: 760, minHeight: 420)

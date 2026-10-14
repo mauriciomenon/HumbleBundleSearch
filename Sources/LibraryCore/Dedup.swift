@@ -74,7 +74,8 @@ extension LibraryDatabase {
                 JOIN purchases p ON p.id = i.purchase_id
                 JOIN stores s ON s.id = p.store_id
                 """
-            var conds: [String] = []
+            // extras (cupom, jogo, previa, revista) ficam so na secao Extras
+            var conds: [String] = ["NOT \(Self.extrasSQL(item: "i"))"]
             var args: [any DatabaseValueConvertible?] = []
             if let q = Self.ftsQuery(search) {
                 conds.append("i.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)")

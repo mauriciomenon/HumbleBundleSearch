@@ -217,6 +217,12 @@ struct ActiveFiltersBar: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
         }
         }
+        // ⌥⌘F da barra de menus abre as condicoes avancadas
+        .onChange(of: model.uiCommand, initial: true) { _, cmd in
+            guard cmd == .advancedConditions else { return }
+            if !isWorks { draft = model.listConditions ?? SearchQuery(); editing = true }
+            model.uiCommand = nil
+        }
         .sheet(isPresented: $editing) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Condições avançadas na lista").font(uiStyle(.headline))

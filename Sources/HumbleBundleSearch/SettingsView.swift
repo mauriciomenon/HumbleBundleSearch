@@ -38,10 +38,27 @@ struct Hint: View {
 }
 
 private struct GeneralSettings: View {
-    let model: LibraryModel
+    @Bindable var model: LibraryModel
     @Pref("appearance") var appearance = 0
     @Pref("appTheme") var appTheme = AppTheme.padrao.rawValue
     @Pref("uiFontSize") var fontStep = 0
+    @Pref("search.history") private var history: [String] = []
+    @State private var language = AppLanguage.selected(
+        inAppDomain: Bundle.main.bundleIdentifier.flatMap {
+            UserDefaults.standard.persistentDomain(forName: $0) })
+    @State private var languageChanged = false
+
+    /// Abre uma instancia nova e fecha esta: o idioma so e lido na abertura.
+    private func relaunch() {
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: cfg) { _, error in
+            DispatchQueue.main.async {
+                if let error { Log.write("app", "reabrir falhou: \(error)") }
+                else { NSApp.terminate(nil) }
+            }
+        }
+    }
     @State private var folders: [String] = []
 
     var body: some View {
@@ -60,6 +77,65 @@ private struct GeneralSettings: View {
                     Text("Bem menor").tag(-2); Text("Menor").tag(-1); Text("Padrão").tag(0)
                     Text("Maior").tag(1); Text("Bem maior").tag(2)
                 }
+            }
+            Section("Idioma") {
+                Picker("Idioma do app", selection: $language) {
+                    ForEach(AppLanguage.allCases) { Text($0.title).tag($0) }
+                }
+                .onChange(of: language) { _, l in
+                    AppLanguage.apply(l, to: .standard)
+                    languageChanged = true
+                }
+                HStack {
+                    Hint("Vale ao reabrir o app. Por enquanto muda os menus do sistema; os textos do app ainda estão só em português.")
+                    if languageChanged {
+                        Spacer()
+                        Button("Reabrir agora", action: relaunch)
+                    }
+                }
+            }
+            // opcoes que so existiam espalhadas (menu Exibição, barra de
+            // busca, Pesquisa): mesmos valores, nada duplicado
+            Section("Lista e busca") {
+                Picker("Ordenar por", selection: $model.sortMode) {
+                    Text("Título").tag(LibraryDatabase.ItemSort.title)
+                    Text("Autor").tag(LibraryDatabase.ItemSort.author)
+                    Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
+                    Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
+                    Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
+                    Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
+                }
+                HStack {
+                    Text("Proporção das colunas")
+                    Spacer()
+                    Button("Restaurar") { model.uiCommand = .resetColumns }
+                }
+                HStack {
+                    Text("Histórico de busca (\(history.count))")
+                    Spacer()
+                    Button("Limpar", role: .destructive) { history = [] }
+                        .disabled(history.isEmpty)
+                }
+                Hint("As buscas recentes aparecem no relógio da barra de busca e com ↑/↓.")
+                let names = model.savedSearches.keys.sorted {
+                    $0.localizedStandardCompare($1) == .orderedAscending
+                }
+                if names.isEmpty {
+                    Text("Nenhuma pesquisa salva").foregroundStyle(.secondary)
+                } else {
+                    ForEach(names, id: \.self) { n in
+                        HStack {
+                            Image(systemName: "bookmark")
+                            Text(n)
+                            Spacer()
+                            Button { model.savedSearches[n] = nil } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless).help("Apagar esta pesquisa salva")
+                        }
+                    }
+                }
+                Hint("Pesquisas salvas são criadas na seção Pesquisa.")
             }
             Section("Pastas com livros") {
                 // a pasta de download e onde o app guarda os livros: sempre

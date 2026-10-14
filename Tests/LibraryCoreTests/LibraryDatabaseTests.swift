@@ -1185,6 +1185,9 @@ import GRDB
     var i3 = Item(purchaseId: p2, remoteName: "Shared Book", machineName: "sh2")
     i3.id = try await lib.upsertItem(i3)
     try await lib.apply(d2, to: i3)
+    // item do Humble sem arquivo de livro e "extra" (oferta) e nao entra em Obras
+    _ = try await lib.upsertDownload(
+        Download(itemId: try #require(i3.id), format: "pdf", url: "https://y"))
 
     try await lib.deletePurchase(p1)
 
@@ -1866,10 +1869,12 @@ import GRDB
     }
     #expect(await RateGate().isBlocked("blocked.example.invalid"))
     #expect(await !RateGate().isBlocked("free.example.invalid"))
-    // 503 e instabilidade, nao cota: nao barra o Google por 24 h
-    #expect(RateGate.defaultCooldown(for: "www.googleapis.com", status: 503) == 900)
-    #expect(RateGate.defaultCooldown(for: "www.googleapis.com", status: 429) == 86_400)
-    #expect(RateGate.defaultCooldown(for: "openlibrary.org", status: 429) == 3600)
+    // espera exponencial: 503 comeca em 1 min, cota em 15 min, dobra, teto 24 h
+    #expect(RateGate.cooldown(status: 503, strike: 1) == 60)
+    #expect(RateGate.cooldown(status: 503, strike: 3) == 240)
+    #expect(RateGate.cooldown(status: 429, strike: 1) == 900)
+    #expect(RateGate.cooldown(status: 429, strike: 2) == 1800)
+    #expect(RateGate.cooldown(status: 429, strike: 30) == 86_400)
     // chave nova salva: unblock tira do banco — outro processo deixa de ver
     let g = RateGate()
     await g.unblock("blocked.example.invalid")

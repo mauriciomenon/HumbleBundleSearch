@@ -34,6 +34,9 @@ public actor RateGate {
     private var blocksSyncedAt = Date.distantPast
     private var blockedUntil: [String: Date] = [:]
     private var calls: [String: Int] = [:]
+    /// Recusas seguidas por host (espera exponencial). So em memoria: cada
+    /// rodada do agente recomeca curta — insistir amanha custa 1 chamada.
+    private var strikes: [String: Int] = [:]
     private var refusals: [String: Int] = [:]
     /// respostas servidas pelo SourceArchive, sem rede
     private var cacheHits: [String: Int] = [:]
@@ -107,19 +110,38 @@ public actor RateGate {
         }
     }
 
-    /// Bloqueio sem `Retry-After`: cota diária do Google (429/403) zera em
-    /// ~24 h; o resto costuma liberar em 1 h. 503 é servidor fora do ar
-    /// por instantes, não cota: 15 min (14/10 um 503 do Google na 1ª
-    /// chamada barrou a chave nova por 24 h).
-    static func defaultCooldown(for host: String, status: Int) -> TimeInterval {
-        if status == 503 { return 15 * 60 }
-        return host == "www.googleapis.com" ? 24 * 3600 : 3600
+    /// Bloqueio sem `Retry-After`: espera exponencial por host — dobra a
+    /// cada recusa seguida, zera na 1a resposta 200, teto de 24 h.
+    /// 503 (servidor instavel) comeca em 1 min; 429/403 (cota, captcha) em
+    /// 15 min. Antes era fixo (Google 24 h): um 503 na 1a chamada com a
+    /// chave nova (14/10) barrou o Google ate o dia seguinte, e so o
+    /// "Testar e salvar" dos Ajustes destravava.
+    static func cooldown(status: Int, strike: Int) -> TimeInterval {
+        let base: TimeInterval = status == 503 ? 60 : 15 * 60
+        return min(24 * 3600, base * pow(2, Double(max(0, strike - 1))))
     }
+
+    /// Rede de verdade. Prazo explicito (o padrao de 60 s segurava o lote
+    /// num host mudo) e erro SEM a URL: a descricao do URLError trazia a
+    /// URL com `key=` do Google para log e terminal.
+    static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        var req = request
+        if req.timeoutInterval >= 60 { req.timeoutInterval = 30 }
+        do { return try await URLSession.shared.data(for: req) }
+        catch { throw Redact.networkError(error) }
+    }
+
+    /// Esperas antes de repetir um 503 (testes zeram).
+    nonisolated(unsafe) static var transientRetryDelays: [TimeInterval] = [2, 5]
 
     /// GET pelo portão. 200 → dados; 429/403/503 → bloqueia o host e
     /// lança `Blocked`; outro status → `HTTPStatus`.
     public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, let host = url.host else { throw URLError(.badURL) }
+        // fonte desligada em Ajustes: nem rede nem arquivo de respostas
+        if let g = MetadataSourceGroup.group(forHost: host), !g.isEnabled {
+            throw SourceDisabled(group: g)
+        }
         // resposta ja arquivada e valida: sem rede, sem fila, sem bloqueio
         // (o host barrado nao impede reler o que ja foi buscado)
         // paginas enormes (Amazon: ~1,5 MB) nao entram no arquivo de
@@ -160,16 +182,29 @@ public actor RateGate {
             request.setValue("HumbleBundleSearch/1.2 (biblioteca pessoal; macOS)",
                              forHTTPHeaderField: "User-Agent")
         }
-        let (data, resp) = try await URLSession.shared.data(for: request)
+        var (data, resp) = try await Self.send(request)
+        // 503 sem Retry-After e soluço do servidor: o Google devolve um 503
+        // isolado com a chave boa. Antes ele pausava o host 1 min e o lote
+        // inteiro (124 livros em 25 s) passava "Google bloqueado" (14/10).
+        // Tenta de novo na hora, com espera curta, antes de pausar.
+        for delay in Self.transientRetryDelays {
+            guard let h = resp as? HTTPURLResponse, h.statusCode == 503,
+                  h.value(forHTTPHeaderField: "Retry-After") == nil else { break }
+            try await Task.sleep(for: .seconds(delay))
+            calls[host, default: 0] += 1
+            (data, resp) = try await Self.send(request)
+        }
         guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if isGET { SourceArchive.store(url, status: http.statusCode, body: data) }
         switch http.statusCode {
         case 200:
+            strikes[host] = nil // respondeu: a proxima recusa volta ao inicio
             return (data, http)
         case 429, 403, 503:
+            strikes[host, default: 0] += 1
             let retry = http.value(forHTTPHeaderField: "Retry-After")
                 .flatMap(TimeInterval.init)
-                ?? Self.defaultCooldown(for: host, status: http.statusCode)
+                ?? Self.cooldown(status: http.statusCode, strike: strikes[host]!)
             let until = Date().addingTimeInterval(retry)
             block(host, until: until, code: http.statusCode)
             throw Blocked(host: host, until: until)
