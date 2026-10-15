@@ -198,9 +198,12 @@ extension LibraryDatabase {
         var formatOfLink: [String: String] = [:]
         var taken = Set<String>()
         for row in existing {
+            // linha sem link (veio do CSV) fica livre: o sync a completa
+            // em vez de criar "pdf 2" e deixar "pdf" sem link (codex, 15/10)
+            guard let u: String = row["url"] else { continue }
             let f: String = row["format"]
             taken.insert(f)
-            if let u: String = row["url"] { formatOfLink[u] = f }
+            formatOfLink[u] = f
         }
         for file in (item.downloads ?? []).flatMap({ $0.files ?? [] }).sorted(by: { $0._id < $1._id }) {
             guard var base = file.format?.lowercased(), !base.isEmpty else { continue }

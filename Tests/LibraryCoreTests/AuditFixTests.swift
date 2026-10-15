@@ -469,6 +469,14 @@ private func tempDir() throws -> URL {
             """)
     }
     #expect(rows == ["pdf|fanatical:o1/f2|m2|f2.pdf", "pdf 2|fanatical:o1/f1|m1|-"])
+
+    // banco vindo do CSV (sem links): o sync completa as linhas, nao cria "pdf 3"
+    try await lib.db.write { d in try d.execute(sql: "UPDATE downloads SET url = NULL") }
+    try await lib.importFanatical([order])
+    let fmts = try await lib.db.read { d in
+        try String.fetchAll(d, sql: "SELECT format FROM downloads WHERE url IS NOT NULL ORDER BY format")
+    }
+    #expect(fmts == ["pdf", "pdf 2"])
 }
 
 @Test func authorMergeKeepsProvenanceRow() async throws {
