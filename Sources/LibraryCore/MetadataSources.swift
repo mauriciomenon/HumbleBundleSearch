@@ -91,12 +91,15 @@ public enum MetadataSources {
     static func first(_ chain: [(name: String, fetch: Source)], _ query: String,
                       accept: (EditionDraft) -> Bool) async throws -> EditionDraft? {
         var failed = false
+        var asked = false
         for source in chain {
             if Task.isCancelled { return nil }
             do {
                 let d = try await source.fetch(query)
+                asked = true
                 if let d, accept(d) { return d }
             } catch let e as RateGate.HTTPStatus where e.code == 404 || e.code == 410 {
+                asked = true
                 continue // "nao existe" e resposta
             } catch is SourceDisabled {
                 continue // desligada em Ajustes: nao perguntou, nao falhou
@@ -110,8 +113,10 @@ public enum MetadataSources {
         // "nao achei" so vale quando NENHUMA fonte falhou: Google sem cota +
         // OpenLibrary sem o livro gravava 30 dias de espera para um livro que
         // o Google nunca chegou a procurar (341 pendentes sem nunca serem tentados).
-        // Todas puladas (desligadas/nao se aplicam) = nada a perguntar: nil.
-        if failed { throw Unreachable() }
+        // Nenhuma perguntada (todas desligadas/nao se aplicam): tambem nao e
+        // "ninguem tem" — senao o livro entrava em espera de ate 180 dias e
+        // religar as fontes nao adiantava (revisao codex, 14/10).
+        if failed || !asked { throw Unreachable() }
         return nil
     }
 }

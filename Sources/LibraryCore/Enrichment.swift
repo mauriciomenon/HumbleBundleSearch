@@ -1454,8 +1454,12 @@ extension LibraryDatabase {
     /// Chave de comparacao de autor: sem acento, caixa, espaco e pontuacao
     /// ("Mikko Hyppönen" = "Mikko Hypponen", "J P Vossen" = "JP Vossen").
     static func authorKey(_ name: String) -> String {
+        // palavras separadas: sem separador, "Ann A. Smith" virava a mesma
+        // chave de "Anna Smith" e dois autores diferentes eram fundidos
+        // (revisao codex, 14/10). So acento/caixa/pontuacao igualam.
         name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
-            .filter { $0.isLetter || $0.isNumber }
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .joined(separator: " ")
     }
 
     /// Junta autores que so diferem em acento/caixa/espaco: cada fonte
@@ -1485,6 +1489,22 @@ extension LibraryDatabase {
                     return a.id > b.id                  // empate: o mais antigo
                 }!
                 for dup in g where dup.id != keep.id {
+                    // a troca dispara o registro de origem do autor e apagava
+                    // "mescla manual" (o refino podia sobrescrever a correcao):
+                    // guarda a origem das obras afetadas e devolve no fim
+                    let saved = try Row.fetchAll(d, sql: """
+                        SELECT subject_id, source, at FROM field_sources
+                        WHERE subject = 'work' AND field = 'autor'
+                          AND subject_id IN (SELECT work_id FROM work_authors WHERE author_id IN (?, ?))
+                        """, arguments: [dup.id, keep.id])
+                    defer {
+                        for r in saved {
+                            try? d.execute(sql: """
+                                INSERT OR REPLACE INTO field_sources(subject, subject_id, field, source, at)
+                                VALUES('work', ?, 'autor', ?, ?)
+                                """, arguments: [r["subject_id"] as Int64, r["source"] as String, r["at"] as String])
+                        }
+                    }
                     // INSERT OR IGNORE: obra que ja tinha os dois nao duplica
                     try d.execute(sql: """
                         INSERT OR IGNORE INTO work_authors(work_id, author_id, role, position)
@@ -2412,11 +2432,10 @@ extension LibraryDatabase {
                     JOIN works w ON w.id = e.work_id
                     WHERE e.id > ?
                       AND COALESCE(NULLIF(e.isbn13,''), NULLIF(e.isbn10,'')) IS NOT NULL
-                      -- esqueleto entra quando ja tem autor (a conferencia por
-                      -- ISBN identificou o livro): antes nunca buscava sinopse e
-                      -- ficava pendente para sempre (5 Apress/Deitel, 14/10)
-                      AND (COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 0
-                           OR EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = e.work_id))
+                      -- esqueleto fica de fora: o ISBN dele veio da URL do Humble e
+                      -- nao foi confirmado; o autor da conferencia vem do MESMO ISBN
+                      -- e nao prova nada (revisao codex, 14/10)
+                      AND COALESCE(json_extract(COALESCE(e.extras,'{}'),'$.skeleton'),0) = 0
                       AND (\(whereExtra))
                     ORDER BY e.id LIMIT ?
                     """, arguments: [after, limit])

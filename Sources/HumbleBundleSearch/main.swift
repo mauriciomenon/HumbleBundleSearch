@@ -356,6 +356,7 @@ struct HumbleBundleSearchApp: App {
                 if let i = CommandLine.arguments.firstIndex(of: "--store"),
                    CommandLine.arguments.count > i + 1 {
                     s.onlyItems = Set(try await db.itemIds(store: CommandLine.arguments[i + 1]))
+                    s.store = CommandLine.arguments[i + 1] // nao cruza com a loja salva
                     print("download: \(s.onlyItems?.count ?? 0) itens da loja \(CommandLine.arguments[i + 1])")
                 }
                 let r = try await db.downloadBooks(s, progress: { p in

@@ -188,7 +188,9 @@ extension LibraryDatabase {
         // formato e a chave do arquivo no item: o 2o arquivo do mesmo formato
         // vira "pdf 2" (como no Humble) em vez de sobrescrever o 1o
         var seen: [String: Int] = [:]
-        for file in (item.downloads ?? []).flatMap({ $0.files ?? [] }) {
+        // ordem fixa (id do arquivo): a resposta em outra ordem trocaria qual
+        // arquivo e "pdf" e qual e "pdf 2" (revisao codex, 14/10)
+        for file in (item.downloads ?? []).flatMap({ $0.files ?? [] }).sorted(by: { $0._id < $1._id }) {
             guard var fmt = file.format?.lowercased(), !fmt.isEmpty else { continue }
             if fmt == "mixed" { fmt = "zip" }
             seen[fmt, default: 0] += 1

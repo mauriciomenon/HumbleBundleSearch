@@ -46,7 +46,7 @@ public struct DownloadSettings: Codable, Sendable, Equatable {
         let name = f.url.flatMap { URL(string: $0)?.lastPathComponent } ?? ""
         let ext = (name as NSString).pathExtension.lowercased()
         if Self.blockedExtensions.contains(ext) { return "programa (.\(ext)) não é baixado" }
-        if let mb = maxMB?[f.format.lowercased()], mb > 0, let size = f.sizeBytes,
+        if let mb = maxMB?[f.format.lowercased().split(separator: " ").first.map(String.init) ?? f.format.lowercased()], mb > 0, let size = f.sizeBytes,
            size > Int64(mb) * 1_000_000 {
             let s = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
             return "\(s), acima do limite de \(mb) MB para \(f.format.uppercased())"
@@ -114,7 +114,7 @@ extension LibraryDatabase {
                              store: String? = nil) throws -> [PlannedFile] {
         let fmts = formats.map { $0.lowercased() }
         guard !fmts.isEmpty, items?.isEmpty != true else { return [] }
-        var args = fmts.map { $0 as DatabaseValueConvertible }
+        var args = (fmts + fmts).map { $0 as DatabaseValueConvertible } // base e exato
         var onlyItems = ""
         if let items {
             onlyItems = "AND i.id IN (\(items.map { _ in "?" }.joined(separator: ",")))"
@@ -136,10 +136,12 @@ extension LibraryDatabase {
                 LEFT JOIN works w ON w.id = e.work_id
                 -- formato base: "pdf 2" (2o arquivo do mesmo formato no
                 -- produto) e pdf — sem isso ficava fora de todo download
-                WHERE (CASE WHEN instr(dl.format, ' ') > 0
-                            THEN lower(substr(dl.format, 1, instr(dl.format, ' ') - 1))
-                            ELSE lower(dl.format) END)
-                      IN (\(fmts.map { _ in "?" }.joined(separator: ",")))
+                WHERE ((CASE WHEN instr(dl.format, ' ') > 0
+                             THEN lower(substr(dl.format, 1, instr(dl.format, ' ') - 1))
+                             ELSE lower(dl.format) END)
+                       IN (\(fmts.map { _ in "?" }.joined(separator: ",")))
+                       -- formato exato ("pdf 2" do botao Baixar da ficha)
+                       OR lower(dl.format) IN (\(fmts.map { _ in "?" }.joined(separator: ","))))
                 \(onlyItems)
                 ORDER BY p.purchased_at, title, dl.format
                 """, arguments: StatementArguments(args))

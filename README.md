@@ -3,15 +3,24 @@
 App macOS nativo (SwiftUI + SQLite) para pesquisar e gerenciar sua biblioteca
 de ebooks comprados no Humble Bundle — e outras lojas.
 
-**Versão atual: v1.4.1** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
+**Versão atual: v1.5.0** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
 
 ## O que faz
 
 - **Importa suas compras do Humble** (export JSON, ou sync direto pela API
   depois de entrar na conta pela janela de login do app) — idempotente,
   reimportar nunca duplica
-- **Outras lojas via CSV** (Amazon, Fanatical, Casa do Código…) — linhas com
+- **Fanatical** (Ajustes → Contas): login no site oficial numa janela do
+  app; importa pedidos e pacotes (cada pacote vira uma compra com o próprio
+  nome) e baixa os arquivos conferindo o md5. Jogos, bônus e vouchers vão
+  para Extras
+- **Outras lojas via CSV** (Amazon, Casa do Código…) — linhas com
   ISBN criam edição de verdade e já deduplicam
+- **Extras (não contam)**: jogos, cupons, assinaturas, prévias "Early
+  Access" e revistas ficam numa seção própria, com download, fora de toda
+  contagem de livros e de pendentes
+- **Download por loja**: a janela Baixar livros filtra por loja e mostra o
+  status de cada uma (quantos na pasta, quantos faltam, tamanho)
 - **Todos os livros × Livros (Obras)**: "Todos" lista cada cópia comprada
   (o mesmo livro em 2 bundles = 2 linhas, cada uma com bundle, data e
   arquivos); "Obras" junta as cópias numa linha por livro e é onde se junta,
@@ -142,6 +151,9 @@ swift run HumbleBundleSearch --import ~/Downloads/humble-export.json
 swift run HumbleBundleSearch --enrich
 swift run HumbleBundleSearch --sync
 swift run HumbleBundleSearch --compare "https://www.humblebundle.com/books/…"
+swift run HumbleBundleSearch --download                     # opções da janela Baixar livros
+swift run HumbleBundleSearch --download --store fanatical   # todos os arquivos de uma loja
+swift run HumbleBundleSearch --probe-isbn 9781098145569     # o que cada fonte diz (sem gravar)
 swift run HumbleBundleSearch --daily   # o que o agente das 09:00 roda
 swift run HumbleBundleSearch --clear-lookups [passo]   # libera esperas "já procurei"
 swift run HumbleBundleSearch --shot    # PNGs da UI em /tmp/hbs-shots

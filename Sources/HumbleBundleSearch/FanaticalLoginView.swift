@@ -71,12 +71,14 @@ private struct FanaticalLoginWeb: NSViewRepresentable {
                 Task { @MainActor in await self?.check() }
             }
         }
-        func stop() { timer?.invalidate(); timer = nil }
+        /// Janela fechada/cancelada: nenhuma validacao em andamento salva nada.
+        private var closed = false
+        func stop() { closed = true; timer?.invalidate(); timer = nil }
 
         private func check() async {
             // so a pagina da propria Fanatical: hasSuffix sozinho aceitava
             // "evilfanatical.com" (revisao de seguranca de 14/10)
-            guard !delivered, let web, web.url?.scheme == "https",
+            guard !delivered, !closed, let web, web.url?.scheme == "https",
                   Fanatical.isOwnHost(web.url?.host) else { return }
             let raw = try? await web.evaluateJavaScript("localStorage.getItem('bsauth')") as? String
             guard let raw, let data = raw.data(using: .utf8),
@@ -84,10 +86,19 @@ private struct FanaticalLoginWeb: NSViewRepresentable {
                   let token = obj["token"] as? String, !token.isEmpty,
                   !tested.contains(token) else { return }
             tested.insert(token)
-            // so vale se a API da conta aceita (visitante nao tem token valido)
-            guard (try? await FanaticalAPI(token: token).orderIds()) != nil, !delivered else { return }
+            // so vale se a API da conta aceita (visitante nao tem token valido).
+            // Falha de rede/servidor (nao "sessao invalida") pode tentar de novo.
+            do {
+                _ = try await FanaticalAPI(token: token).orderIds()
+            } catch is Fanatical.NotLoggedIn {
+                return
+            } catch {
+                tested.remove(token)
+                return
+            }
+            guard !delivered, !closed else { return }
             delivered = true
-            stop()
+            timer?.invalidate(); timer = nil
             onToken(token)
         }
     }

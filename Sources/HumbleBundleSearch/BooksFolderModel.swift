@@ -73,6 +73,7 @@ final class BooksFolderModel {
         var s = settings
         s.onlyItems = [item]
         s.formats = [format]
+        s.store = nil // o item ja escolhe; a loja salva na janela nao filtra
         s.maxMB = nil // clique explicito: o limite de tamanho nao vale aqui
         start(db, settings: s)
     }
