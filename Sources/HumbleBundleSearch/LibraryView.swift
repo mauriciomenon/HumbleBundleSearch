@@ -89,6 +89,7 @@ struct LibraryView: View {
     @State private var selectedWorks: Set<Int64> = []
     @State private var mergeConfirm: Set<Int64> = []
     @State private var showImporter = false
+    @State private var folderToImport: URL?
     @State private var showLogin = false
     @State private var showAddBook = false
     @FocusState private var toolbarSearchFocused: Bool
@@ -259,6 +260,13 @@ struct LibraryView: View {
             switch cmd {
             case .addBook: showAddBook = true
             case .importFile: showImporter = true
+            case .importFolder:
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.prompt = "Escolher"
+                panel.message = "Pasta com os livros (PDF, EPUB, MOBI, AZW3, CBZ) comprados fora do Humble"
+                if panel.runModal() == .OK { folderToImport = panel.url }
             case .exportCSV: exportCSV()
             case .resetColumns: resetColumns()
             case .back: goBack()
@@ -375,6 +383,9 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $showAddBook) {
             AddBookSheet(model: model)
+        }
+        .sheet(isPresented: Binding(get: { folderToImport != nil }, set: { if !$0 { folderToImport = nil } })) {
+            if let folderToImport { FolderImportSheet(model: model, folder: folderToImport) }
         }
         .sheet(isPresented: $showLogin) {
             HumbleLoginView { ok in
@@ -1131,7 +1142,60 @@ func storeDisplayName(_ store: String) -> String {
     case "humble": "Humble Bundle"
     case "fanatical": "Fanatical"
     case "applebooks": "Apple Books"
+    case "casa do codigo": "Casa do Código"
+    case "o'reilly": "O'Reilly" // capitalized dava "O'reilly"
     default: store.capitalized
+    }
+}
+
+/// Loja dos livros da pasta escolhida em Arquivo → Importar pasta de
+/// livros, com a contagem antes de importar.
+struct FolderImportSheet: View {
+    let model: LibraryModel
+    let folder: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var choice = FolderImport.storeSuggestions[0]
+    @State private var other = ""
+    @State private var count: (books: Int, files: Int)?
+    private static let otherTag = "Outra…"
+
+    private var store: String {
+        (choice == Self.otherTag ? other : choice).trimmingCharacters(in: .whitespaces)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Importar pasta de livros").font(.headline)
+            Text(folder.path).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle)
+            Picker("Loja", selection: $choice) {
+                ForEach(FolderImport.storeSuggestions + [Self.otherTag], id: \.self) { Text($0) }
+            }
+            if choice == Self.otherTag {
+                TextField("Nome da loja", text: $other)
+            }
+            Text(count.map { "\($0.books) livros em \($0.files) arquivos (PDF, EPUB, MOBI, AZW3, CBZ)" }
+                 ?? "Contando arquivos…")
+            Text("Arquivos que a biblioteca já conhece não são duplicados; livro com o ISBN de outro já cadastrado vira mais uma cópia dele.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancelar") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Importar") {
+                    let s = store
+                    dismiss()
+                    Task { await model.importFolder(folder, store: s) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(store.isEmpty || count?.books ?? 0 == 0)
+            }
+        }
+        .padding(20).frame(width: 440)
+        .task {
+            let f = folder, skip = [model.booksFolder.settings.root]
+            let groups = await Task.detached(priority: .utility) { FolderImport.scan(f, skipping: skip) }.value
+            count = (groups.count, groups.reduce(0) { $0 + $1.count })
+        }
     }
 }
 

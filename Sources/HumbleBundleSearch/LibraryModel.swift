@@ -35,7 +35,7 @@ enum SidebarSel: Hashable {
 /// janela (ela tem as sheets, a selecao e os paineis). Cada observador
 /// zera so os casos que atende.
 enum UICommand: Equatable {
-    case addBook, importFile, exportCSV, resetColumns, back
+    case addBook, importFile, importFolder, exportCSV, resetColumns, back
     case readSelected, enrichSelected, deleteSelected, mergeSelected
     case focusSearch, advancedConditions
 }
@@ -690,6 +690,29 @@ final class LibraryModel {
                 alertTitle = "Falha ao importar do \(p.displayName)"
                 alertMessage = error.localizedDescription
                 Log.write("import", "\(p.store) falhou: \(error)")
+            }
+        }
+    }
+
+    /// Arquivo → Importar pasta de livros: livros soltos (Casa do Codigo,
+    /// editora, Kobo) entram na loja escolhida. A pasta de downloads do app
+    /// fica de fora (os arquivos dela ja sao da biblioteca).
+    func importFolder(_ url: URL, store: String) async {
+        guard let db else { return }
+        let skip = [booksFolder.settings.root]
+        await withBusy("import") {
+            do {
+                let r = try await db.importFolder(url, store: store, skipping: skip) { done, total in
+                    // so enquanto roda: progresso atrasado nao revive o rotulo
+                    Task { @MainActor in if self.isBusy { self.busyLabel = "Importando pasta… \(done)/\(total)" } }
+                }
+                alertTitle = "Importar pasta de livros"
+                alertMessage = "\(r.newBooks) livros novos, \(r.linkedCopies) cópias ligadas a livros que você já tinha, "
+                    + "\(r.existing) já existentes, \(r.noISBN) sem ISBN (\(r.files) arquivos)."
+                await load()
+            } catch {
+                alertTitle = "Falha ao importar a pasta"
+                alertMessage = error.localizedDescription
             }
         }
     }

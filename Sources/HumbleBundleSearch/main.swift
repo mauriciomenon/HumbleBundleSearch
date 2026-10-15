@@ -221,6 +221,8 @@ struct HumbleBundleSearchApp: App {
               --import-kobo [arq] importa a biblioteca do Kobo (Desktop, aparelho ou .sqlite)
               --import-kindle [arq]      idem Kindle (BookData.sqlite ou KindleSyncMetadataCache.xml)
               --import-applebooks [arq]  idem Apple Books (BKLibrary-1-*.sqlite)
+              --import-folder <pasta> --store <loja>
+                                  importa livros soltos (PDF/EPUB/MOBI/AZW3/CBZ) comprados fora
               --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
               --repair            devolve pra fila itens com metadados de outro livro
@@ -260,6 +262,22 @@ struct HumbleBundleSearchApp: App {
                     print("import-\(p.rawValue): \(error.localizedDescription)")
                     box.code = 1
                 }
+            }
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--import-folder"),
+           CommandLine.arguments.indices.contains(i + 1) {
+            let path = CommandLine.arguments[i + 1]
+            let store = CommandLine.arguments.firstIndex(of: "--store")
+                .flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
+            guard let store else {
+                print("import-folder: informe a loja com --store <nome> (ex.: --store \"Casa do Código\")")
+                exit(2)
+            }
+            runCLI("import-folder") { db, _ in
+                let s = try await db.pref("books.download", as: DownloadSettings.self) ?? DownloadSettings()
+                let r = try await db.importFolder(URL(fileURLWithPath: path), store: store, skipping: [s.root])
+                print("import-folder: \(r.newBooks) livros novos, \(r.linkedCopies) cópias ligadas, "
+                      + "\(r.existing) já existentes, \(r.noISBN) sem ISBN, \(r.files) arquivos")
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--probe-reader"),
