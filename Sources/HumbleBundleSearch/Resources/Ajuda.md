@@ -8,12 +8,13 @@ Uma biblioteca local dos livros que você comprou no Humble Bundle (e em outras 
 - **Sincronizar:** menu Biblioteca → Sincronizar com o Humble (⌘R). Traz as compras novas; repetir nunca duplica.
 - **Completar dados:** Biblioteca → Completar dados (⌘E). Busca autor, sinopse, ano e capa nas fontes ligadas em Ajustes → Metadados.
 - **Baixar livros:** Arquivo → Baixar livros (⇧⌘D). Cada arquivo é conferido pelo md5 do Humble ou do servidor antes de ser aceito.
-- **Fanatical:** Ajustes → Contas → Entrar na Fanatical. Depois do login o app importa os pedidos sozinho; para atualizar, Biblioteca → Sincronizar com a Fanatical (⌥⌘R). Livros entram na biblioteca e baixam como os do Humble (conferidos pelo md5); jogos e bônus vão para Extras.
+- **Fanatical:** Ajustes → Contas → Entrar na Fanatical. Depois do login o app importa os pedidos sozinho; para atualizar, Biblioteca → Sincronizar com a Fanatical (⌥⌘R). Livros entram na biblioteca e baixam como os do Humble (conferidos pelo md5); cada pacote e cada produto avulso aparece em Bundles com o próprio nome; jogos e bônus vão para Extras.
+- **Arquivos de um livro:** no detalhe do livro (e em cada cópia em Livros (Obras)): Revelar mostra no Finder, Abrir usa o leitor do app, "Abrir no app padrão" usa o aplicativo do macOS; Baixar aparece quando o arquivo falta.
 - **Outras lojas:** Arquivo → Importar (⌘I) aceita o CSV de Amazon e outras.
 
 ## Atalhos úteis
 
-- ⌘F buscar na biblioteca · ⌘1 a ⌘5 seções · ⌘[ voltar
+- ⌘F buscar na biblioteca (na ficha de um bundle e no Comparar bundle, filtra a lista da tela; Esc limpa) · ⌘1 a ⌘5 seções · ⌘[ voltar
 - ⌘O ler o livro selecionado · ⌥⌘E completar só o selecionado
 - ⌥⌘F condições avançadas de busca · ⌥⌘L registro de atividade
 

@@ -606,6 +606,13 @@ private func tempDir() throws -> URL {
     #expect(legacy == 0)
 }
 
+@Test func listFilterMatchesEveryWordAcrossFields() {
+    #expect(ListFilter.matches("", ["x"]))
+    #expect(ListFilter.matches("python hyppö", ["Advanced Python", "Mikko Hyppönen"]))
+    #expect(ListFilter.matches("PYTHON", ["advanced python", nil]))
+    #expect(!ListFilter.matches("python rust", ["Advanced Python", "Quan Nguyen"]))
+}
+
 /// Autor gravado com entidade HTML: decodifica, e junta com o nome certo.
 @Test func authorWithHTMLEntitiesIsDecodedAndMerged() async throws {
     let lib = try LibraryDatabase()

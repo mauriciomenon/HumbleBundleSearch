@@ -226,6 +226,16 @@ final class LibraryModel {
         default: false
         }
     }
+    /// ⌘F numa tela com lista propria (bundle, Comparar): filtra ela em vez
+    /// de pular pra busca da biblioteca. Limpo ao trocar de tela.
+    var listFilter = ""
+    var listFocusTick = 0
+    var hasLocalList: Bool {
+        switch selection {
+        case .purchase, .compare: true
+        default: false
+        }
+    }
     var selectedItemCount = 0
     var selectedWorkCount = 0
 

@@ -240,7 +240,7 @@ struct LibraryView: View {
             if let r = model.reading, !sel.contains(r.itemId) { model.closeReader() }
             model.readerError = nil
         }
-        .onChange(of: model.selection) { model.closeReader() }
+        .onChange(of: model.selection) { model.closeReader(); model.listFilter = "" }
         // barra de menus: habilita Ler/Apagar/Mesclar e executa pedidos
         .onChange(of: selectedItems, initial: true) { model.selectedItemCount = selectedItems.count }
         .onChange(of: selectedWorks, initial: true) { model.selectedWorkCount = selectedWorks.count }
@@ -265,7 +265,8 @@ struct LibraryView: View {
                 if !selectedItems.isEmpty, model.showsItemList { deleteItemsConfirm = selectedItems }
             case .mergeSelected:
                 if selectedWorks.count > 1, model.selection == .works { mergeConfirm = selectedWorks }
-            case .focusSearch: toolbarSearchFocused = true
+            case .focusSearch:
+                if model.hasLocalList { model.listFocusTick += 1 } else { toolbarSearchFocused = true }
             case .advancedConditions: return // ActiveFiltersBar
             }
             model.uiCommand = nil
@@ -808,8 +809,11 @@ struct LibraryView: View {
             // bundle selecionado → o meio mostra a ficha do bundle (capas,
             // meta, formatos, livros); clicar num livro abre na direita
             ScrollView {
+                ListFilterField(model: model, prompt: "Filtrar livros deste bundle (⌘F)")
+                    .padding([.horizontal, .top])
                 PurchaseDetailContent(
                     purchase: p, items: model.items,
+                    bookFilter: model.listFilter,
                     busy: model.isBusy,
                     onSelectItem: { selectedItems = [$0] },
                     onDeleteItem: { deleteItemsConfirm = [$0] },
@@ -991,7 +995,12 @@ struct PurchaseDetailView: View {
 struct PurchaseDetailContent: View {
     let purchase: PurchaseRow
     let items: [ItemRow]
+    /// ⌘F: filtra so a lista "Livros"; capas, formatos e totais seguem o bundle todo
+    var bookFilter = ""
     var busy = false // desabilita "Tentar completar dados" do context menu
+    private var shownItems: [ItemRow] {
+        items.filter { ListFilter.matches(bookFilter, [$0.displayTitle, $0.remoteName, $0.authors]) }
+    }
     var onSelectItem: ((Int64) -> Void)? = nil
     var onDeleteItem: ((Int64) -> Void)? = nil
     var onEnrichItem: ((Int64) -> Void)? = nil
@@ -1040,7 +1049,7 @@ struct PurchaseDetailContent: View {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                           spacing: 12) {
                     if let s = purchase.store {
-                        MetaField(label: "Loja", value: s)
+                        MetaField(label: "Loja", value: storeDisplayName(s))
                     }
                     if let d = purchase.purchasedAt {
                         MetaField(label: "Comprado em", value: String(d.prefix(10)))
@@ -1060,8 +1069,10 @@ struct PurchaseDetailContent: View {
                     }
                 }
             }
-            SectionCard(title: "Livros (\(items.count))", icon: "books.vertical") {
-                ForEach(items) { it in
+            SectionCard(title: bookFilter.isEmpty ? "Livros (\(items.count))"
+                                                  : "Livros (\(shownItems.count) de \(items.count))",
+                        icon: "books.vertical") {
+                ForEach(shownItems) { it in
                     Button {
                         onSelectItem?(it.id)
                     } label: {

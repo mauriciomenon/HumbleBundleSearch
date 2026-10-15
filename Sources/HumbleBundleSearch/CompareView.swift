@@ -55,7 +55,8 @@ struct CompareView: View {
                         StatusChip(text: "PENDENTE \(rows.count - done)",
                                    style: .outline)
                     }
-                    ForEach(rows) { r in
+                    ListFilterField(model: model)
+                    ForEach(rows.filter { ListFilter.matches(model.listFilter, [$0.title]) }) { r in
                         DownloadCheckRowView(row: r)
                     }
                 }
@@ -89,7 +90,10 @@ struct CompareView: View {
                         .pickerStyle(.segmented).frame(width: 180)
                     }
 
-                    ForEach(sortedRows(rows)) { r in
+                    ListFilterField(model: model)
+                    ForEach(sortedRows(rows).filter {
+                        ListFilter.matches(model.listFilter, [$0.title, $0.publisher])
+                    }) { r in
                         ReportRowView(row: r, onOpenWork: onOpenWork)
                     }
                 }

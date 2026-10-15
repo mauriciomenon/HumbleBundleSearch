@@ -11,16 +11,22 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   depois de entrar na conta pela janela de login do app) — idempotente,
   reimportar nunca duplica
 - **Fanatical** (Ajustes → Contas): login no site oficial numa janela do
-  app; importa pedidos e pacotes (cada pacote vira uma compra com o próprio
-  nome) e baixa os arquivos conferindo o md5. Jogos, bônus e vouchers vão
-  para Extras
+  app; importa pedidos e pacotes e baixa os arquivos conferindo o md5. Igual
+  ao Humble: cada pacote e cada produto avulso vira uma compra com o próprio
+  nome. Jogos, bônus e vouchers vão para Extras
 - **Outras lojas via CSV** (Amazon, Casa do Código…) — linhas com
   ISBN criam edição de verdade e já deduplicam
-- **Extras (não contam)**: jogos, cupons, assinaturas, prévias "Early
+- **Extras**: jogos, cupons, assinaturas, prévias "Early
   Access" e revistas ficam numa seção própria, com download, fora de toda
   contagem de livros e de pendentes
 - **Download por loja**: a janela Baixar livros filtra por loja e mostra o
   status de cada uma (quantos na pasta, quantos faltam, tamanho)
+- **Arquivos de cada livro** (no detalhe do livro e em cada cópia da obra):
+  Revelar, Abrir (leitor do app), Baixar quando falta e, à direita, "Abrir no
+  app padrão" do macOS junto do tamanho
+- **⌘F na lista da tela**: na ficha de um bundle e no Comparar bundle filtra
+  a própria lista (capas e totais seguem o bundle todo); nas outras telas vai
+  para a busca da biblioteca
 - **Todos os livros × Livros (Obras)**: "Todos" lista cada cópia comprada
   (o mesmo livro em 2 bundles = 2 linhas, cada uma com bundle, data e
   arquivos); "Obras" junta as cópias numa linha por livro e é onde se junta,
