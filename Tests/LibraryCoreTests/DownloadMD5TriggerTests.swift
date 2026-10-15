@@ -45,4 +45,6 @@ import GRDB
         try String.fetchAll(d, sql: "SELECT format FROM downloads ORDER BY format")
     }
     #expect(formats == ["pdf", "pdf 2"])
+    // marcar "pdf" no download inclui o "pdf 2"
+    #expect(try await lib.downloadPlan(formats: ["pdf"]).map(\.format) == ["pdf", "pdf 2"])
 }

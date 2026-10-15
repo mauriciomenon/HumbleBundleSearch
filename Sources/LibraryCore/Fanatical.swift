@@ -225,6 +225,16 @@ extension LibraryDatabase {
         return out
     }
 
+    /// Itens de uma loja ("fanatical", "humble"…): baixar so o que veio dela.
+    public func itemIds(store: String) throws -> [Int64] {
+        try db.read { d in
+            try Int64.fetchAll(d, sql: """
+                SELECT i.id FROM items i JOIN purchases p ON p.id = i.purchase_id
+                JOIN stores s ON s.id = p.store_id WHERE s.name = ? ORDER BY i.id
+                """, arguments: [store])
+        }
+    }
+
     /// Sincroniza tudo pela API (token da janela de login).
     public func syncFanatical(_ api: FanaticalAPI) async throws -> FanaticalResult {
         var orders: [Fanatical.Order] = []

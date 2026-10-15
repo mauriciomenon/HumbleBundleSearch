@@ -350,8 +350,18 @@ struct HumbleBundleSearchApp: App {
         if CommandLine.arguments.contains("--download") {
             // mesmas opcoes da janela "Baixar livros" (pasta, formatos, livros)
             runCLI("download") { db, box in
-                let s = try await db.pref("books.download", as: DownloadSettings.self) ?? DownloadSettings()
-                let r = try await db.downloadBooks(s)
+                var s = try await db.pref("books.download", as: DownloadSettings.self) ?? DownloadSettings()
+                // --store <loja>: todos os itens daquela loja (ignora a lista
+                // "so estes livros" salva; pasta e formatos continuam os da janela)
+                if let i = CommandLine.arguments.firstIndex(of: "--store"),
+                   CommandLine.arguments.count > i + 1 {
+                    s.onlyItems = Set(try await db.itemIds(store: CommandLine.arguments[i + 1]))
+                    print("download: \(s.onlyItems?.count ?? 0) itens da loja \(CommandLine.arguments[i + 1])")
+                }
+                let r = try await db.downloadBooks(s, progress: { p in
+                    // uma linha a cada 10 arquivos: progresso visivel no terminal
+                    if p.done % 10 == 0 { print("download: \(p.done)/\(p.total)") }
+                })
                 print("download: \(r.downloaded) baixados, \(r.linked) vinculados, "
                       + "\(r.alreadyHad) já na pasta, \(r.failures.count) falhas")
                 r.failures.forEach { print("  \($0)") }

@@ -126,7 +126,12 @@ extension LibraryDatabase {
                 JOIN purchases p ON p.id = i.purchase_id
                 LEFT JOIN editions e ON e.id = i.edition_id
                 LEFT JOIN works w ON w.id = e.work_id
-                WHERE lower(dl.format) IN (\(fmts.map { _ in "?" }.joined(separator: ",")))
+                -- formato base: "pdf 2" (2o arquivo do mesmo formato no
+                -- produto) e pdf — sem isso ficava fora de todo download
+                WHERE (CASE WHEN instr(dl.format, ' ') > 0
+                            THEN lower(substr(dl.format, 1, instr(dl.format, ' ') - 1))
+                            ELSE lower(dl.format) END)
+                      IN (\(fmts.map { _ in "?" }.joined(separator: ",")))
                 \(onlyItems)
                 ORDER BY p.purchased_at, title, dl.format
                 """, arguments: StatementArguments(args))

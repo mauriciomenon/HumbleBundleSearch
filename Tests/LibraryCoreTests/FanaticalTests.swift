@@ -54,6 +54,9 @@ let fanaticalOrderJSON = """
     #expect(Set(try await lib.itemRows(scope: .extras).map(\.remoteName))
             == ["Summer Sale - Free Bonus", "Packt Voucher"])
     #expect(try await lib.pendingItemIds().count == 2)
+    // --download --store fanatical: todos os itens da loja
+    #expect(try await lib.itemIds(store: "fanatical").count == 4)
+    #expect(try await lib.itemIds(store: "humble").isEmpty)
 }
 
 @Test func fanaticalLinksResolveAtDownloadTime() async {
