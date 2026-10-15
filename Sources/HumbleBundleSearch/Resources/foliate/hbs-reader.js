@@ -21,7 +21,7 @@ try {
     msg.remove()
     view.addEventListener('relocate', e => {
         const f = e.detail.fraction
-        post({ type: 'relocate', fraction: f ?? 0, label: e.detail.tocItem?.label ?? '' })
+        post({ type: 'relocate', fraction: Number.isFinite(f) ? f : 0, label: e.detail.tocItem?.label ?? '' })
     })
     await view.renderer.next()
     const keys = e => {

@@ -679,7 +679,9 @@ struct EbookReader: NSViewRepresentable {
             guard let d = m.body as? [String: Any] else { return }
             switch d["type"] as? String {
             case "relocate":
-                guard let f = d["fraction"] as? Double else { return }
+                // foliate manda NaN/Infinity em secao vazia ou ainda sem
+                // layout: Int(NaN) derrubava o app (crash de 15/10)
+                guard let f = d["fraction"] as? Double, f.isFinite else { return }
                 let label = (d["label"] as? String).map { $0.isEmpty ? "" : " · \($0)" } ?? ""
                 position.wrappedValue = "\(Int((f * 100).rounded()))%\(label)"
             case "ready": ctl.bookReady() // marcas salvas e busca: so com o livro aberto
