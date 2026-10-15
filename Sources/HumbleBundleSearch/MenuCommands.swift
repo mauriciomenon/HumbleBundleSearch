@@ -97,6 +97,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(model.enrichBusy)
             Button("Completar dados dos pendentes (\(model.pendingCount))") { model.enrichPending() }
+            Button("Conferir ISBN dos arquivos…") { model.auditFileISBNs() }
+                .disabled(model.isbnAuditRunning)
+                .help("Lê o ISBN dentro de cada arquivo baixado e compara com o da edição (só confere, não muda nada)")
                 .disabled(model.isBusy || model.pendingCount == 0)
             Divider()
             Section("Livro selecionado") {

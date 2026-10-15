@@ -14,13 +14,15 @@ Uma biblioteca local dos livros que você comprou no Humble Bundle (e em outras 
 
 ## Atalhos úteis
 
-- ⌘F procurar na página (marca o termo no texto da tela, como no navegador; Esc fecha) · ⇧⌘F buscar na biblioteca · ⌘1 a ⌘5 seções · ⌘[ voltar
+- ⌘F procurar na página (marca o termo no texto da tela, como no navegador; Esc fecha); com um livro aberto no leitor, procura dentro do livro (⌘G próxima, ⇧⌘G anterior, ⌘D marcador) · ⇧⌘F buscar na biblioteca · ⌘1 a ⌘5 seções · ⌘[ voltar
 - ⌘O ler o livro selecionado · ⌥⌘E completar só o selecionado
 - ⌥⌘F condições avançadas de busca · ⌥⌘L registro de atividade
 
 ## Fontes de metadados
 
-Em Ajustes → Metadados cada fonte pode ser desligada: Google Books (precisa de uma chave gratuita), Open Library, Apple Books, BrasilAPI/CBL, páginas das editoras e Amazon (a menos confiável: só confirma o que as outras dizem). Só o ISBN ou o título do livro é enviado a essas fontes. Uma fonte fora do ar ou em pausa nunca faz o livro ser marcado como "não encontrado"; ele é tentado de novo depois.
+Em Ajustes → Metadados cada fonte pode ser desligada: Google Books (precisa de uma chave gratuita), Open Library, Apple Books, BrasilAPI/CBL, páginas das editoras (capa, sinopse, ISBN, autor, ano e páginas, só onde falta) e Amazon (confirma o que as outras dizem e, por último, busca pelo título os livros Kindle sem ISBN).
+
+**Conferir ISBN dos arquivos** (menu Biblioteca): lê o ISBN de dentro de cada arquivo baixado e compara com o da edição, sem mudar nada. "Diferente" quase sempre é ebook × impresso; detalhes no Registro de atividade. Só o ISBN ou o título do livro é enviado a essas fontes. Uma fonte fora do ar ou em pausa nunca faz o livro ser marcado como "não encontrado"; ele é tentado de novo depois.
 
 ## Segurança e privacidade
 

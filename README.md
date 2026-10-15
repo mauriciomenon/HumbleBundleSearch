@@ -24,6 +24,18 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **Arquivos de cada livro** (no detalhe do livro e em cada cópia da obra):
   Revelar, Abrir (leitor do app), Baixar quando falta e, à direita, "Abrir no
   app padrão" do macOS junto do tamanho
+- **Leitor interno (PDF, EPUB, MOBI)**: ⌘F procura dentro do livro (sem
+  acento nem caixa), com contagem, lista de resultados por página/capítulo,
+  ⌘G / ⇧⌘G e marcação amarela; **marcadores** (⌘D) e **trechos marcados em
+  amarelo** ficam salvos na biblioteca e voltam ao reabrir o livro (o arquivo
+  do livro nunca é alterado)
+- **ISBN de dentro do arquivo** (conferência / último recurso): lê o
+  preâmbulo do PDF, o OPF do EPUB e o EXTH do MOBI, junta todos os ISBNs
+  (impresso, ebook, 10 e 13; os dígitos trocados da Packt são corrigidos),
+  confere o dígito verificador e escolhe o da edição do arquivo, com aviso
+  de conflito ou de ISBN inválido. Biblioteca → Conferir ISBN dos arquivos
+  compara com o da edição sem mudar nada; na linha de comando,
+  `--isbn-file <arquivo>` e `--audit-isbn`
 - **⌘F procurar na página**: como no navegador, marca o termo no texto da
   tela (ficha do livro com sinopse e sumário, bundle, obra, Comparar) e conta
   as ocorrências; não filtra nada. A busca da biblioteca fica em ⇧⌘F
@@ -39,7 +51,7 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   impresso nos créditos do PDF, como fonte `arquivo` (peso 1,5 no voto;
   a data do EPUB é ignorada: costuma ser a da produção do ebook) — e a
   **capa do arquivo** (1200 px+) vira a escolhida, menos onde a capa foi
-  escolhida à mão. Depois a cadeia Google Books → OpenLibrary → Apple Books.
+  escolhida à mão. Depois a cadeia Google Books → OpenLibrary → Apple Books → Amazon pelo título (livro Kindle sem ISBN; desligável em Ajustes).
   **Sinopse da web precisa da chave do Google Books** (Ajustes → Metadados,
   com "Testar e salvar" que faz uma busca real): a Books API v1 recusa
   chamadas sem chave; sem ela esses livros ficam pendentes (sem espera

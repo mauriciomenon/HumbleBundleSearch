@@ -253,7 +253,15 @@ final class ReaderController {
             self.error = "Marcadores não carregaram: \(error.localizedDescription)"
             Log.write("reader", "marcadores de \(t.itemId): \(error)")
         }
+        bookReady()
+    }
+
+    /// Livro pronto (PDF ja ao abrir; EPUB no "ready" do foliate): marcas
+    /// salvas e, se ha termo no campo, a busca de novo — trocar PDF↔EPUB
+    /// mantinha o termo e zerava os resultados.
+    func bookReady() {
         drawHighlights()
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { search() }
     }
 
     // MARK: busca
@@ -674,7 +682,7 @@ struct EbookReader: NSViewRepresentable {
                 guard let f = d["fraction"] as? Double else { return }
                 let label = (d["label"] as? String).map { $0.isEmpty ? "" : " · \($0)" } ?? ""
                 position.wrappedValue = "\(Int((f * 100).rounded()))%\(label)"
-            case "ready": ctl.drawHighlights() // marcas salvas: so com o livro aberto
+            case "ready": ctl.bookReady() // marcas salvas e busca: so com o livro aberto
             case "search": ctl.addEbookHits(d["hits"] as? [[String: Any]] ?? [])
             case "searchDone": ctl.searching = false
             default: break

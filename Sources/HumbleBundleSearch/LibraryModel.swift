@@ -1132,6 +1132,34 @@ final class LibraryModel {
         }
     }
 
+    var isbnAuditRunning = false
+
+    /// Biblioteca → Conferir ISBN dos arquivos: le o ISBN de dentro de cada
+    /// arquivo baixado e compara com a edicao, em segundo plano (~40 s para
+    /// 2 mil arquivos). So confere: o resultado vai pro aviso e, linha a
+    /// linha, pro Registro de atividade.
+    func auditFileISBNs() {
+        guard let db, !isbnAuditRunning else { return }
+        isbnAuditRunning = true
+        Task {
+            let rows = await Task.detached(priority: .utility) { try? db.auditFileISBNs() }.value ?? []
+            for r in rows {
+                Log.write("isbn", "\(r.status) item \(r.itemId): edição \(r.editionISBN13 ?? "-") × "
+                          + "arquivo \(r.choice.isbn13 ?? "-") — \(r.path)")
+            }
+            let count = Dictionary(grouping: rows, by: { "\($0.status)" }).mapValues(\.count)
+            func n(_ k: String) -> Int { count[k] ?? 0 }
+            isbnAuditRunning = false
+            alertTitle = "Conferência de ISBN"
+            alertMessage = rows.isEmpty
+                ? "Todos os arquivos conferem com o ISBN da edição."
+                : "\(n("mismatch")) com ISBN diferente do da edição (em geral ebook × impresso), "
+                  + "\(n("missingInEdition")) edições sem ISBN que o arquivo tem, "
+                  + "\(n("conflict")) arquivos com mais de um livro possível e "
+                  + "\(n("invalid")) com ISBN inválido. Detalhes em Registro de atividade (⌥⌘L)."
+        }
+    }
+
     /// Enriquece a fila inteira de pendentes (sem edição, esqueléticas
     /// ou sem sinopse).
     /// No processo separado, dentro do guarda (como a rodada diaria).

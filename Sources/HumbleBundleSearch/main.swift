@@ -281,6 +281,33 @@ struct HumbleBundleSearchApp: App {
                 }
             }
         }
+        // ISBN tirado do proprio arquivo: candidatos, rotulos e a escolha
+        // (conferencia / ultimo recurso; nao grava nada)
+        if let i = CommandLine.arguments.firstIndex(of: "--isbn-file"),
+           CommandLine.arguments.indices.contains(i + 1) {
+            let path = CommandLine.arguments[i + 1]
+            let format = (path as NSString).pathExtension.lowercased()
+            guard let m = LocalMetadata.read(path: path, format: format), let c = m.isbnChoice else {
+                print("isbn-file: nada lido de \(path)"); exit(1)
+            }
+            for k in c.candidates {
+                print("  \(k.original) → \(k.isbn13) \(k.valid ? "ok" : "INVALIDO") \(k.kind) "
+                      + "\(k.label ?? (k.labeled ? "ISBN" : "sem rotulo"))")
+            }
+            print("escolha: \(c.isbn13 ?? "-") (\(c.verdict), \(c.confidence)) — \(c.reason)")
+            exit(0)
+        }
+        // confere o ISBN de todos os arquivos baixados com o da edicao (so le)
+        if CommandLine.arguments.contains("--audit-isbn") {
+            runCLI("audit-isbn") { db, _ in
+                let rows = try db.auditFileISBNs()
+                for r in rows {
+                    print("\(r.status)\titem \(r.itemId)\tedicao \(r.editionISBN13 ?? "-")\t"
+                          + "arquivo \(r.choice.isbn13 ?? "-")\t\(r.path)")
+                }
+                print("audit-isbn: \(rows.count) para conferir")
+            }
+        }
         // refinamento sem rede: candidatos locais (loja + valor atual) e escolha
         if CommandLine.arguments.contains("--refine") {
             runCLI("refine") { db, box in
