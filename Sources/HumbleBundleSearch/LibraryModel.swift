@@ -217,6 +217,15 @@ final class LibraryModel {
     var uiCommand: UICommand?
     /// Itens/obras selecionados na janela — a barra de menus habilita
     /// "Ler", "Apagar", "Mesclar" por aqui.
+    /// A selecao sobrevive a troca de tela (⌘3 → Estatisticas); apagar ou
+    /// juntar so vale com a lista dela na tela, senao ⌘⌫ apagava um livro
+    /// que o usuario nem via (revisao codex, 14/10).
+    var showsItemList: Bool {
+        switch selection {
+        case .all, .extras, .purchase: true
+        default: false
+        }
+    }
     var selectedItemCount = 0
     var selectedWorkCount = 0
 

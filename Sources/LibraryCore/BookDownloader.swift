@@ -226,6 +226,7 @@ extension LibraryDatabase {
         _ settings: DownloadSettings,
         fetch: @escaping FileFetch = { try await URLSession.shared.download(from: $0) },
         refresh: OrderRefresh? = nil,
+        sign: (@Sendable (String, String) async throws -> URL)? = nil,
         progress: (@Sendable (DownloadProgress) -> Void)? = nil
     ) async throws -> DownloadReport {
         let fm = FileManager.default
@@ -298,7 +299,6 @@ extension LibraryDatabase {
         }
         if noSession { r.failures.append(DownloadError.noSession.errorDescription ?? "sem sessão") }
         queue = try queue.map { f in var f = f; f.url = try urlOf(f.downloadId); return f }
-        queue = await Self.resolveStoreLinks(queue)
 
         // ate 2 rodadas: a 2a so com os que voltaram 403/410 e cujo pedido
         // ainda nao tinha sido renovado
@@ -308,7 +308,13 @@ extension LibraryDatabase {
                 var it = queue.makeIterator()
                 func launch() {
                     guard !Task.isCancelled, let f = it.next() else { return }
-                    group.addTask { (f, await Self.fetchVerified(f, staging: staging, fetch: fetch)) }
+                    group.addTask {
+                        // link assinado da Fanatical vale minutos: pedido na
+                        // hora de baixar ESTE arquivo, nao da fila toda no
+                        // inicio (os ultimos venciam antes da vez — codex 14/10)
+                        let f = await Self.resolveStoreLinks([f], sign: sign).first ?? f
+                        return (f, await Self.fetchVerified(f, staging: staging, fetch: fetch))
+                    }
                 }
                 for _ in 0..<Self.parallelDownloads { launch() }
                 while let (f, outcome) = try await group.next() {
@@ -373,7 +379,6 @@ extension LibraryDatabase {
                 }
             }
             queue = try retry.map { f in var f = f; f.url = try urlOf(f.downloadId); return f }
-            queue = await Self.resolveStoreLinks(queue)
         }
 
         // copias: vinculam ao arquivo ja baixado do mesmo md5

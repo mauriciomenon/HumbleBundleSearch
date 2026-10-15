@@ -85,15 +85,15 @@ struct AppCommands: Commands {
             Section("Livro selecionado") {
                 Button("Ler") { model.uiCommand = .readSelected }
                     .keyboardShortcut("o", modifiers: .command)
-                    .disabled(model.selectedItemCount == 0)
+                    .disabled(model.selectedItemCount == 0 || !model.showsItemList)
                 Button("Tentar completar dados do selecionado") { model.uiCommand = .enrichSelected }
                     .keyboardShortcut("e", modifiers: [.command, .option])
-                    .disabled(model.selectedItemCount == 0 || model.isBusy)
+                    .disabled(model.selectedItemCount == 0 || !model.showsItemList || model.isBusy)
                 Button("Mesclar obras selecionadas…") { model.uiCommand = .mergeSelected }
-                    .disabled(model.selectedWorkCount < 2)
+                    .disabled(model.selectedWorkCount < 2 || model.selection != .works)
                 Button("Apagar selecionado…") { model.uiCommand = .deleteSelected }
                     .keyboardShortcut(.delete, modifiers: .command)
-                    .disabled(model.selectedItemCount == 0)
+                    .disabled(model.selectedItemCount == 0 || !model.showsItemList)
             }
             Divider()
             Section("Filtros") {

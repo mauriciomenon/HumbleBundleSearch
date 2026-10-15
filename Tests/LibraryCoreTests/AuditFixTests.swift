@@ -568,3 +568,35 @@ private func tempDir() throws -> URL {
     }
     #expect(names == ["Rafał Świdziński", "Tom O'Neil"])
 }
+
+/// Link assinado da Fanatical pedido na hora de cada transferencia: com 3
+/// em paralelo, o 4o arquivo so e assinado depois que um terminou.
+@Test func fanaticalLinkIsSignedWhenItsTransferStarts() async throws {
+    final class Events: @unchecked Sendable {
+        let lock = NSLock(); var all: [String] = []
+        func add(_ s: String) { lock.lock(); all.append(s); lock.unlock() }
+    }
+    let json = #"{"_id":"o1","date":"2024-01-01","items":["#
+        + (1...5).map { #"{"_id":"i\#($0)","name":"Livro \#($0)","type":"book","downloads":[{"files":[{"_id":"f\#($0)","format":"pdf","size":1}]}]}"# }
+            .joined(separator: ",") + "]}"
+    let lib = try LibraryDatabase()
+    try await lib.importFanatical([try Fanatical.decodeOrder(Data(json.utf8))])
+    let root = try tempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let ev = Events()
+    _ = try await lib.downloadBooks(
+        DownloadSettings(root: root.path, formats: ["pdf"]),
+        fetch: { url in
+            try await Task.sleep(for: .milliseconds(80))
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try Data("x".utf8).write(to: tmp)
+            ev.add("done")
+            return (tmp, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        },
+        refresh: { _ in },
+        sign: { o, f in ev.add("sign"); return URL(string: "https://fan-dl.test/\(o)/\(f).pdf")! })
+    let signs = ev.all.indices.filter { ev.all[$0] == "sign" }
+    let firstDone = ev.all.firstIndex(of: "done") ?? -1
+    #expect(signs.count >= 5)
+    #expect(signs[3] > firstDone) // 4o assinado so depois de uma transferencia acabar
+}

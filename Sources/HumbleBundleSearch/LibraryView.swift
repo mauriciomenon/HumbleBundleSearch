@@ -262,9 +262,9 @@ struct LibraryView: View {
                 let ids = model.items.filter { selectedItems.contains($0.id) && $0.needsEnrich }.map(\.id)
                 if !ids.isEmpty { model.enrichSelected(Set(ids)) }
             case .deleteSelected:
-                if !selectedItems.isEmpty { deleteItemsConfirm = selectedItems }
+                if !selectedItems.isEmpty, model.showsItemList { deleteItemsConfirm = selectedItems }
             case .mergeSelected:
-                if selectedWorks.count > 1 { mergeConfirm = selectedWorks }
+                if selectedWorks.count > 1, model.selection == .works { mergeConfirm = selectedWorks }
             case .focusSearch: toolbarSearchFocused = true
             case .advancedConditions: return // ActiveFiltersBar
             }
