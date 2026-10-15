@@ -120,6 +120,15 @@ struct LibraryView: View {
     // gravar antes (largura restaurada pelo macOS) tornava o valor
     // errado auto-sustentavel: frac errada -> probe aplica ela de novo
     @State private var colArmed = false
+    // so arraste do usuario (botao do mouse apertado) grava a proporcao.
+    // Voltar das Estatisticas recria o HSplitView e ele nascia no minimo
+    // (30%): essa largura transitoria era gravada como "preferida" e a
+    // coluna do meio encolhia a cada filtro aplicado de la
+    @State private var colDragged = false
+    // layout mexeu sozinho -> reaplica a fracao salva (ate 3 tentativas,
+    // fracao inviavel pelos minimos nao vira loop)
+    @State private var colReapply = 0
+    @State private var colReapplyTries = 0
 
     var body: some View {
         // leitura obrigatoria: @Pref so re-renderiza quem LE o valor
@@ -187,7 +196,7 @@ struct LibraryView: View {
                                 colMiddleFrac > 0
                                     ? colMiddleFrac * area.size.width
                                     : area.size.width / 2,
-                                nonce: colResetID))
+                                nonce: colResetID + colReapply))
                         VStack(spacing: 0) {
                             backBar
                             // placeholder sem altura propria centralizava
@@ -416,6 +425,7 @@ struct LibraryView: View {
             // O guard de geração impede que um write velho (agendado antes
             // de um reset, por ex.) sobrescreva o estado novo.
             pendingCols = widths
+            if NSEvent.pressedMouseButtons != 0 { colDragged = true }
             colWrite?.cancel()
             let gen = colGen
             colWrite = Task { @MainActor in
@@ -423,6 +433,25 @@ struct LibraryView: View {
                 catch { return }
                 guard gen == colGen, colArmed else { return }
                 let pending = pendingCols
+                guard colDragged else {
+                    // mudanca sem arraste: devolve a coluna do meio a
+                    // fracao salva em vez de gravar a largura nova
+                    // 0 = de fabrica: metade da area (igual ao ideal do split)
+                    let f = colMiddleFrac > 0 ? colMiddleFrac : 0.5
+                    if let w = pending["middle"], w > 0,
+                       let t = pending["window"], let s = pending["sidebar"],
+                       t - s > 10 {
+                        if abs(w - f * (t - s)) > 8 {
+                            if colReapplyTries < 3 {
+                                colReapplyTries += 1
+                                colReapply += 1
+                            }
+                        } else { colReapplyTries = 0 }
+                    }
+                    return
+                }
+                colDragged = false
+                colReapplyTries = 0
                 if let w = pending["middle"], w > 0,
                    let t = pending["window"], let s = pending["sidebar"],
                    t - s > 10 {
