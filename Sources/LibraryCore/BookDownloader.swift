@@ -25,6 +25,9 @@ public struct DownloadSettings: Codable, Sendable, Equatable {
     /// Tamanho maximo por formato, em MB (nil/ausente = sem limite). Opcional
     /// pra preferencia antiga continuar decodificando.
     public var maxMB: [String: Int]?
+    /// So uma loja ("humble", "fanatical"…); nil = todas. Opcional: preferencia
+    /// antiga continua decodificando.
+    public var store: String?
 
     public init(root: String = defaultRoot, formats: Set<String> = bookFormats,
                 onlyItems: Set<Int64>? = nil, maxMB: [String: Int]? = nil) {
@@ -107,7 +110,8 @@ public typealias OrderRefresh = @Sendable (String) async throws -> Void
 
 extension LibraryDatabase {
     /// Arquivos dos formatos pedidos, por bundle e titulo.
-    public func downloadPlan(formats: Set<String>, items: Set<Int64>? = nil) throws -> [PlannedFile] {
+    public func downloadPlan(formats: Set<String>, items: Set<Int64>? = nil,
+                             store: String? = nil) throws -> [PlannedFile] {
         let fmts = formats.map { $0.lowercased() }
         guard !fmts.isEmpty, items?.isEmpty != true else { return [] }
         var args = fmts.map { $0 as DatabaseValueConvertible }
@@ -115,6 +119,10 @@ extension LibraryDatabase {
         if let items {
             onlyItems = "AND i.id IN (\(items.map { _ in "?" }.joined(separator: ",")))"
             args += items.map { $0 as DatabaseValueConvertible }
+        }
+        if let store, !store.isEmpty {
+            onlyItems += " AND p.store_id IN (SELECT id FROM stores WHERE name = ?)"
+            args.append(store)
         }
         return try db.read { d in
             try Row.fetchAll(d, sql: """
@@ -151,7 +159,7 @@ extension LibraryDatabase {
     /// no disco fica no plano (conta como "ja na pasta").
     public func downloadPlan(_ s: DownloadSettings) throws -> (files: [PlannedFile], skipped: [String]) {
         var files: [PlannedFile] = [], skipped: [String] = []
-        for f in try downloadPlan(formats: s.formats, items: s.onlyItems) {
+        for f in try downloadPlan(formats: s.formats, items: s.onlyItems, store: s.store) {
             if !Self.onDisk(f.localPath), let why = s.skipReason(f) {
                 skipped.append("\(f.title) (\(f.format.uppercased())): \(why)")
             } else {

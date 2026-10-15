@@ -295,7 +295,7 @@ final class LibraryModel {
         sortMode = PrefStore.shared.get("itemSort", as: String.self)
             .flatMap(LibraryDatabase.ItemSort.init) ?? .title
         purchaseSort = PrefStore.shared.get("purchaseSort", as: String.self)
-            .flatMap(LibraryDatabase.PurchaseSort.init) ?? .recent
+            .flatMap(LibraryDatabase.PurchaseSort.init) ?? .store
         do {
             if !old.isEmpty {
                 try await db.adoptPrefs(old)

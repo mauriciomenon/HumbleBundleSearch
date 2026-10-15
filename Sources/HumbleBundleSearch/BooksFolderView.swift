@@ -248,6 +248,18 @@ struct DownloadOptionsSection: View {
                     }
                 }
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Loja").font(uiStyle(.callout, weight: .semibold))
+                Picker("", selection: Binding(
+                    get: { folder.settings.store ?? "" },
+                    set: { folder.settings.store = $0.isEmpty ? nil : $0 })) {
+                    Text("Todas").tag("")
+                    ForEach(Array(Set(model.purchases.compactMap(\.store))).sorted(), id: \.self) { s in
+                        Text(s == "humble" ? "Humble Bundle" : s == "fanatical" ? "Fanatical" : s.capitalized).tag(s)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
             .sheet(isPresented: $choosing) {
                 BookChooser(db: model.db, chosen: Binding(
                     get: { folder.settings.onlyItems ?? [] },

@@ -566,6 +566,16 @@ struct LibraryView: View {
 
     /// Icone no accent, texto na cor do sistema: texto no accent ficava
     /// ilegivel sobre o realce azul da linha selecionada.
+    /// "humble" → "HUMBLE BUNDLE", "fanatical" → "FANATICAL", outras: o nome.
+    private func storeLabel(_ store: String?) -> String {
+        switch (store ?? "").lowercased() {
+        case "humble": "HUMBLE BUNDLE"
+        case "fanatical": "FANATICAL"
+        case "": "SEM LOJA"
+        default: (store ?? "").uppercased()
+        }
+    }
+
     private func sideLabel(_ title: String, _ icon: String) -> some View {
         Label {
             Text(title)
@@ -632,6 +642,15 @@ struct LibraryView: View {
             }
             Section {
                 ForEach(model.purchases) { p in
+                    // por loja: titulo da loja antes do 1o bundle dela (linha
+                    // sem tag — nao seleciona)
+                    if model.purchaseSort == .store,
+                       p.id == model.purchases.first(where: { $0.store == p.store })?.id {
+                        Text(storeLabel(p.store))
+                            .font(rounded(.caption2, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 6)
+                    }
                     PurchaseRowView(purchase: p)
                         .tag(SidebarSel.purchase(p.id))
                         .contextMenu {
@@ -659,9 +678,11 @@ struct LibraryView: View {
                         Spacer()
                         Menu {
                             Picker("Ordenar bundles", selection: $model.purchaseSort) {
-                                Text("Compra recente")
+                                Text("Por loja (mais recente primeiro)")
+                                    .tag(LibraryDatabase.PurchaseSort.store)
+                                Text("Todos por data")
                                     .tag(LibraryDatabase.PurchaseSort.recent)
-                                Text("Nome")
+                                Text("Todos por nome")
                                     .tag(LibraryDatabase.PurchaseSort.title)
                             }
                             .pickerStyle(.inline)

@@ -347,12 +347,16 @@ public actor LibraryDatabase {
     }
 
     public enum PurchaseSort: String, Sendable {
-        case recent, title
+        /// tudo cronologico · alfabetico · por loja (e cronologico dentro dela)
+        case recent, title, store
     }
 
     public func purchaseRows(sort: PurchaseSort = .recent) throws -> [PurchaseRow] {
-        let order = sort == .title
-            ? "p.title COLLATE NOCASE" : "p.purchased_at DESC"
+        let order = switch sort {
+        case .title: "p.title COLLATE NOCASE"
+        case .recent: "p.purchased_at DESC"
+        case .store: "COALESCE(s.name,'') COLLATE NOCASE, p.purchased_at DESC"
+        }
         return try db.read { d in
             try PurchaseRow.fetchAll(d, sql: """
                 SELECT p.id, p.title, p.purchased_at, p.total_cents, p.currency,
