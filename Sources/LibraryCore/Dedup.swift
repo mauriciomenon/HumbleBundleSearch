@@ -16,6 +16,8 @@ public struct WorkRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var cover: String?
     /// Alguma edicao esqueletica — candidata a "Tentar de novo".
     public var pending: Bool
+    /// Estrelas (maior entre as copias; setRating mantem todas iguais).
+    public var rating: Int?
 }
 
 /// Uma cópia (item de compra) de uma obra.
@@ -35,7 +37,7 @@ extension LibraryDatabase {
     public func workRows(search: String = "", format: String? = nil,
                          publisher: String? = nil, year: String? = nil,
                          pubYear: String? = nil, author: String? = nil,
-                         store: String? = nil,
+                         store: String? = nil, minRating: Int? = nil,
                          sort: ItemSort = .title) throws -> [WorkRow] {
         let publisherIsNull = publisher == Self.noPublisherLabel
         let publisherVals = publisherIsNull ? nil
@@ -67,7 +69,10 @@ extension LibraryDatabase {
                      WHERE e2.work_id = w.id
                        AND json_extract(e2.extras,'$.cover') IS NOT NULL
                        AND json_extract(e2.extras,'$.cover') != ''
-                     LIMIT 1) AS cover
+                     LIMIT 1) AS cover,
+                  (SELECT MAX(i4.rating) FROM items i4
+                     JOIN editions e4 ON e4.id = i4.edition_id
+                     WHERE e4.work_id = w.id) AS rating
                 FROM works w
                 JOIN editions e ON e.work_id = w.id
                 JOIN items i ON i.edition_id = e.id
@@ -125,7 +130,11 @@ extension LibraryDatabase {
             }
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
             sql += " GROUP BY w.id"
+            // na obra inteira (nao so nas copias que passaram nos filtros)
+            if let c = Self.ratingCondition(minRating, column: "rating") { sql += " HAVING \(c)" }
             switch sort {
+            case .rating:
+                sql += " ORDER BY rating IS NULL, rating DESC, w.title COLLATE NOCASE"
             case .title:
                 sql += " ORDER BY w.title COLLATE NOCASE"
             case .author:

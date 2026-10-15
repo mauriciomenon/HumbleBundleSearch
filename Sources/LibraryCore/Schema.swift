@@ -582,6 +582,15 @@ enum Schema {
                 }
             }
         }
+        // avaliacao 1-5 estrelas do usuario; NULL = sem avaliacao. No item
+        // (livro sem edicao tambem avalia); setRating copia para as outras
+        // copias da mesma obra
+        m.registerMigration("v25-item-rating") { db in
+            try db.execute(sql: """
+                ALTER TABLE items ADD COLUMN rating INTEGER
+                    CHECK(rating IS NULL OR rating BETWEEN 1 AND 5)
+                """)
+        }
         return m
     }()
 }

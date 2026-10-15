@@ -7,6 +7,11 @@ struct DisplayMenuItems: View {
     @Bindable var model: LibraryModel
     @Pref("appearance") private var appearance = 0
     @Pref("appTheme") private var appTheme = AppTheme.padrao.rawValue
+    @Pref("showListCol") private var showListCol = true
+    @Pref("showDetailCol") private var showDetailCol = true
+    /// Atalho so na barra de menus: o mesmo menu na toolbar registraria a
+    /// tecla duas vezes.
+    var shortcuts = false
 
     var body: some View {
         Picker("Ordenar por", selection: $model.sortMode) {
@@ -16,7 +21,16 @@ struct DisplayMenuItems: View {
             Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
             Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
             Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
+            Text("Avaliação").tag(LibraryDatabase.ItemSort.rating)
         }
+        Divider()
+        // cada coluna some e volta; lista e detalhe nunca somem juntas
+        Button("Mostrar ou ocultar barra lateral") { model.uiCommand = .toggleSidebar }
+            .keyboardShortcut(shortcuts ? KeyboardShortcut("1", modifiers: [.command, .option]) : nil)
+        Button(showListCol ? "Ocultar lista" : "Mostrar lista") { model.uiCommand = .toggleList }
+            .keyboardShortcut(shortcuts ? KeyboardShortcut("2", modifiers: [.command, .option]) : nil)
+        Button(showDetailCol ? "Ocultar detalhe" : "Mostrar detalhe") { model.uiCommand = .toggleDetail }
+            .keyboardShortcut(shortcuts ? KeyboardShortcut("3", modifiers: [.command, .option]) : nil)
         Divider()
         // so existia em Ajustes: agora junto da cor do tema
         Picker("Aparência", selection: $appearance) {
@@ -100,7 +114,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(model.backStack.isEmpty)
             Divider()
-            DisplayMenuItems(model: model)
+            DisplayMenuItems(model: model, shortcuts: true)
             Divider()
         }
         CommandMenu("Biblioteca") {
@@ -162,9 +176,11 @@ struct AppCommands: Commands {
     /// ⌘1…⌘5: as secoes fixas da barra lateral.
     @ViewBuilder private var sections: some View {
         let fixed: [(SidebarSel, KeyEquivalent)] = [
-            (.all, "1"), (.works, "2"), (.stats, "3"), (.compare, "4"), (.search, "5")]
+            (.home, "0"), (.all, "1"), (.works, "2"), (.stats, "3"), (.compare, "4"), (.search, "5")]
         ForEach(fixed, id: \.0) { sel, key in
-            Button(model.sectionName(sel)) { model.selection = sel }
+            Button(model.sectionName(sel)) {
+                if sel == .home { model.uiCommand = .goHome } else { model.selection = sel }
+            }
                 .keyboardShortcut(key, modifiers: .command)
         }
         Divider()

@@ -97,6 +97,8 @@ public struct ItemRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var store: String?
     /// Sem edição ou edição esquelética — candidato a "Tentar de novo".
     public var needsEnrich: Bool
+    /// Estrelas do usuario (1-5); nil = sem avaliacao.
+    public var rating: Int?
 }
 
 public struct Work: Codable, FetchableRecord, MutablePersistableRecord, Sendable {
@@ -448,7 +450,40 @@ public actor LibraryDatabase {
     }
 
     public enum ItemSort: String, Sendable {
-        case title, author, publisher, pubYear, recent, copies
+        case title, author, publisher, pubYear, recent, copies, rating
+    }
+
+    /// Filtro de avaliacao: 0 = so os sem avaliacao; n = n estrelas ou mais.
+    static func ratingCondition(_ minRating: Int?, column: String) -> String? {
+        guard let minRating else { return nil }
+        return minRating == 0 ? "\(column) IS NULL" : "\(column) >= \(min(5, max(1, minRating)))"
+    }
+
+    /// Grava as estrelas (nil/0 limpa) no item e nas outras copias da mesma
+    /// obra — o mesmo livro comprado em dois bundles tem uma avaliacao so.
+    public func setRating(itemId: Int64, _ rating: Int?) throws {
+        let r = rating.flatMap { (1...5).contains($0) ? $0 : nil }
+        try db.write { d in
+            try d.execute(sql: """
+                UPDATE items SET rating = ?
+                WHERE id = ? OR edition_id IN (
+                    SELECT e2.id FROM editions e2
+                    WHERE e2.work_id = (SELECT e.work_id FROM items i
+                                        JOIN editions e ON e.id = i.edition_id
+                                        WHERE i.id = ?))
+                """, arguments: [r, itemId, itemId])
+        }
+    }
+
+    /// Estrelas para todas as copias de uma obra (lista Obras).
+    public func setRating(workId: Int64, _ rating: Int?) throws {
+        let r = rating.flatMap { (1...5).contains($0) ? $0 : nil }
+        try db.write { d in
+            try d.execute(sql: """
+                UPDATE items SET rating = ?
+                WHERE edition_id IN (SELECT id FROM editions WHERE work_id = ?)
+                """, arguments: [r, workId])
+        }
     }
 
     /// Filtro de editora é pelo nome CANÔNICO — o picker e as barras de
@@ -459,6 +494,7 @@ public actor LibraryDatabase {
                          year: String? = nil, pubYear: String? = nil,
                          author: String? = nil, store: String? = nil,
                          pendingOnly: Bool = false,
+                         minRating: Int? = nil,
                          scope: ItemScope = .all,
                          sort: ItemSort = .title) throws -> [ItemRow] {
         let publisherIsNull = publisher == Self.noPublisherLabel
@@ -477,7 +513,8 @@ public actor LibraryDatabase {
                        COALESCE(ed.publisher,
                                 json_extract(i.extras,'$.payee')) AS publisher,
                        CASE WHEN \(Self.pendingSQL(item: "i", edition: "ed", work: "wk"))
-                            THEN 1 ELSE 0 END AS needs_enrich
+                            THEN 1 ELSE 0 END AS needs_enrich,
+                       i.rating
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
                 LEFT JOIN stores s ON s.id = p.store_id
@@ -540,9 +577,12 @@ public actor LibraryDatabase {
             if pendingOnly {
                 conds.append(Self.pendingSQL(item: "i", edition: "ed", work: "wk"))
             }
+            if let c = Self.ratingCondition(minRating, column: "i.rating") { conds.append(c) }
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
             sql += " GROUP BY i.id"
             switch sort {
+            case .rating:
+                sql += " ORDER BY i.rating IS NULL, i.rating DESC, display_title COLLATE NOCASE"
             case .title:
                 sql += " ORDER BY display_title COLLATE NOCASE"
             case .author:

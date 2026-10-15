@@ -3,6 +3,8 @@ import Foundation
 import LibraryCore
 
 enum SidebarSel: Hashable {
+    /// Tela inicial: capas grandes + estrelas; clique abre a leitura.
+    case home
     case all
     case works
     case stats
@@ -16,6 +18,7 @@ enum SidebarSel: Hashable {
     var key: String {
         switch self {
         case .extras: "extras"
+        case .home: "home"
         case .all: "all"
         case .works: "works"
         case .stats: "stats"
@@ -37,6 +40,7 @@ enum SidebarSel: Hashable {
 /// zera so os casos que atende.
 enum UICommand: Equatable {
     case addBook, importFile, importFolder, exportCSV, resetColumns, back
+    case goHome, toggleSidebar, toggleList, toggleDetail
     case readSelected, enrichSelected, deleteSelected, mergeSelected
     case focusSearch, advancedConditions
 }
@@ -195,6 +199,8 @@ final class LibraryModel {
     /// Autor exato vindo das barras de stats — não polui a caixa de busca.
     var authorFilter: String?
     var storeFilter: String?
+    /// Estrelas: nil = qualquer; 0 = sem avaliacao; n = n ou mais.
+    var ratingFilter: Int?
     /// Ordenações persistidas entre sessões — escolher "por autor" não
     /// voltava pra "título" a cada relaunch.
     /// Lidas do banco em loadPrefs (antes dele, o padrao).
@@ -214,7 +220,7 @@ final class LibraryModel {
     private var purchasesSortedBy: String?
     private var purchaseOrderKey: String { "\(purchaseSort.rawValue)|\(purchaseReversed)" }
     var dupOnly = false
-    var selection: SidebarSel = .all
+    var selection: SidebarSel = .home
     var uiCommand: UICommand?
     /// Itens/obras selecionados na janela — a barra de menus habilita
     /// "Ler", "Apagar", "Mesclar" por aqui.
@@ -254,7 +260,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(purchaseOrderKey)"
+        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(ratingFilter.map(String.init) ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(purchaseOrderKey)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -271,6 +277,7 @@ final class LibraryModel {
         var format, publisher, year, pubYear, author, store: String?
         var pendingOnly: Bool, dupOnly: Bool
         var conditions: SearchQuery?
+        var rating: Int?
     }
     var backStack: [NavSnap] = []
 
@@ -281,7 +288,7 @@ final class LibraryModel {
                 year: yearFilter, pubYear: pubYearFilter,
                 author: authorFilter, store: storeFilter,
                 pendingOnly: pendingOnly, dupOnly: dupOnly,
-                conditions: listConditions)
+                conditions: listConditions, rating: ratingFilter)
     }
 
     /// Empilha o estado atual (teto de 30 — historico infinito nao ajuda).
@@ -423,12 +430,14 @@ final class LibraryModel {
         authorFilter = s.author; storeFilter = s.store
         pendingOnly = s.pendingOnly; dupOnly = s.dupOnly
         listConditions = s.conditions
+        ratingFilter = s.rating
         return s
     }
 
     /// Nome legivel da secao — rotulo do botao "Voltar para …".
     func sectionName(_ sel: SidebarSel) -> String {
         switch sel {
+        case .home: "Home"
         case .all: "Todos os livros"
         case .works: "Obras"
         case .stats: "Estatísticas"
@@ -498,7 +507,48 @@ final class LibraryModel {
         formatFilter = nil; publisherFilter = nil; yearFilter = nil
         pubYearFilter = nil; authorFilter = nil
         storeFilter = nil; pendingOnly = false; dupOnly = false
-        listConditions = nil
+        listConditions = nil; ratingFilter = nil
+    }
+
+    /// Clique nas estrelas: grava no banco (todas as copias da obra) e
+    /// atualiza as listas na hora, sem recarregar (a rolagem nao pula).
+    /// Com ordem/filtro por estrelas a lista precisa recarregar.
+    func setRating(itemId: Int64, _ rating: Int?) async {
+        guard let db else { return }
+        do { try await db.setRating(itemId: itemId, rating) } catch {
+            alertTitle = "Avaliação não gravada"
+            alertMessage = error.localizedDescription
+            return
+        }
+        await refreshAfterRating()
+    }
+
+    func setRating(workId: Int64, _ rating: Int?) async {
+        guard let db else { return }
+        do { try await db.setRating(workId: workId, rating) } catch {
+            alertTitle = "Avaliação não gravada"
+            alertMessage = error.localizedDescription
+            return
+        }
+        await refreshAfterRating()
+    }
+
+    /// As copias irmas mudam junto: rele as linhas do banco e troca so a
+    /// nota de cada uma (mesma ordem, mesma selecao).
+    private func refreshAfterRating() async {
+        if sortMode == .rating || ratingFilter != nil {
+            await reloadItems(debounced: false)
+            return
+        }
+        guard let db else { return }
+        if let fresh = try? await db.itemRows(scope: .all) {
+            let byId = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0.rating) })
+            for i in items.indices { items[i].rating = byId[items[i].id] ?? nil }
+        }
+        if let fresh = try? await db.workRows() {
+            let byId = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, $0.rating) })
+            for i in works.indices { works[i].rating = byId[works[i].id] ?? nil }
+        }
     }
 
     /// Status de sync/pendência sem reload pesado — o AGENTE diário
@@ -608,7 +658,7 @@ final class LibraryModel {
                     search: searchText, format: formatFilter,
                     publisher: publisherFilter, year: yearFilter,
                     pubYear: pubYearFilter, author: authorFilter,
-                    store: storeFilter, sort: sortMode)) ?? []
+                    store: storeFilter, minRating: ratingFilter, sort: sortMode)) ?? []
                 if dupOnly { rows.removeAll { $0.copies < 2 } }
                 works = rows
             case .stats:
@@ -623,6 +673,10 @@ final class LibraryModel {
                     purchaseId: selectedPurchaseId, sort: sortMode)) ?? []
             case .extras:
                 items = (try await db?.itemRows(scope: .extras, sort: sortMode)) ?? []
+            case .home:
+                // a biblioteca inteira, sem filtros (a Home nao mostra a
+                // barra de filtros — filtro escondido sumiria com livros)
+                items = (try await db?.itemRows(scope: .library, sort: sortMode)) ?? []
             case .all:
                 let fuzzy = fuzzyMode && !searchText.isEmpty
                 var rows = try await db?.itemRows(
@@ -631,6 +685,7 @@ final class LibraryModel {
                     publisher: publisherFilter, year: yearFilter,
                     pubYear: pubYearFilter, author: authorFilter,
                     store: storeFilter, pendingOnly: pendingOnly,
+                    minRating: ratingFilter,
                     scope: .library, sort: sortMode) ?? []
                 if fuzzy {
                     rows = rows

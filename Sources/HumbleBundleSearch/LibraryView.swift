@@ -101,8 +101,8 @@ struct LibraryView: View {
     // fração persistida da janela/área (0 = ideal de fábrica). Fração
     // e não pixel: largura absoluta salva num monitor não cabe em
     // outro — a proporção escala com a janela
-    @Pref("colSidebarFrac") private var colSidebarFrac = 0.0
-    @Pref("colMiddleFrac") private var colMiddleFrac = 0.0
+    @Pref("colSidebarFrac.v2") private var colSidebarFrac = 0.0
+    @Pref("colMiddleFrac.v2") private var colMiddleFrac = 0.0
     // nonce de reset — os probes reaplicam a posicao quando muda,
     // sem remontar o split (remount via .id deixava a coluna zumbi)
     @State private var colResetID = 0
@@ -129,6 +129,81 @@ struct LibraryView: View {
     // fracao inviavel pelos minimos nao vira loop)
     @State private var colReapply = 0
     @State private var colReapplyTries = 0
+    // cada coluna pode sumir: barra lateral (sistema, ⌃⌘S tambem), lista
+    // e detalhe (lembradas entre sessoes; nunca as duas de uma vez)
+    @State private var sideVisibility = NavigationSplitViewVisibility.all
+    @Pref("showListCol") private var showListCol = true
+    @Pref("showDetailCol") private var showDetailCol = true
+
+    /// Coluna do meio: filtros + lista (ou ficha do bundle). Com as duas
+    /// colunas, mede a largura e posiciona o divisor; sozinha, nao (o probe
+    /// subiria ate o split da barra lateral e mexeria nele).
+    @ViewBuilder
+    private func listPane(_ areaW: CGFloat, split: Bool) -> some View {
+        let pos = colMiddleFrac > 0 ? colMiddleFrac * areaW : areaW / 2
+        let pane = VStack(spacing: 0) {
+            // bundle mostra a ficha inteira, sem filtros
+            if !model.selection.isPurchase {
+                ActiveFiltersBar(model: model)
+            }
+            middleColumn
+                .frame(maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if split {
+            pane
+                .frame(minWidth: midMin(areaW), idealWidth: pos, maxWidth: .infinity)
+                .background(GeometryReader { g in
+                    Color.clear.preference(key: ColWidthKey.self,
+                                           value: ["middle": g.size.width])
+                })
+                .background(SplitDividerProbe(position: pos,
+                                              nonce: colResetID + colReapply))
+        } else {
+            pane
+        }
+    }
+
+    private func detailPane(_ areaW: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            backBar
+            // placeholder sem altura propria centralizava
+            // o VStack inteiro — a barra Voltar ia pro meio
+            detailColumn
+                .frame(maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: detMin(areaW))
+    }
+
+    /// Clique na capa da Home: abre a leitura (Voltar devolve a Home).
+    /// Sem arquivo legivel, abre a ficha do livro.
+    private func openFromHome(_ row: ItemRow) {
+        pushBack()
+        model.clearFilters()
+        model.selection = .all
+        selectedItems = [row.id]
+        showDetailCol = true
+        let readable = formatList(row.formats).first { ["pdf", "epub"].contains($0) }
+        if let f = readable {
+            Task { await model.openReader(itemId: row.id, format: f,
+                                          title: row.displayTitle ?? row.remoteName) }
+        }
+    }
+
+    private func toggleColumn(_ cmd: UICommand) {
+        switch cmd {
+        case .toggleSidebar:
+            sideVisibility = sideVisibility == .detailOnly ? .all : .detailOnly
+        case .toggleList:
+            showListCol.toggle()
+            if !showListCol && !showDetailCol { showDetailCol = true }
+        case .toggleDetail:
+            showDetailCol.toggle()
+            if !showListCol && !showDetailCol { showListCol = true }
+        default: break
+        }
+    }
 
     var body: some View {
         // leitura obrigatoria: @Pref so re-renderiza quem LE o valor
@@ -138,7 +213,7 @@ struct LibraryView: View {
         // UM split só: antes stats/compare usavam outro NavigationSplitView
         // e a sidebar era recriada (scroll voltava ao topo, seleção pulava)
         GeometryReader { win in
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $sideVisibility) {
             sidebar(winW: win.size.width)
         } detail: {
             if model.selection == .stats {
@@ -165,6 +240,9 @@ struct LibraryView: View {
                     model.selection = .works
                     selectedWorks = [wid]
                 }
+            } else if model.selection == .home {
+                // Home ocupa meio + direita: so capas e estrelas
+                HomeView(model: model) { openFromHome($0) }
             } else {
                 // HSplitView NÃO persiste largura como a coluna content:
                 // do NavigationSplitView (que restaurava ~330px e ignorava
@@ -172,41 +250,16 @@ struct LibraryView: View {
                 // split — pixel absoluto dava piso/teto errado em janelas
                 // e monitores de tamanhos diferentes.
                 GeometryReader { area in
-                    HSplitView {
-                        VStack(spacing: 0) {
-                            // bundle mostra a ficha inteira, sem filtros
-                            if !model.selection.isPurchase {
-                                ActiveFiltersBar(model: model)
-                            }
-                            middleColumn
-                                .frame(maxHeight: .infinity)
+                    if showListCol && showDetailCol {
+                        HSplitView {
+                            listPane(area.size.width, split: true)
+                            detailPane(area.size.width)
+                                .layoutPriority(1)
                         }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .frame(minWidth: midMin(area.size.width),
-                                   idealWidth: colMiddleFrac > 0
-                                        ? colMiddleFrac * area.size.width
-                                        : area.size.width / 2,
-                                   maxWidth: .infinity)
-                            .background(GeometryReader { g in
-                                Color.clear.preference(
-                                    key: ColWidthKey.self,
-                                    value: ["middle": g.size.width])
-                            })
-                            .background(SplitDividerProbe(position:
-                                colMiddleFrac > 0
-                                    ? colMiddleFrac * area.size.width
-                                    : area.size.width / 2,
-                                nonce: colResetID + colReapply))
-                        VStack(spacing: 0) {
-                            backBar
-                            // placeholder sem altura propria centralizava
-                            // o VStack inteiro — a barra Voltar ia pro meio
-                            detailColumn
-                                .frame(maxHeight: .infinity)
-                        }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .frame(minWidth: detMin(area.size.width))
-                            .layoutPriority(1)
+                    } else if showListCol {
+                        listPane(area.size.width, split: false)
+                    } else {
+                        detailPane(area.size.width)
                     }
                 }
             }
@@ -278,6 +331,8 @@ struct LibraryView: View {
                 if panel.runModal() == .OK { folderToImport = panel.url }
             case .exportCSV: exportCSV()
             case .resetColumns: resetColumns()
+            case .toggleSidebar, .toggleList, .toggleDetail: toggleColumn(cmd)
+            case .goHome: goHome()
             case .back: goBack()
             case .readSelected:
                 guard let id = effectiveItemSelection,
@@ -326,7 +381,13 @@ struct LibraryView: View {
                 Menu { DisplayMenuItems(model: model) } label: {
                     Label("Exibição", systemImage: "textformat.size")
                 }
-                .help("Exibição: ordem da lista, aparência (sistema/claro/escuro), cor do tema, tamanho do texto, colunas")
+                .help("Exibição: ordem da lista, colunas, aparência (sistema/claro/escuro), cor do tema, tamanho do texto")
+            }
+            ToolbarItem {
+                Button { goHome() } label: {
+                    Label("Home", systemImage: "house")
+                }
+                .help("Home (⌘0): capas da biblioteca com as estrelas")
             }
             if #available(macOS 26, *) { ToolbarSpacer(.fixed) }
             ToolbarItemGroup {
@@ -560,6 +621,12 @@ struct LibraryView: View {
         colResetID += 1
     }
 
+    private func goHome() {
+        guard model.selection != .home else { return }
+        model.selection = .home
+        selectedItems = []; selectedWorks = []
+    }
+
     private func goBack() {
         guard let s = model.popBack() else { return }
         selectedItems = s.items
@@ -651,6 +718,9 @@ struct LibraryView: View {
             Section {
                 // monocromático no accent do tema — rótulo azul/índigo/
                 // rosa competia com a identidade laranja da biblioteca
+                sideLabel("Home", "house.fill")
+                    .help("Capas da biblioteca com as estrelas; clique na capa abre a leitura (⌘0)")
+                    .tag(SidebarSel.home)
                 sideLabel("Todos os livros", "books.vertical.fill")
                     .help("Cada compra conta: o mesmo livro comprado em dois bundles aparece duas vezes")
                     .badge(model.stats?.totalItems ?? model.items.count)
@@ -752,10 +822,11 @@ struct LibraryView: View {
         }
         // max proporcional (infinito e ignorado pelo modifier — o
         // NSSplitView cai num teto interno e a largura congela)
-        // padrao: tercos — sidebar 1/3 da janela, meio e detalhe
-        // dividem o resto em partes iguais (0.5 da area = 1/3 da janela)
+        // padrao: sidebar 20% da janela, meio e detalhe dividem o resto
+        // em partes iguais (40/40). Chaves ".v2": as fracoes antigas foram
+        // gravadas pelo bug da largura transitoria (15/10) e sao descartadas
         .navigationSplitViewColumnWidth(min: sideMin(winW),
-            ideal: colSidebarFrac > 0 ? colSidebarFrac * winW : winW / 3,
+            ideal: colSidebarFrac > 0 ? colSidebarFrac * winW : winW * 0.2,
             max: winW * 0.6)
         .background(GeometryReader { g in
             Color.clear.preference(key: ColWidthKey.self,
@@ -763,7 +834,7 @@ struct LibraryView: View {
         })
         .background(SplitDividerProbe(position:
             min(winW * 0.6, max(sideMin(winW),
-                colSidebarFrac > 0 ? colSidebarFrac * winW : winW / 3)),
+                colSidebarFrac > 0 ? colSidebarFrac * winW : winW * 0.2)),
             nonce: colResetID))
         .safeAreaInset(edge: .bottom) {
             // rodape: status numa linha so, mesma fonte; acoes automaticas
@@ -835,7 +906,7 @@ struct LibraryView: View {
     private var middleColumn: some View {
         if model.selection == .works {
             List(model.works, selection: $selectedWorks) { w in
-                WorkRowView(work: w)
+                WorkRowView(work: w) { r in Task { await model.setRating(workId: w.id, r) } }
                     .tag(w.id)
                     .contextMenu {
                         if selectedWorks.count > 1 && selectedWorks.contains(w.id) {
@@ -878,11 +949,13 @@ struct LibraryView: View {
             }
         } else {
             List(model.items, selection: $selectedItems) { row in
-                ItemRowView(row: row) { f in
+                ItemRowView(row: row, onOpenFormat: { f in
                     selectedItems = [row.id]
                     Task { await model.openReader(itemId: row.id, format: f,
                                                   title: row.displayTitle ?? row.remoteName) }
-                }
+                }, onRate: model.selection == .extras ? nil : { r in
+                    Task { await model.setRating(itemId: row.id, r) }
+                })
                     .tag(row.id)
                     .contextMenu {
                         let effective = selectedItems.contains(row.id)
@@ -1285,6 +1358,13 @@ struct BookRowLayout: View {
     var copies = 1
     /// Clique no chip do formato: abre o arquivo no leitor da direita.
     var onOpenFormat: ((String) -> Void)? = nil
+    var rating: Int? = nil
+    /// Clique nas estrelas grava a avaliacao (nil = sem estrelas na linha).
+    var onRate: ((Int?) -> Void)? = nil
+    /// Largura dos chips de formato: as estrelas comecam onde o 1o chip
+    /// (PDF) comeca; com chips mais estreitos que as estrelas, elas
+    /// encostam na direita.
+    @State private var chipsWidth: CGFloat = 0
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -1292,23 +1372,36 @@ struct BookRowLayout: View {
                 .pendingDot(pending)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(rounded(.callout, weight: .semibold)).lineLimit(2)
-                // a linha existe sempre (mesma altura com ou sem autor)
-                Text(subtitle ?? "sem autor")
-                    .font(uiStyle(.caption))
-                    .foregroundStyle(subtitle == nil ? .tertiary : .secondary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    // a linha existe sempre (mesma altura com ou sem autor)
+                    Text(subtitle ?? "sem autor")
+                        .font(uiStyle(.caption))
+                        .foregroundStyle(subtitle == nil ? .tertiary : .secondary)
+                        .lineLimit(1)
+                        .layoutPriority(-1)
+                    if let onRate {
+                        Spacer(minLength: 4)
+                        StarRating(rating: rating, onRate: onRate)
+                            .frame(minWidth: chipsWidth, alignment: .leading)
+                    }
+                }
                 HStack(spacing: 6) {
                     Text(footer)
                         .font(uiStyle(.caption))
                         .foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)
                     Spacer(minLength: 4)
-                    ForEach(formats, id: \.self) { f in
-                        FormatChip(format: f, action: onOpenFormat.map { open in { open(f) } })
+                    HStack(spacing: 6) {
+                        ForEach(formats, id: \.self) { f in
+                            FormatChip(format: f, action: onOpenFormat.map { open in { open(f) } })
+                        }
+                        if copies > 1 {
+                            FormatChip(format: "×\(copies)")
+                                .help("Comprado \(copies) vezes")
+                        }
                     }
-                    if copies > 1 {
-                        FormatChip(format: "×\(copies)")
-                            .help("Comprado \(copies) vezes")
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                        chipsWidth = $0
                     }
                 }
             }
@@ -1326,12 +1419,14 @@ func formatList(_ s: String?) -> [String] {
 
 struct WorkRowView: View {
     let work: WorkRow
+    var onRate: ((Int?) -> Void)? = nil
     var body: some View {
         BookRowLayout(cover: work.cover, coverFormat: "work", pending: work.pending,
                       title: work.title,
                       subtitle: work.authors ?? work.publisher.map(canonicalPublisher) ?? work.series,
                       footer: work.bundles?.replacingOccurrences(of: ",", with: " · ") ?? "",
-                      formats: formatList(work.formats), copies: work.copies)
+                      formats: formatList(work.formats), copies: work.copies,
+                      rating: work.rating, onRate: onRate)
     }
 }
 
@@ -1339,6 +1434,7 @@ struct WorkRowView: View {
 struct ItemRowView: View {
     let row: ItemRow
     var onOpenFormat: ((String) -> Void)? = nil
+    var onRate: ((Int?) -> Void)? = nil
 
     /// "Bundle · Loja · 2024" — contexto de aquisição na 3a linha.
     private var footer: String {
@@ -1353,7 +1449,8 @@ struct ItemRowView: View {
                       pending: row.needsEnrich,
                       title: row.displayTitle ?? row.remoteName,
                       subtitle: row.authors ?? row.publisher.map(canonicalPublisher),
-                      footer: footer, formats: formats, onOpenFormat: onOpenFormat)
+                      footer: footer, formats: formats, onOpenFormat: onOpenFormat,
+                      rating: row.rating, onRate: onRate)
     }
 }
 
@@ -1697,7 +1794,7 @@ struct ItemDetailContent: View {
                             }
                             let rest = edition?.sourceURL != nil ? provenance : Array(provenance.dropFirst())
                             if !rest.isEmpty {
-                                DisclosureGroup("De onde veio cada campo (\(rest.count))") {
+                                DisclosureGroup("Origem dos campos") {
                                     VStack(alignment: .leading, spacing: 8) {
                                         ForEach(rest) { p in ProvenanceRow(p: p) }
                                     }

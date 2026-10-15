@@ -164,6 +164,37 @@ func uiStyle(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
     .system(size: uiPointSize(style), weight: weight)
 }
 
+/// Cinco estrelas sem bolha: contorno na cor do tema, miolo transparente;
+/// avaliadas ficam cheias. Clique grava; clicar na nota atual limpa.
+/// Sem `onRate` e so leitura.
+struct StarRating: View {
+    let rating: Int?
+    var size: CGFloat = 11
+    var onRate: ((Int?) -> Void)?
+
+    var body: some View {
+        HStack(spacing: size * 0.18) {
+            ForEach(1...5, id: \.self) { n in
+                let on = n <= (rating ?? 0)
+                let star = Image(systemName: on ? "star.fill" : "star")
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                if let onRate {
+                    Button { onRate(n == rating ? nil : n) } label: {
+                        star.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(n == rating ? "Tirar a avaliação" : "\(n) estrela\(n > 1 ? "s" : "")")
+                    .accessibilityLabel("\(n) estrela\(n > 1 ? "s" : "")")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                } else {
+                    star
+                }
+            }
+        }
+    }
+}
+
 /// Badge de formato — monocromático no accent do tema (laranja): a cor
 /// por formato competia com a identidade visual na lista da biblioteca.
 struct FormatChip: View {

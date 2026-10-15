@@ -32,6 +32,11 @@ struct ActiveFiltersBar: View {
 
     private var isWorks: Bool { model.selection == .works }
 
+    /// "★★★★★" para 5; "★★★ ou mais" para 3.
+    static func ratingLabel(_ n: Int) -> String {
+        String(repeating: "★", count: n) + (n < 5 ? " ou mais" : "")
+    }
+
     /// So o que ESTA tela aplica: pendentes/fuzzy filtram itens (Todos),
     /// "duplicadas" filtra obras. Antes o chip de um aparecia no outro
     /// sem efeito nem controle para desligar.
@@ -77,6 +82,13 @@ struct ActiveFiltersBar: View {
                 Text("Todas").tag(String?.none)
                 ForEach(model.stores, id: \.self) { Text($0).tag(String?($0)) }
             }
+            Picker("Avaliação", selection: $model.ratingFilter) {
+                Text("Todas").tag(Int?.none)
+                ForEach([5, 4, 3, 2, 1], id: \.self) { n in
+                    Text(Self.ratingLabel(n)).tag(Int?(n))
+                }
+                Text("Sem avaliação").tag(Int?(0))
+            }
         } label: {
             Label("Filtrar", systemImage: "line.3.horizontal.decrease.circle")
                 .font(uiStyle(.body, weight: .semibold))
@@ -111,6 +123,10 @@ struct ActiveFiltersBar: View {
         }
         if let v = model.storeFilter {
             c.append(("Loja: \(v)", { model.storeFilter = nil }))
+        }
+        if let v = model.ratingFilter {
+            c.append((v == 0 ? "Sem avaliação" : "Avaliação: \(Self.ratingLabel(v))",
+                      { model.ratingFilter = nil }))
         }
         if !isWorks && model.pendingOnly {
             c.append(("Só pendentes", { model.pendingOnly = false }))
