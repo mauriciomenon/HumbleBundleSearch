@@ -140,6 +140,24 @@ books_fts                                         -- FTS5: title+author+pub+isbn
   já baixados, por md5) antes de baixar. Sem cliente de torrent: download
   por `.torrent` fora de escopo
 
+- [x] **C19** — v1.5.0 (não liberada): Fanatical igual ao Humble, leitor com
+  busca/marcadores, ⌘F "procurar na página", ISBN dos arquivos
+  (`edition_isbns`, v24), Kobo/Kindle/Apple Books/Google Play/Takeout, pasta de
+  livros, licença GPL v2, Home com capas, estrelas (v25), colunas ocultáveis,
+  Ajustes → Home, capas ruins recusadas. 248 testes.
+
+## Pendências (15/10)
+
+- [ ] Usuário aprovar a v1.5.0 no app → `git tag v1.5.0`, `gh release create`, `glab release create`
+- [ ] Google Play: criar cliente OAuth "App para computador", conectar e ajustar o mapeamento com a resposta real
+- [ ] Takeout: testar com exportação real
+- [ ] Revisão externa de 97d7f58..HEAD (`.build/lwcr/run-review4.sh`)
+- [ ] Rodar "Completar dados" no banco real para trocar as capas ruins (logo no lugar da capa)
+- [ ] Seleção pulou para a Home ao ocultar a lista (1 vez, aviso "reentrant NSTableView"); não reproduziu
+- [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos; capa do Kobo
+- [ ] ISBN do corpo do EPUB; livro do Takeout + API aparece duas vezes
+- [ ] Inventário visual de Estatísticas, Pesquisa, Ajustes, Extras, Baixar livros
+
 ## Releases
 
 - **v1.4.1** — a versão aparece com um número só ("Versão 1.4.1"), sem

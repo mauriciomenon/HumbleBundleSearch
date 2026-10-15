@@ -2,6 +2,13 @@
 
 Uma biblioteca local dos livros que você comprou no Humble Bundle (e em outras lojas, via CSV): busca, dados completos de cada livro, leitor e download dos arquivos.
 
+## Home, estrelas e colunas
+
+- **Home** (casinha no topo da barra lateral e na barra de cima): as capas da biblioteca com as estrelas embaixo. Clique na capa abre a leitura; "Voltar" retorna à Home. Os botões − e + mudam o tamanho das capas e ↺ volta ao padrão (6 colunas e 4 linhas na janela cheia).
+- **Ajustes da Home:** botão direito em "Home" ou na área das capas → "Ajustes da Home…". Ordem (e ordem invertida), agrupar por loja, editora, ano de compra ou avaliação, filtrar por avaliação e loja, só livros que abrem no leitor, mostrar cada cópia e tamanho das capas. Tudo muda na hora.
+- **Estrelas:** na ficha do livro, embaixo, rente à capa; e na Home. Clique na estrela grava a nota; clique na mesma nota apaga. A nota vale para todas as cópias do mesmo livro. Filtro "Avaliação" em Filtrar e ordem "Avaliação" em Exibição → Ordenar por.
+- **Colunas:** os ícones ao lado do ícone da barra lateral (no alto) escondem e mostram a lista e o detalhe.
+
 ## Primeiros passos
 
 - **Entrar no Humble:** Ajustes → Contas → Entrar. Abre o site oficial numa janela do app; faça o login normal (senha, Google/Apple, código por e-mail).
@@ -45,3 +52,4 @@ Em Ajustes → Metadados cada fonte pode ser desligada: Google Books (precisa de
 - **Registro de atividade** (⌥⌘L) mostra o que cada passo fez, por que um livro não recebeu dado e quais sites estão em pausa. Dá para selecionar e copiar.
 - **Site em pausa:** quando um site recusa acesso (limite de uso, captcha), o app espera antes de tentar de novo, em vez de insistir. Isso aparece no registro como "em pausa".
 - **Cópias de segurança:** Ajustes → Cópias. Toda alteração em lote faz uma cópia do banco antes.
+- **Capa com o selo padrão:** a imagem guardada não tinha forma de capa (por exemplo, o logo da editora tirado do EPUB). "Completar dados" busca a capa de novo, de outro arquivo do livro.
