@@ -54,7 +54,7 @@ struct WorkDetailView: View {
                                 .foregroundStyle(.primary.opacity(0.75))
                         }
                         HStack(spacing: 6) {
-                            Text("×\(work.copies) cópias")
+                            Text(work.copies == 1 ? "×1 cópia" : "×\(work.copies) cópias")
                                 .font(uiStyle(.caption, weight: .bold))
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(Palette.accent.opacity(0.15), in: .capsule)
