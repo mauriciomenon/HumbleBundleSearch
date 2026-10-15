@@ -445,3 +445,62 @@ private func tempDir() throws -> URL {
     #expect(r.damage.isClean)
     #expect(try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM items") } == 1)
 }
+
+/// Revisao codex 2 (14/10): os tres bloqueios de liberar a v1.5.0.
+@Test func fanaticalKeepsFormatOfAlreadyImportedFile() async throws {
+    let json = """
+    {"_id":"o1","date":"2024-08-19T12:00:00.000Z","items":[{"_id":"i1","name":"Cloud","type":"book",
+     "downloads":[{"files":[{"_id":"f1","format":"pdf","md5":"m1"},{"_id":"f2","format":"pdf","md5":"m2"}]}]}]}
+    """
+    let order = try Fanatical.decodeOrder(Data(json.utf8))
+    let lib = try LibraryDatabase()
+    try await lib.importFanatical([order])
+    // banco antigo (ordem da resposta): "pdf" era o f2, ja baixado
+    try await lib.db.write { d in
+        try d.execute(sql: "UPDATE downloads SET format = 'tmp' WHERE format = 'pdf'")
+        try d.execute(sql: "UPDATE downloads SET format = 'pdf', local_path = 'f2.pdf' WHERE format = 'pdf 2'")
+        try d.execute(sql: "UPDATE downloads SET format = 'pdf 2' WHERE format = 'tmp'")
+    }
+    try await lib.importFanatical([order])
+    let rows = try await lib.db.read { d in
+        try String.fetchAll(d, sql: """
+            SELECT format || '|' || url || '|' || md5 || '|' || COALESCE(local_path, '-')
+            FROM downloads ORDER BY format
+            """)
+    }
+    #expect(rows == ["pdf|fanatical:o1/f2|m2|f2.pdf", "pdf 2|fanatical:o1/f1|m1|-"])
+}
+
+@Test func authorMergeKeepsProvenanceRow() async throws {
+    let lib = try LibraryDatabase()
+    try await lib.db.write { d in
+        try d.execute(sql: "INSERT INTO works(id, title) VALUES (1,'A')")
+        try d.execute(sql: "INSERT INTO authors(id, name) VALUES (10,'Mikko Hypponen'),(11,'Mikko Hyppönen')")
+        try d.execute(sql: "INSERT INTO work_authors(work_id, author_id, position) VALUES (1,10,0)")
+        try d.execute(sql: """
+            UPDATE field_sources SET source = 'manual', at = '2026-01-01'
+            WHERE subject = 'work' AND subject_id = 1 AND field = 'autor'
+            """)
+    }
+    let before = try await lib.db.read { d in
+        try Int64.fetchOne(d, sql: "SELECT rowid FROM field_sources WHERE subject_id = 1 AND field = 'autor'")
+    }
+    #expect(try await lib.mergeFoldedAuthors() == 1)
+    let after = try await lib.db.read { d in
+        try String.fetchOne(d, sql: """
+            SELECT rowid || '|' || source || '|' || at FROM field_sources
+            WHERE subject_id = 1 AND field = 'autor'
+            """)
+    }
+    #expect(after == "\(before ?? -1)|manual|2026-01-01") // desfazer casa por rowid
+}
+
+@Test func appleOneWordTitleDoesNotCountAsAsked() async throws {
+    await #expect(throws: BrasilAPI.NotApplicable.self) {
+        _ = try await AppleBooks.search(title: "Rust")
+    }
+    let apple: MetadataSources.Source = { try await AppleBooks.search(title: $0) }
+    await #expect(throws: MetadataSources.Unreachable.self) {
+        _ = try await MetadataSources.first([("apple", apple)], "Rust") { _ in true }
+    }
+}

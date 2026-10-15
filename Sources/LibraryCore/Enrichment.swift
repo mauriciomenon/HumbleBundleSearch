@@ -1500,8 +1500,9 @@ extension LibraryDatabase {
                     defer {
                         for r in saved {
                             try? d.execute(sql: """
-                                INSERT OR REPLACE INTO field_sources(subject, subject_id, field, source, at)
+                                INSERT INTO field_sources(subject, subject_id, field, source, at)
                                 VALUES('work', ?, 'autor', ?, ?)
+                                ON CONFLICT(subject, subject_id, field) DO UPDATE SET source = excluded.source, at = excluded.at
                                 """, arguments: [r["subject_id"] as Int64, r["source"] as String, r["at"] as String])
                         }
                     }

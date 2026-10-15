@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 /// Fanatical (fanatical.com): pedidos, livros e download, como o Humble.
 /// API mapeada em 14/10 na conta do usuario:
@@ -187,17 +188,35 @@ extension LibraryDatabase {
         r.items += 1
         // formato e a chave do arquivo no item: o 2o arquivo do mesmo formato
         // vira "pdf 2" (como no Humble) em vez de sobrescrever o 1o
-        var seen: [String: Int] = [:]
-        // ordem fixa (id do arquivo): a resposta em outra ordem trocaria qual
-        // arquivo e "pdf" e qual e "pdf 2" (revisao codex, 14/10)
+        // Arquivo ja importado mantem o formato pelo link (que contem o _id):
+        // renumerar trocaria url/md5 entre "pdf" e "pdf 2" e deixaria o
+        // local_path do outro (revisao codex, 14/10). Novo pega o 1o livre.
+        let existing = try db.read { d in
+            try Row.fetchAll(d, sql: "SELECT format, url FROM downloads WHERE item_id = ?",
+                             arguments: [itemId])
+        }
+        var formatOfLink: [String: String] = [:]
+        var taken = Set<String>()
+        for row in existing {
+            let f: String = row["format"]
+            taken.insert(f)
+            if let u: String = row["url"] { formatOfLink[u] = f }
+        }
         for file in (item.downloads ?? []).flatMap({ $0.files ?? [] }).sorted(by: { $0._id < $1._id }) {
-            guard var fmt = file.format?.lowercased(), !fmt.isEmpty else { continue }
-            if fmt == "mixed" { fmt = "zip" }
-            seen[fmt, default: 0] += 1
-            if seen[fmt]! > 1 { fmt += " \(seen[fmt]!)" }
+            guard var base = file.format?.lowercased(), !base.isEmpty else { continue }
+            if base == "mixed" { base = "zip" }
+            let link = Fanatical.link(order: order, file: file._id)
+            var fmt = base
+            if let known = formatOfLink[link] {
+                fmt = known
+            } else {
+                var n = 1
+                while taken.contains(fmt) { n += 1; fmt = "\(base) \(n)" }
+                taken.insert(fmt)
+            }
             _ = try upsertDownload(Download(
                 itemId: itemId, format: fmt, sizeBytes: file.size,
-                url: Fanatical.link(order: order, file: file._id), md5: file.md5))
+                url: link, md5: file.md5))
             r.files += 1
         }
     }

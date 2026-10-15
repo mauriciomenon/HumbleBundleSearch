@@ -10,6 +10,7 @@ import WebKit
 struct FanaticalLoginView: View {
     let onDone: (Bool) -> Void
     @State private var status = "Entre na sua conta da Fanatical."
+    @State private var cancelled = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,11 +19,13 @@ struct FanaticalLoginView: View {
                 Text("fanatical.com").font(.system(.callout, design: .monospaced))
                 Spacer()
                 Text(status).font(uiStyle(.caption)).foregroundStyle(.secondary)
-                Button("Cancelar") { onDone(false) }.keyboardShortcut(.cancelAction)
+                Button("Cancelar") { cancelled = true; onDone(false) }.keyboardShortcut(.cancelAction)
             }
             .padding(8)
             Divider()
             FanaticalLoginWeb { token in
+                // validacao que terminou entre o clique e a desmontagem nao salva
+                guard !cancelled else { return }
                 if Keychain.set(token, account: Fanatical.tokenAccount) {
                     Log.write("sync", "sessão da Fanatical salva pelo login no app")
                     onDone(true)

@@ -129,7 +129,7 @@ public enum AppleBooks {
         // titulo de uma palavra ("Rust") casa com qualquer livro do tema
         // e o Apple nao devolve editora pra desempatar — nao arrisca
         let words = title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        guard words.count >= 2 else { return nil }
+        guard words.count >= 2 else { throw BrasilAPI.NotApplicable() } // nao perguntou: nao conta como "ninguem tem"
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         c.queryItems = [
             URLQueryItem(name: "term", value: title),
