@@ -6,6 +6,8 @@ struct WorkDetailView: View {
     var model: LibraryModel
     var onOpenItem: ((Int64) -> Void)? = nil
     @State private var copies: [CopyRow] = []
+    @State private var copyFiles: [Int64: [Download]] = [:]
+    @Environment(\.openWindow) private var openWindow
     @State private var seriesName = ""
     @State private var seriesVolume = ""
     @State private var mergeTarget: Int64 = 0
@@ -147,6 +149,18 @@ struct WorkDetailView: View {
                                 .controlSize(.small)
                                 .help("Tira a cópia da edição — volta para a fila de dados a completar")
                             }
+                            // mesmas acoes de arquivo do detalhe do livro
+                            if let files = copyFiles[c.id], !files.isEmpty {
+                                FilesGrid(downloads: files,
+                                          onOpenFormat: { f in
+                                              Task { await model.openReader(itemId: c.id, format: f, title: c.remoteName) }
+                                          },
+                                          onDownloadFile: { f in
+                                              model.booksFolder.startOne(model.db, item: c.id, format: f)
+                                              openWindow(id: "books")
+                                          })
+                                .padding(.top, 4)
+                            }
                             if c.id != group.last?.id { Divider() }
                         }
                     }
@@ -207,6 +221,11 @@ struct WorkDetailView: View {
         }
         .task(id: model.dataVersion) {
             copies = await model.read("cópias da obra") { try await model.db?.copiesOfWork(work.id) } ?? []
+            var files: [Int64: [Download]] = [:]
+            for c in copies {
+                files[c.id] = await model.read("arquivos da cópia") { try await model.db?.downloads(itemId: c.id) } ?? []
+            }
+            copyFiles = files
             if seriesName.isEmpty, let s = await model.workSeries(work.id).first {
                 seriesName = s.name
                 seriesVolume = s.volume ?? "" // volume guardado — sem isso salvar apagava
