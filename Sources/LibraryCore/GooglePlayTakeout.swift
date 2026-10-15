@@ -20,13 +20,65 @@ public enum GooglePlayTakeout {
         public var ignored: [String] = []
     }
 
+    /// So letras, numeros, espaco, "-" e "_"; vazio vira "takeout".
+    static func safeFolderName(_ raw: String) -> String {
+        let ok = raw.unicodeScalars.map {
+            CharacterSet.alphanumerics.contains($0) || " -_".unicodeScalars.contains($0) ? Character($0) : "_"
+        }
+        let s = String(ok).trimmingCharacters(in: CharacterSet(charactersIn: " _"))
+        return s.isEmpty ? "takeout" : String(s.prefix(80))
+    }
+
+    /// Lista o zip (zipinfo) e recusa link simbolico, caminho absoluto e "..".
+    static func rejectUnsafeZip(_ url: URL) throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/zipinfo")
+        p.arguments = ["-l", url.path]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = Pipe()
+        try p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
+                "Não foi possível ler \(url.lastPathComponent)."])
+        }
+        if let bad = unsafeZipEntry(String(decoding: data, as: UTF8.self)) {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
+                "\(url.lastPathComponent) tem um item inseguro (\(bad)); não foi extraído."])
+        }
+    }
+
+    /// Linha do `zipinfo -l`: permissao comeca com "l" = link simbolico;
+    /// o nome e o ultimo campo. Devolve o primeiro item inseguro.
+    static func unsafeZipEntry(_ listing: String) -> String? {
+        for line in listing.split(separator: "\n") {
+            let cols = line.split(separator: " ", maxSplits: 9, omittingEmptySubsequences: true)
+            guard cols.count >= 10, let perm = cols.first, perm.count == 10 else { continue }
+            let name = String(cols[9])
+            if perm.hasPrefix("l") { return name }
+            if name.hasPrefix("/") || name.split(separator: "/").contains("..") { return name }
+        }
+        return nil
+    }
+
     /// Pasta → ela mesma. .zip → extraido em `extractRoot/<nome do zip>`
     /// (pasta do app, nunca ao lado do zip). Pasta do app e nao temporaria:
     /// os livros enviados viram download com caminho para la.
     public static func prepare(_ url: URL, extractRoot: URL) throws -> URL {
         guard url.pathExtension.lowercased() == "zip" else { return url }
         let fm = FileManager.default
-        let dest = extractRoot.appendingPathComponent(url.deletingPathExtension().lastPathComponent)
+        // nome da pasta gerado aqui, nunca o do zip cru: "...zip" virava ".."
+        // e o removeItem abaixo apagaria a pasta de dados do app
+        let dest = extractRoot.appendingPathComponent(safeFolderName(url.deletingPathExtension().lastPathComponent))
+        let root = extractRoot.standardizedFileURL.path
+        guard dest.standardizedFileURL.deletingLastPathComponent().path == root else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        // zip com link simbolico, caminho absoluto ou ".." escreve fora do
+        // destino ja na extracao — recusa antes de extrair
+        try rejectUnsafeZip(url)
         try? fm.removeItem(at: dest) // reimportar o mesmo zip substitui, nao duplica
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
         let p = Process()
