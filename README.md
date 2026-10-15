@@ -430,3 +430,12 @@ O mesmo conteúdo, escrito para quem usa o app, está no menu Ajuda (⌘?,
 **Distribuição**
 - Assinatura com certificado local fixo, sem notarização. Detalhes na
   seção "Assinatura" acima.
+
+## Licença
+
+GPL v2 — veja [LICENSE](LICENSE). Você pode usar, estudar, modificar e
+redistribuir; versões modificadas distribuídas precisam manter a mesma
+licença e o código-fonte disponível.
+
+O leitor embutido [foliate-js](https://github.com/johnfactotum/foliate-js)
+(`Sources/HumbleBundleSearch/Resources/foliate`) é MIT, compatível com a GPL.
