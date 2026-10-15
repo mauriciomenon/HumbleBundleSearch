@@ -172,6 +172,14 @@ extension LibraryDatabase {
                 try importFanaticalItem(item, order: order._id, purchase: pid, into: &r)
             }
         }
+        // "pedido de <data>" antigo que ficou vazio depois de adotar os itens
+        try db.write { d in
+            try d.execute(sql: """
+                DELETE FROM purchases WHERE store_id = ? AND remote_key LIKE 'fanatical:%'
+                  AND instr(substr(remote_key, 11), ':') = 0
+                  AND NOT EXISTS (SELECT 1 FROM items WHERE purchase_id = purchases.id)
+                """, arguments: [storeId])
+        }
         _ = try createSkeletalEditions()
         try rebuildFTS()
         Log.write("sync", "fanatical: \(r.orders) pedidos, \(r.items) itens (\(r.games) jogos/bônus), \(r.files) arquivos")
@@ -187,6 +195,18 @@ extension LibraryDatabase {
         if let c = item.cover, !c.isEmpty { extras["icon"] = Fanatical.coverURL(c) }
         let json = extras.isEmpty ? nil
             : (try? JSONSerialization.data(withJSONObject: extras)).flatMap { String(data: $0, encoding: .utf8) }
+        // item vindo de CSV (machine_name pelo titulo) na mesma loja: adota
+        // em vez de criar outro — o livro aparecia duas vezes, arquivos de
+        // um lado e links do outro (revisao 4)
+        try db.write { d in
+            try d.execute(sql: """
+                UPDATE OR IGNORE items SET purchase_id = ?, machine_name = ?
+                WHERE id = (SELECT i.id FROM items i JOIN purchases p ON p.id = i.purchase_id
+                            WHERE p.store_id = (SELECT store_id FROM purchases WHERE id = ?)
+                              AND i.machine_name NOT LIKE 'fanatical:%' AND i.remote_name = ?
+                            ORDER BY i.id LIMIT 1)
+                """, arguments: [purchase, "fanatical:" + item._id, purchase, item.name])
+        }
         let itemId = try upsertItem(Item(purchaseId: purchase, remoteName: item.name,
                                          machineName: "fanatical:" + item._id, extras: json))
         r.items += 1

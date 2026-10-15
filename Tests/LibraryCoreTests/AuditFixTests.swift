@@ -581,6 +581,31 @@ private func tempDir() throws -> URL {
     #expect(file == "/x/a.pdf") // item em conflito fica onde estava, com o arquivo
 }
 
+/// Item da Fanatical vindo de CSV (machine_name pelo titulo, na compra
+/// antiga "pedido de"): o sync adota em vez de duplicar, e a compra antiga some.
+@Test func fanaticalSyncAdoptsCSVItem() async throws {
+    let lib = try LibraryDatabase()
+    try await lib.db.write { d in
+        try d.execute(sql: """
+            INSERT INTO stores(id, name) VALUES (1, 'fanatical');
+            INSERT INTO purchases(id, store_id, remote_key, title) VALUES (1, 1, 'fanatical:o1', 'Fanatical — pedido');
+            INSERT INTO items(id, purchase_id, remote_name, machine_name) VALUES (10, 1, 'Livro', 'livro-csv');
+            INSERT INTO downloads(item_id, format, local_path) VALUES (10, 'pdf', '/x/l.pdf');
+            """)
+    }
+    let json = #"{"_id":"o1","date":"2024-01-01","items":[{"_id":"i1","name":"Livro","type":"book","downloads":[{"files":[{"_id":"f1","format":"pdf","md5":"m"}]}]}]}"#
+    try await lib.importFanatical([try Fanatical.decodeOrder(Data(json.utf8))])
+    let rows = try await lib.db.read { d in
+        try String.fetchAll(d, sql: """
+            SELECT i.id || '|' || p.title || '|' || dl.url || '|' || dl.local_path
+            FROM items i JOIN purchases p ON p.id = i.purchase_id JOIN downloads dl ON dl.item_id = i.id
+            """)
+    }
+    #expect(rows == ["10|Livro|fanatical:o1/f1|/x/l.pdf"])
+    let legacy = try await lib.db.read { d in try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM purchases WHERE remote_key = 'fanatical:o1'") }
+    #expect(legacy == 0)
+}
+
 /// Autor gravado com entidade HTML: decodifica, e junta com o nome certo.
 @Test func authorWithHTMLEntitiesIsDecodedAndMerged() async throws {
     let lib = try LibraryDatabase()

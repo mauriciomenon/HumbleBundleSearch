@@ -352,7 +352,11 @@ extension LibraryDatabase {
                     case .expired where round == 0 && !refreshed.contains(f.gamekey):
                         retry.append(f)
                     case .expired:
-                        r.failures.append("\(f.title) (\(f.format)): link recusado mesmo renovado")
+                        // Fanatical nao "renova pedido": o link foi assinado de
+                        // novo pra esta tentativa (revisao 4)
+                        let why = f.gamekey.hasPrefix(Fanatical.linkPrefix)
+                            ? "link recusado mesmo assinado de novo" : "link recusado mesmo renovado"
+                        r.failures.append("\(f.title) (\(f.format)): \(why)")
                         done += 1
                     case .cancelled:
                         r.cancelled = true

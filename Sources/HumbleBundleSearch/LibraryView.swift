@@ -1531,7 +1531,19 @@ struct ItemDetailContent: View {
                                     FormatChip(format: dl.format,
                                                action: onOpenFormat.map { open in { open(dl.format) } })
                                     fileStatusCells(dl)
-                                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                                    // fora do app so por escolha, longe de Abrir (que
+                                    // usa o leitor interno), colado no tamanho
+                                    HStack {
+                                        Spacer(minLength: 24)
+                                        if let path = dl.localPath, LocalFileStatus.of(path) == .present {
+                                            Button("Abrir no app padrão") {
+                                                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                                            }
+                                            .controlSize(.small).buttonStyle(.borderless)
+                                            .help("Abre no aplicativo padrão do macOS para este formato")
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
                                     Text(dl.sizeBytes.map {
                                         ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
                                     } ?? "")
@@ -1640,9 +1652,14 @@ struct ItemDetailContent: View {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             }
             .controlSize(.small).buttonStyle(.borderless)
-            Button("Abrir") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-                .controlSize(.small).buttonStyle(.borderless)
-                .help("Abre no aplicativo padrão do formato")
+            // Abrir = leitor do app (como o chip do formato); o app padrao do
+            // macOS fica no botao proprio, a direita (pedido do usuario, 15/10)
+            Button("Abrir") {
+                if let onOpenFormat { onOpenFormat(dl.format) }
+                else { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+            }
+            .controlSize(.small).buttonStyle(.borderless)
+            .help(onOpenFormat == nil ? "Abre no aplicativo padrão do macOS" : "Abre no leitor do app")
         } else if let onDownloadFile {
             Button {
                 onDownloadFile(dl.format)
