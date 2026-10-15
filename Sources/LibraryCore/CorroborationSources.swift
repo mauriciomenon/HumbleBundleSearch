@@ -74,6 +74,96 @@ public enum AmazonBooks {
         first(#"data-asin="([A-Z0-9]{10})""#, in: html)
     }
 
+    // MARK: - Busca por titulo
+
+    /// Ajustes > Metadados: desligado, a cadeia de titulo pula a Amazon.
+    public static let titleSearchKey = "source.amazonTitle"
+    public static var titleSearchEnabled: Bool {
+        PrefStore.shared.get(titleSearchKey, as: Bool.self) ?? true
+    }
+
+    /// Resultado da pagina de busca. Kindle = ASIN que nao e ISBN-10 (B0…).
+    struct SearchHit: Equatable {
+        var asin: String
+        var title: String
+        var authors: [String]
+        var kindle: Bool { LibraryDatabase.normalizeISBN(asin)?.count != 10 }
+    }
+
+    /// Ultima fonte da cadeia de titulo: cobre Kindle e livro que Google,
+    /// OpenLibrary e Apple nao acham. Busca → melhor resultado conferido →
+    /// pagina de produto pelo ASIN (o mesmo caminho da corroboracao).
+    public static func search(title: String, author: String? = nil) async throws -> EditionDraft? {
+        guard titleSearchEnabled else { return nil }
+        // titulo de uma palavra casa com qualquer livro do tema (como no Apple)
+        guard title.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).count >= 2 else { return nil }
+        let host = "www.amazon.com"
+        var c = URLComponents(string: "https://\(host)/s")!
+        c.queryItems = [URLQueryItem(name: "k", value: [title, author].compactMap { $0 }.joined(separator: " ")),
+                        URLQueryItem(name: "i", value: "stripbooks")]
+        guard let html = try await page(c.url!.absoluteString, host: host),
+              let hit = best(parseSearch(html), title: title, author: author),
+              var d = try await product(host: host, asin: hit.asin) else { return nil }
+        // ASIN vai pra extras.source_id: Kindle sem ISBN fica com o identificador
+        d.sourceId = hit.asin
+        if d.title == nil { (d.title, d.subtitle) = splitTitle(hit.title) }
+        if d.authors.isEmpty { d.authors = hit.authors }
+        return d
+    }
+
+    /// Itens organicos da busca (patrocinado fora). Separado pra teste sem rede.
+    static func parseSearch(_ html: String) -> [SearchHit] {
+        let flat = html.replacingOccurrences(of: "\n", with: " ")
+        let re = try! NSRegularExpression(pattern: #"<div[^>]*data-component-type="s-search-result"[^>]*>"#)
+        let tags = re.matches(in: flat, range: NSRange(flat.startIndex..., in: flat))
+            .compactMap { Range($0.range, in: flat) }
+        var out: [SearchHit] = []
+        for (i, tag) in tags.enumerated() {
+            let end = i + 1 < tags.count ? tags[i + 1].lowerBound : flat.endIndex
+            let chunk = String(flat[tag.lowerBound..<end])
+            guard let asin = first(#"data-asin="([A-Z0-9]{10})""#, in: String(flat[tag])),
+                  !chunk.contains("AdHolder"), !chunk.contains("puis-sponsored-label"),
+                  let h2 = first(#"<h2[^>]*>(.*?)</h2>"#, in: chunk) else { continue }
+            let title = decode(stripTags(h2))
+            guard !title.isEmpty else { continue }
+            // "by </span><a>Autor</a>, <a>Outro</a><span> | </span><span>data"
+            var authors: [String] = []
+            if let row = first(#">\s*(?:by|de|por)\s*</span>(.*?)(?:<span[^>]*>\s*\|\s*</span>|</div>)"#, in: chunk) {
+                authors = decode(stripTags(row))
+                    .replacingOccurrences(of: #"\s+(and|e|&)\s+"#, with: ",", options: .regularExpression)
+                    .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty && $0 != "et al." }
+            }
+            out.append(SearchHit(asin: asin, title: title, authors: authors))
+        }
+        return out
+    }
+
+    /// Primeiro resultado cujo titulo bate (e o autor, quando dado). Sem
+    /// autor, titulos que batem com autores DIFERENTES = homonimos: nao
+    /// chuta (mesma regra do Apple).
+    static func best(_ hits: [SearchHit], title: String, author: String?) -> SearchHit? {
+        var ok = hits.filter { LibraryDatabase.titleMatches(title, $0.title) }
+        if let author {
+            let want = surnames([author])
+            ok = ok.filter { !surnames($0.authors).isDisjoint(with: want) }
+        } else if Set(ok.map { surnames($0.authors) }).count > 1 {
+            return nil
+        }
+        return ok.first
+    }
+
+    /// Sobrenomes normalizados — a mesma chave da corroboracao.
+    static func surnames(_ names: [String]) -> Set<String> {
+        let json = (try? JSONEncoder().encode(names)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        return Refinement.authorKeys(json)
+    }
+
+    static func stripTags(_ s: String) -> String {
+        s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+    }
+
     /// Pagina de produto → draft. Separado pra teste sem rede.
     static func parseProduct(_ html: String) -> EditionDraft? {
         let flat = html.replacingOccurrences(of: "\n", with: " ")

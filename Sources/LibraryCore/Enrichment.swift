@@ -139,6 +139,10 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
         if (extrasDict?["source"] as? String) == "apple_books" {
             return URL(string: "https://books.apple.com/book/id\(sid)")
         }
+        // ASIN da busca por titulo (Kindle nao tem ISBN)
+        if (extrasDict?["source"] as? String) == "amazon" {
+            return URL(string: "https://www.amazon.com/dp/\(sid)")
+        }
         return URL(string: "https://books.google.com/books?id=\(sid)")
     }
     public var series: String?
@@ -1268,6 +1272,29 @@ extension LibraryDatabase {
                 UPDATE works SET description=?
                 WHERE id=? AND COALESCE(description,'')=''
                 """, arguments: [desc, wid])
+        }
+        // dados de edicao so onde falta; ISBN como par (ver enrichItemCore)
+        try d.execute(sql: """
+            UPDATE editions SET
+              isbn13=CASE WHEN COALESCE(isbn13,'')='' AND COALESCE(isbn10,'')=''
+                          THEN ? ELSE isbn13 END,
+              isbn10=CASE WHEN COALESCE(isbn13,'')='' AND COALESCE(isbn10,'')=''
+                          THEN ? ELSE isbn10 END,
+              publisher=COALESCE(NULLIF(publisher,''),?),
+              pub_date=COALESCE(NULLIF(pub_date,''),?),
+              pages=COALESCE(pages,?)
+            WHERE id=?
+            """, arguments: [m.isbn13, m.isbn13.flatMap(LibraryDatabase.isbn10Of13),
+                             m.publisher, m.pubDate, m.pages, eid])
+        let hasAuthors = try Int.fetchOne(d, sql: """
+            SELECT count(*) FROM work_authors WHERE work_id=? AND role='author'
+            """, arguments: [wid]) ?? 0 > 0
+        for (i, name) in m.authors.enumerated() where !hasAuthors {
+            try d.execute(sql: "INSERT OR IGNORE INTO authors(name) VALUES(?)", arguments: [name])
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO work_authors(work_id,author_id,role,position)
+                SELECT ?, id, 'author', ? FROM authors WHERE name=?
+                """, arguments: [wid, i, name])
         }
         // pagina respondeu (200 ou URL morta) → ja temos o que ela tem,
         // nunca mais. Sem resposta (bloqueio, rede) → espera crescente
@@ -2540,6 +2567,14 @@ public enum PublisherMeta {
     public struct Result: Sendable {
         public var cover: String?
         public var description: String?
+        /// JSON-LD (Book/Product) e meta citation_*/book:* — dados de
+        /// edicao da propria editora; gravados so onde falta
+        public var title: String?
+        public var isbn13: String?
+        public var authors: [String] = []
+        public var pubDate: String?
+        public var pages: Int?
+        public var publisher: String?
         /// HTTP 200 recebido — página existe mas não tinha meta útil.
         /// Sem isso, falha de rede/Cloudflare viraria "nunca mais" e o
         /// item nunca mais seria tentado (mesmo bug das flags desc/ol).
@@ -2585,19 +2620,24 @@ public enum PublisherMeta {
             Log.write("publisher", "\(host): fetch falhou (HTTP \(code))")
             return r
         }
-        r.reached = true
         // meta tags ficam no <head> — 200 KB cobrem sem baixar o resto.
         // `decoding:as:` tolera corte no meio de um caractere multibyte;
         // `encoding:` devolvia nil e o reached=true ficava sem nada
         let html = String(decoding: data.prefix(200_000), as: UTF8.self)
+        // og:image relativo ("/img/x.jpg", "//cdn/x.jpg") quebrava a capa.
+        // Resolve contra a URL FINAL — apos redirect "/old/book"→"/new/book",
+        // um og:image "cover.jpg" pertence a /new/, nao a /old/
+        return parse(html, base: resp.url ?? url)
+    }
+
+    /// HTML da pagina → Result. Separado pra teste sem rede.
+    static func parse(_ html: String, base: URL) -> Result {
+        var r = Result()
+        r.reached = true
         // og("image") já cobre og:image e twitter:image; secure_url/url
         // são variantes que No Starch usa no lugar do og:image simples
         r.cover = og("image", in: html) ?? og("image:secure_url", in: html)
             ?? og("image:url", in: html)
-        // og:image relativo ("/img/x.jpg", "//cdn/x.jpg") quebrava a capa.
-        // Resolve contra a URL FINAL — apos redirect "/old/book"→"/new/book",
-        // um og:image "cover.jpg" pertence a /new/, nao a /old/
-        let base = resp.url ?? url
         if let c = r.cover,
            let abs = URL(string: c, relativeTo: base)?.absoluteURL,
            abs.scheme == "https" { // prefetchCovers baixa sem supervisao
@@ -2607,7 +2647,67 @@ public enum PublisherMeta {
         }
         if let c = r.cover, isGenericSocial(c) { r.cover = nil }
         r.description = og("description", in: html)
+        // JSON-LD primeiro (O'Reilly, Packt, Manning, No Starch); meta
+        // citation_*/book:* (Springer, Wiley, InformIT) cobre o que faltar
+        let ld = jsonLDBook(html)
+        r.title = (ld?["name"] as? String).map(unescape)
+            ?? meta("citation_title", in: html) ?? meta("book:title", in: html)
+        r.authors = ld.map { names($0["author"]) } ?? []
+        if r.authors.isEmpty {
+            r.authors = metaAll("citation_author", in: html) + metaAll("book:author", in: html)
+        }
+        let isbns = (ld.map { isbnValues($0) } ?? [])
+            + ["citation_isbn", "book:isbn", "books:isbn"].compactMap { meta($0, in: html) }
+        r.isbn13 = isbns.lazy.compactMap(LibraryDatabase.normalizeISBN)
+            .compactMap { $0.count == 13 ? $0 : LibraryDatabase.isbn13Of10($0) }.first
+        let date = (ld?["datePublished"] as? String) ?? meta("citation_publication_date", in: html)
+            ?? meta("book:release_date", in: html)
+        r.pubDate = date.flatMap { AmazonBooks.first(#"^\s*(\d{4}(?:-\d{2}(?:-\d{2})?)?)"#, in: $0) }
+        let pages = ld?["numberOfPages"]
+            ?? (ld?["workExample"] as? [[String: Any]])?.lazy.compactMap { $0["numberOfPages"] }.first
+        r.pages = (pages as? Int) ?? (pages as? String).flatMap { Int($0.filter(\.isNumber)) }
+        if let p = r.pages, p <= 0 { r.pages = nil }
+        r.publisher = ld.flatMap { names($0["publisher"]).first }
+            ?? meta("citation_publisher", in: html)
         return r
+    }
+
+    /// Primeiro no Book (senao Product) dos <script type="application/ld+json">;
+    /// aceita objeto, lista e "@graph".
+    static func jsonLDBook(_ html: String) -> [String: Any]? {
+        guard let re = try? NSRegularExpression(
+            pattern: #"<script[^>]*application/ld\+json[^>]*>(.*?)</script>"#,
+            options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return nil }
+        var nodes: [[String: Any]] = []
+        func collect(_ o: Any) {
+            if let a = o as? [Any] { a.forEach(collect) }
+            if let d = o as? [String: Any] { nodes.append(d); d["@graph"].map(collect) }
+        }
+        for m in re.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+            guard let r = Range(m.range(at: 1), in: html),
+                  let o = try? JSONSerialization.jsonObject(with: Data(html[r].utf8)) else { continue }
+            collect(o)
+        }
+        func isType(_ n: [String: Any], _ t: String) -> Bool {
+            let v = n["@type"]
+            return (v as? String) == t || ((v as? [String])?.contains(t) ?? false)
+        }
+        return nodes.first { isType($0, "Book") } ?? nodes.first { isType($0, "Product") }
+    }
+
+    /// "Ana" | {"name":"Ana"} | [ ... ] → ["Ana"]
+    static func names(_ v: Any?) -> [String] {
+        if let s = v as? String { return [unescape(s)].filter { !$0.isEmpty } }
+        if let d = v as? [String: Any] { return names(d["name"]) }
+        if let a = v as? [Any] { return a.flatMap(names) }
+        return []
+    }
+
+    /// isbn do no e das edicoes em workExample (O'Reilly lista um por formato)
+    static func isbnValues(_ n: [String: Any]) -> [String] {
+        let own = (n["isbn"] as? String).map { [$0] } ?? (n["isbn"] as? [String]) ?? []
+        let ex = (n["workExample"] as? [[String: Any]] ?? []).compactMap { $0["isbn"] as? String }
+        return own + ex
     }
 
     /// Manning e cia expõem no og:image uma arte social genérica do site
@@ -2676,6 +2776,16 @@ public enum PublisherMeta {
     }
 
     private static func og(_ prop: String, in html: String) -> String? {
+        meta("og:\(prop)", in: html) ?? meta("twitter:\(prop)", in: html)
+    }
+
+    static func meta(_ key: String, in html: String) -> String? {
+        metaAll(key, in: html).first
+    }
+
+    /// Todos os <meta property|name="key" content> do <head> — citation_author
+    /// vem uma tag por autor.
+    static func metaAll(_ key: String, in html: String) -> [String] {
         // limita a busca ao <head> — a alternação de aspas balanceadas
         // em pagina patologica (200KB de aspas sem match) pode
         // backtrackar exponencial e travar o enrich
@@ -2685,17 +2795,18 @@ public enum PublisherMeta {
         // primeiro '>' do content; a alternação casa aspas balanceadas.
         // \\s*=\\s* e caseInsensitive: "PROPERTY = 'og:image'" é válido
         let attr = "(?:[^>\"']|\"[^\"]*\"|'[^']*')*"
-        for kind in ["og:\(prop)", "twitter:\(prop)"] {
-            for a in ["property", "name"] {
-                let pat = "<meta\\b\(attr)\(a)\\s*=\\s*['\"]\(kind)['\"]\(attr)>"
-                if let m = head.range(of: pat, options: [.regularExpression,
-                                                         .caseInsensitive]),
-                   let v = attrValue("content", in: String(head[m])) {
-                    return v
+        let k = NSRegularExpression.escapedPattern(for: key)
+        var out: [String] = []
+        for a in ["property", "name"] {
+            let pat = "<meta\\b\(attr)\(a)\\s*=\\s*['\"]\(k)['\"]\(attr)>"
+            guard let re = try? NSRegularExpression(pattern: pat, options: .caseInsensitive) else { continue }
+            for m in re.matches(in: head, range: NSRange(head.startIndex..., in: head)) {
+                if let r = Range(m.range, in: head), let v = attrValue("content", in: String(head[r])) {
+                    out.append(v)
                 }
             }
         }
-        return nil
+        return out
     }
 }
 

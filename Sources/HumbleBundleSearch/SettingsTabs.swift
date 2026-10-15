@@ -119,6 +119,7 @@ struct MetadataSettings: View {
     @State private var testing = false
     @State private var confirmDelete = false
     @State private var hasKey = Keychain.get(account: "google_books_key") != nil
+    @Pref(AmazonBooks.titleSearchKey) private var amazonTitle = true
 
     var body: some View {
         Form {
@@ -163,7 +164,9 @@ struct MetadataSettings: View {
                 if let result { Text(result).font(uiStyle(.callout)) }
             }
             Section("De onde vêm os dados") {
-                Hint("1º o próprio arquivo do livro, quando está no disco (EPUB: dados da editora, sinopse e capa; PDF: ISBN e dados do documento). Depois Google Books, OpenLibrary, Apple Books e a página da editora. Cada campo mostra a fonte e a data em “Origem dos dados”.")
+                Hint("1º o próprio arquivo do livro, quando está no disco (EPUB: dados da editora, sinopse e capa; PDF: ISBN e dados do documento). Depois Google Books, OpenLibrary, Apple Books, Amazon e a página da editora. Cada campo mostra a fonte e a data em “Origem dos dados”.")
+                Toggle("Buscar na Amazon pelo título", isOn: $amazonTitle)
+                Hint("Última fonte da busca por título: acha edições Kindle (guarda o ASIN) e livros que as outras não conhecem. Desligado: a Amazon só é consultada para conferir ISBNs.")
             }
         }
         .formStyle(.grouped)

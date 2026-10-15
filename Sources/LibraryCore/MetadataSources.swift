@@ -15,11 +15,13 @@ import Foundation
 public enum MetadataSources {
     public typealias Source = @Sendable (String) async throws -> EditionDraft?
 
-    /// Busca por titulo: Google → OpenLibrary → Apple Books.
+    /// Busca por titulo: Google → OpenLibrary → Apple Books → Amazon (por
+    /// ultimo: pagina raspada, orcamento curto; desligavel em Ajustes).
     public static let titleChain: [(name: String, fetch: Source)] = [
         ("google", { try await GoogleBooks.fetch(title: $0) }),
         ("openlibrary", { try await OpenLibrary.search(title: $0) }),
         ("apple", { try await AppleBooks.search(title: $0) }),
+        ("amazon", { try await AmazonBooks.search(title: $0) }),
     ]
 
     /// Busca por ISBN: Google → OpenLibrary (o Apple nao indexa ISBN de

@@ -234,6 +234,11 @@ public func canonicalPublisher(_ name: String) -> String {
         ("sitepoint", "SitePoint"), ("leanpub", "Leanpub"),
         ("mit press", "MIT Press"), ("de gruyter", "de Gruyter"),
         ("casa do codigo", "Casa do Código"),
+        // editoras brasileiras (Starlin Alta = razao social da Alta Books)
+        ("novatec", "Novatec"), ("alta books", "Alta Books"),
+        ("starlin alta", "Alta Books"), ("bookman", "Bookman"),
+        // "erica" solto casaria "America": so com "editora"
+        ("editora erica", "Érica"),
         ("wrox", "Wiley"), ("sybex", "Wiley"), ("for dummies", "Wiley"),
         ("wiley", "Wiley"),
         ("informit", "Pearson"), ("cisco press", "Pearson"),
@@ -247,6 +252,7 @@ public func canonicalPublisher(_ name: String) -> String {
         ("beammg", "BeamNG"), ("fanatical", "Fanatical"),
     ]
     for (pat, canon) in aliases where n.contains(pat) { return canon }
+    if n.trimmingCharacters(in: .whitespaces) == "erica" { return "Érica" }
     var s = name.trimmingCharacters(in: .whitespaces)
     let suffixes = [" Media", " Publishing", " Publications", " Books",
                     " Press, Incorporated", ", Incorporated", ", Limited",
