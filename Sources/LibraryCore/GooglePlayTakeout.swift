@@ -29,38 +29,70 @@ public enum GooglePlayTakeout {
         return s.isEmpty ? "takeout" : String(s.prefix(80))
     }
 
-    /// Lista o zip (zipinfo) e recusa link simbolico, caminho absoluto e "..".
-    static func rejectUnsafeZip(_ url: URL) throws {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/zipinfo")
-        p.arguments = ["-l", url.path]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = Pipe()
-        try p.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else {
-            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
-                "Não foi possível ler \(url.lastPathComponent)."])
-        }
-        if let bad = unsafeZipEntry(String(decoding: data, as: UTF8.self)) {
-            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
-                "\(url.lastPathComponent) tem um item inseguro (\(bad)); não foi extraído."])
-        }
+    /// Extensoes que valem a pena tirar do zip: metadados e livros.
+    static let extractable: Set<String> = Set(["json", "csv", "html", "htm"]).union(FolderImport.formats)
+    /// Teto por arquivo e no total (zip-bomba): livro de 2 GB nao e livro.
+    static let maxEntryBytes = 2_000_000_000
+    static let maxTotalBytes = 20_000_000_000
+
+    /// Caminho da entrada vira componentes seguros (sem "", ".", "..", "/"
+    /// inicial); nil se nao sobrar nada.
+    static func safeComponents(_ name: String) -> [String]? {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init).filter { $0 != "." && $0 != ".." && !$0.contains("\0") }
+        return parts.isEmpty ? nil : parts
     }
 
-    /// Linha do `zipinfo -l`: permissao comeca com "l" = link simbolico;
-    /// o nome e o ultimo campo. Devolve o primeiro item inseguro.
-    static func unsafeZipEntry(_ listing: String) -> String? {
-        for line in listing.split(separator: "\n") {
-            let cols = line.split(separator: " ", maxSplits: 9, omittingEmptySubsequences: true)
-            guard cols.count >= 10, let perm = cols.first, perm.count == 10 else { continue }
-            let name = String(cols[9])
-            if perm.hasPrefix("l") { return name }
-            if name.hasPrefix("/") || name.split(separator: "/").contains("..") { return name }
+    /// unzip trata o argumento como padrao: escapa os curingas.
+    static func unzipPattern(_ name: String) -> String {
+        var out = ""
+        for c in name { if "[]*?\\".contains(c) { out.append("\\") }; out.append(c) }
+        return out
+    }
+
+    static func run(_ tool: String, _ args: [String], limit: Int) throws -> Data {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        var data = Data()
+        let h = out.fileHandleForReading
+        while true {
+            let chunk = h.availableData
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            if data.count > limit { p.terminate(); throw CocoaError(.fileReadTooLarge) }
         }
-        return nil
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        return data
+    }
+
+    /// Extrai SEM deixar ferramenta externa escrever no disco: `unzip -Z1`
+    /// lista, `unzip -p` manda cada entrada pela saida padrao e o app grava
+    /// em `dest/<componentes seguros>`. Nao ha diferenca de leitura entre
+    /// quem confere e quem extrai, link simbolico nunca e criado e nada sai
+    /// de `dest` (revisao de seguranca, 15/10).
+    static func extractSafely(_ zip: URL, into dest: URL) throws {
+        let fm = FileManager.default
+        let base = dest.standardizedFileURL.path + "/"
+        let listing = try run("/usr/bin/unzip", ["-Z1", zip.path], limit: 50_000_000)
+        var total = 0
+        for name in String(decoding: listing, as: UTF8.self).split(separator: "\n").map(String.init) {
+            guard !name.hasSuffix("/"), let comps = safeComponents(name),
+                  extractable.contains((comps.last! as NSString).pathExtension.lowercased()) else { continue }
+            let target = comps.reduce(dest) { $0.appendingPathComponent($1) }.standardizedFileURL
+            guard target.path.hasPrefix(base) else { continue }
+            guard let data = try? run("/usr/bin/unzip", ["-p", zip.path, unzipPattern(name)],
+                                      limit: maxEntryBytes), !data.isEmpty else { continue }
+            total += data.count
+            if total > maxTotalBytes { throw CocoaError(.fileReadTooLarge) }
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: target, options: .atomic)
+        }
     }
 
     /// Pasta → ela mesma. .zip → extraido em `extractRoot/<nome do zip>`
@@ -76,26 +108,11 @@ public enum GooglePlayTakeout {
         guard dest.standardizedFileURL.deletingLastPathComponent().path == root else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        // zip com link simbolico, caminho absoluto ou ".." escreve fora do
-        // destino ja na extracao — recusa antes de extrair
-        try rejectUnsafeZip(url)
         try? fm.removeItem(at: dest) // reimportar o mesmo zip substitui, nao duplica
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        p.arguments = ["-x", "-k", url.path, dest.path]
-        try p.run()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else {
+        do { try extractSafely(url, into: dest) } catch {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
                 "Não foi possível extrair \(url.lastPathComponent)."])
-        }
-        // link simbolico vindo do zip pode apontar para fora: fora com ele
-        if let e = fm.enumerator(at: dest, includingPropertiesForKeys: [.isSymbolicLinkKey]) {
-            for case let u as URL in e
-            where (try? u.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                try? fm.removeItem(at: u)
-            }
         }
         return dest
     }

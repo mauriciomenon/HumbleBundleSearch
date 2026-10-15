@@ -238,20 +238,22 @@ private func makeTakeout() throws -> URL {
     }
 }
 
-/// Zip do Takeout: nome de pasta seguro e recusa de link simbolico/".."
-/// antes de extrair (revisao de seguranca, 15/10).
-@Test func takeoutZipRejectsSymlinksAndUnsafeNames() throws {
+/// Zip do Takeout: nome de pasta seguro; extracao feita pelo app (unzip -p),
+/// entao link simbolico do zip nunca vira link e nada sai do destino
+/// (revisao de seguranca, 15/10).
+@Test func takeoutZipExtractsWithoutSymlinksOrEscape() throws {
     #expect(GooglePlayTakeout.safeFolderName("..") == "takeout")
     #expect(GooglePlayTakeout.safeFolderName("takeout-2026 (1)") == "takeout-2026 _1")
-    #expect(GooglePlayTakeout.unsafeZipEntry("lrwxr-xr-x  3.0 unx        4 bx        4 stor 26-Oct-15 12:00 a/evil") == "a/evil")
-    #expect(GooglePlayTakeout.unsafeZipEntry("-rw-r--r--  3.0 unx        2 tx        2 stor 26-Oct-15 12:00 ../x.txt") == "../x.txt")
-    #expect(GooglePlayTakeout.unsafeZipEntry("-rw-r--r--  3.0 unx        2 tx        2 stor 26-Oct-15 12:00 a/ok.txt") == nil)
+    #expect(GooglePlayTakeout.safeComponents("../a/./../b.json") == ["a", "b.json"])
+    #expect(GooglePlayTakeout.safeComponents("/..//") == nil)
+    #expect(GooglePlayTakeout.unzipPattern("x[1]*.json") == "x\\[1\\]\\*.json")
 
     let dir = try tempDir()
     let src = dir.appendingPathComponent("a")
     try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
-    try Data("x".utf8).write(to: src.appendingPathComponent("f.txt"))
-    try FileManager.default.createSymbolicLink(atPath: src.appendingPathComponent("evil").path,
+    try Data("{\"title\":\"Livro\"}".utf8).write(to: src.appendingPathComponent("f.json"))
+    // link para fora do destino, com extensao aceita
+    try FileManager.default.createSymbolicLink(atPath: src.appendingPathComponent("evil.json").path,
                                                withDestinationPath: dir.path)
     let zip = Process()
     zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
@@ -259,8 +261,13 @@ private func makeTakeout() throws -> URL {
     zip.arguments = ["-qry", "evil.zip", "a"]
     try zip.run(); zip.waitUntilExit()
     let root = dir.appendingPathComponent("extract")
-    #expect(throws: (any Error).self) {
-        _ = try GooglePlayTakeout.prepare(dir.appendingPathComponent("evil.zip"), extractRoot: root)
+    let out = try GooglePlayTakeout.prepare(dir.appendingPathComponent("evil.zip"), extractRoot: root)
+    #expect(FileManager.default.fileExists(atPath: out.appendingPathComponent("a/f.json").path))
+    // nenhum link simbolico criado em lugar nenhum do destino
+    let e = FileManager.default.enumerator(at: out, includingPropertiesForKeys: [.isSymbolicLinkKey])
+    var links = 0
+    while let u = e?.nextObject() as? URL {
+        if (try? u.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { links += 1 }
     }
-    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("evil").path))
+    #expect(links == 0)
 }
