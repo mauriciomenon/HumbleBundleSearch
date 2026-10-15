@@ -60,7 +60,8 @@ extension LocalMetadata {
         // as posicoes continuam valendo pro texto original
         let dashes: Set<Character> = ["\u{2010}", "\u{2011}", "\u{2012}", "\u{2013}", "\u{2014}", "\u{2212}"]
         let spaces: Set<Character> = ["\u{00A0}", "\u{2009}", "\u{202F}"]
-        let t = String(text.map { dashes.contains($0) ? "-" : spaces.contains($0) ? " " : $0 })
+        // teto: texto vem do arquivo (PDF/EXTH podem declarar qualquer coisa)
+        let t = String(text.prefix(200_000).map { dashes.contains($0) ? "-" : spaces.contains($0) ? " " : $0 })
         let ns = t as NSString
         var out: [ISBNCandidate] = []
         var prevEnd = 0

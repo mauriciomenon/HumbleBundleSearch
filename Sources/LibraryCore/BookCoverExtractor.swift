@@ -208,7 +208,9 @@ public enum BookCoverExtractor {
             offs = (0 ..< nRec).map { Self.u32(raw, 78 + $0 * 8) }
             let end0 = nRec > 1 ? offs[1] : raw.count
             guard offs[0] < end0, end0 <= raw.count else { return nil }
-            let r0 = raw.subdata(in: offs[0] ..< end0)
+            // record 0 real tem poucos KB; arquivo forjado podia declarar o
+            // arquivo inteiro e milhoes de tags EXTH — teto de 1 MB
+            let r0 = raw.subdata(in: offs[0] ..< min(end0, offs[0] + (1 << 20)))
             guard r0.count > 132, r0[16 ..< 20].elementsEqual("MOBI".utf8) else { return nil }
             self.r0 = r0
             firstImage = Self.u32(r0, 108)
@@ -223,7 +225,7 @@ public enum BookCoverExtractor {
             }) else { return }
             let nTags = Self.u32(r0, ex + 8)
             ex += 12
-            for _ in 0 ..< nTags {
+            for _ in 0 ..< min(nTags, 4096) {
                 // len>=8 garante progresso (len==0 travava) e
                 // ex+len<=count evita leitura fora do record
                 guard ex + 8 <= r0.count else { break }
@@ -246,12 +248,15 @@ public enum BookCoverExtractor {
         }
         /// Valores texto de um tipo EXTH (100 autor, 101 editora, 104 ISBN,
         /// 113 ASIN, 503 titulo...).
-        func strings(_ tag: Int) -> [String] { exth.filter { $0.tag == tag }.compactMap { text($0.value) } }
+        /// Cada valor limitado a 4 KB: metadado nao passa disso, e o tamanho vem do arquivo.
+        func strings(_ tag: Int) -> [String] {
+            exth.filter { $0.tag == tag }.compactMap { text(Data($0.value.prefix(4096))) }
+        }
         /// Titulo do header MOBI (offset/tamanho em 84/88 do record 0).
         var fullName: String? {
             let o = Self.u32(r0, 84), n = Self.u32(r0, 88)
             guard n > 0, o + n <= r0.count else { return nil }
-            return text(r0.subdata(in: o ..< o + n))
+            return text(r0.subdata(in: o ..< o + min(n, 4096)))
         }
     }
 

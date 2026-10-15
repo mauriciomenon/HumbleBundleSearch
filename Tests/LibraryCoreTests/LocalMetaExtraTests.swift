@@ -34,6 +34,35 @@ private func syntheticMOBI(_ exth: [(Int, String)], fullName: String = "Full Nam
     #expect(LocalMetadata.parseMOBI(Data("not a mobi".utf8)) == nil)
 }
 
+/// Bytes do arquivo nao sao confiaveis: truncado, lixo, EXTH mentindo
+/// tamanho/contagem e unicode estranho nao derrubam o processo.
+@Test func survivesGarbageFileBytes() {
+    let ok = syntheticMOBI([(503, "Go"), (104, "9781492086895")])
+    for n in stride(from: 0, through: ok.count, by: 1) { _ = LocalMetadata.parseMOBI(ok.prefix(n)) }
+    _ = LocalMetadata.parseMOBI(ok.dropFirst(3))           // Data com startIndex != 0
+    var huge = ok
+    let exth = huge.range(of: Data("EXTH".utf8))!.lowerBound
+    huge.replaceSubrange(exth + 8 ..< exth + 12, with: [0xFF, 0xFF, 0xFF, 0xFF])   // contagem absurda
+    huge.replaceSubrange(exth + 16 ..< exth + 20, with: [0x7F, 0xFF, 0xFF, 0xFF])  // tamanho absurdo
+    #expect(LocalMetadata.parseMOBI(huge)?.isbns.isEmpty ?? true)
+    var lying = ok
+    lying.replaceSubrange(76 ..< 78, with: [0xFF, 0xFF])                         // registros alem do fim
+    #expect(LocalMetadata.parseMOBI(lying) == nil)
+    var rng = SystemRandomNumberGenerator()
+    for _ in 0 ..< 200 {
+        var junk = Data((0 ..< Int.random(in: 0 ... 600, using: &rng)).map { _ in UInt8.random(in: 0 ... 255, using: &rng) })
+        if junk.count > 20 { junk.replaceSubrange(16 ..< 20, with: Array("MOBI".utf8)) }
+        _ = LocalMetadata.parseMOBI(junk)
+    }
+    for s in ["ISBN 978-1-492-08689-5\u{301}", "ISBN \u{2013}\u{301}978-1-492-08689-5 (e\u{1F600}", "ISBN 978-1-492-0868",
+              "ISBN\n", "(", "ISBN 978-1-492-08689-5 (" + String(repeating: "\u{1F600}", count: 40),
+              String(repeating: "9", count: 50_000), "\u{0000}ISBN 0-596-00712-4\u{FFFF}"] {
+        _ = LocalMetadata.chooseISBN(LocalMetadata.candidates(inText: s), format: "pdf")
+        _ = LocalMetadata.fromFilename(s)
+    }
+    #expect(LocalMetadata.candidates(inText: String(repeating: "9", count: 50_000)).isEmpty)
+}
+
 @Test func parsesFilenameMetadata() {
     let a = LocalMetadata.fromFilename("/x/Neal Ford - Software Architecture_ The Hard Parts (O'Reilly Media, 2021).pdf")
     #expect(a.authors == ["Neal Ford"] && a.title == "Software Architecture: The Hard Parts")
