@@ -199,13 +199,16 @@ let kindleXML = """
         INSERT INTO ZBKLIBRARYASSET VALUES (5,'S3','Audio','X','/x/a.m4b',NULL,NULL,NULL,'8',0,1);
         INSERT INTO ZBKLIBRARYASSET VALUES (6,'S4','Uma Serie',NULL,NULL,NULL,423532242,NULL,'7',0,5);
         """)
-    let books = try EbookPlatform.applebooks.read(dbURL)
+    let books = try EbookPlatform.applebooks.read(dbURL, filesRoot: pdf.deletingLastPathComponent())
     #expect(books.map(\.key).sorted() == ["applebooks:S1", "applebooks:U1", "applebooks:U2"])
     let store = try #require(books.first { $0.key == "applebooks:S1" })
     #expect(store.localFile == nil) // FairPlay
     #expect(store.purchasedAt == "2020-01-06T10:40:00Z") // epoch 2001 do Core Data
     #expect(store.genre == "Ficção")
-    #expect(books.first { $0.key == "applebooks:U1" }?.localFile == pdf.path)
+    #expect(books.first { $0.key == "applebooks:U1" }?.localFile == pdf.resolvingSymlinksInPath().path)
+    // fora da pasta permitida (ou /etc via symlink): nao vira download
+    let outside = try EbookPlatform.applebooks.read(dbURL, filesRoot: URL(fileURLWithPath: "/nonexistent"))
+    #expect(outside.allSatisfy { $0.localFile == nil })
     #expect(books.first { $0.key == "applebooks:U2" }?.localFile == nil) // pasta-pacote
 
     let lib = try LibraryDatabase()
@@ -213,4 +216,16 @@ let kindleXML = """
     #expect(try await lib.importPlatform(.applebooks, books) == .init(books: 3, files: 1))
     let n = try await lib.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM downloads") }
     #expect(n == 1)
+}
+
+/// XML de Kindle com entidade externa (XXE): nunca le arquivo do disco.
+@Test func kindleXMLDoesNotResolveExternalEntities() throws {
+    let xml = """
+    <?xml version="1.0"?>
+    <!DOCTYPE response [<!ENTITY leak SYSTEM "file:///etc/hosts">]>
+    <response><add_update_list><meta_data><ASIN>B00ABCDEFG</ASIN><title>T &leak;</title>
+    <cde_contenttype>EBOK</cde_contenttype></meta_data></add_update_list></response>
+    """
+    let books = (try? EbookPlatform.parseKindleXML(Data(xml.utf8))) ?? []
+    #expect(!books.contains { ($0.title).contains("localhost") })
 }

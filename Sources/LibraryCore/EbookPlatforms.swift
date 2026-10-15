@@ -93,7 +93,8 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
     }
 
     /// Le a biblioteca de `url` (nil = caminho conhecido).
-    public func read(_ url: URL? = nil) throws -> [PlatformBook] {
+    /// `filesRoot`: so arquivos dentro dela viram download (padrao: pasta pessoal).
+    public func read(_ url: URL? = nil, filesRoot: URL? = nil) throws -> [PlatformBook] {
         guard let url = try url ?? defaultFile() else {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey:
                 "Biblioteca do \(displayName) não encontrada neste Mac."])
@@ -112,7 +113,8 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
         case .kindle:
             return try Self.withCopy(url) { try Self.readKindleSQLite($0) }
         case .applebooks:
-            return try Self.withCopy(url) { try Self.readAppleBooks($0) }
+            let root = filesRoot ?? FileManager.default.homeDirectoryForCurrentUser
+            return try Self.withCopy(url) { try Self.readAppleBooks($0, filesRoot: root) }
         }
     }
 
@@ -236,12 +238,26 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
                 // so o nome simples: ContentID com "/" ou ".." nao sai da pasta
                 let file = kepubDir.appendingPathComponent(id).path
                 if !id.contains("/"), !id.contains(".."), r["drm"] as Bool? != true,
-                   isDRMFreeEPUB(file) {
-                    b.localFile = file
+                   let safe = safeBookFile(file, under: kepubDir), isDRMFreeEPUB(safe) {
+                    b.localFile = safe
                 }
                 return b
             }
         }
+    }
+
+    /// Caminho vindo do banco de outro app vira download (o app abre/revela
+    /// o arquivo): so arquivo comum de ebook cujo caminho REAL (symlink
+    /// resolvido) fica dentro de `root` — nada de /etc, /Applications etc.
+    static func safeBookFile(_ path: String, under root: URL,
+                             exts: Set<String> = ["pdf", "epub", "mobi", "azw", "azw3", "kepub", ""]) -> String? {
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
+        guard real.path.hasPrefix(base.hasSuffix("/") ? base : base + "/"),
+              exts.contains(real.pathExtension.lowercased()),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: real.path),
+              attrs[.type] as? FileAttributeType == .typeRegular else { return nil }
+        return real.path
     }
 
     /// EPUB que abre fora do app: zip valido sem rights.xml (Adobe) nem
@@ -304,7 +320,8 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
     /// App antigo: KindleSyncMetadataCache.xml, um <meta_data> por livro.
     static func parseKindleXML(_ data: Data) throws -> [PlatformBook] {
         let doc: XMLDocument
-        do { doc = try XMLDocument(data: data) } catch { throw NotRecognized(platform: "Kindle") }
+        // nunca carrega entidade/DTD externa (XXE): o XML vem de arquivo escolhido pelo usuario
+        do { doc = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]) } catch { throw NotRecognized(platform: "Kindle") }
         return try doc.nodes(forXPath: "//meta_data").compactMap { node -> PlatformBook? in
             func val(_ path: String) -> String? {
                 let s = (try? node.nodes(forXPath: path).first?.stringValue)?
@@ -330,7 +347,7 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
     static let audioExtensions: Set<String> = ["m4b", "m4a", "mp3", "aax", "aac"]
 
     /// BKLibrary (Core Data): ZBKLIBRARYASSET, um registro por livro.
-    static func readAppleBooks(_ q: DatabaseQueue) throws -> [PlatformBook] {
+    static func readAppleBooks(_ q: DatabaseQueue, filesRoot: URL) throws -> [PlatformBook] {
         try q.read { d in
             let c = try columns(d, "ZBKLIBRARYASSET")
             guard c.contains("ZASSETID"), c.contains("ZTITLE") else { throw NotRecognized(platform: "Apple Books") }
@@ -359,10 +376,11 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
                 b.purchasedAt = date(r, "purchased") ?? date(r, "created")
                 // da loja = FairPlay, nao abre fora do app. Do usuario: so arquivo
                 // de verdade (.epub em pasta-pacote nao serve de download)
-                var isDir: ObjCBool = false
+                // ZPATH vem do banco: so arquivo de ebook dentro da pasta do usuario
                 if text(r, "storeId").map({ $0 == "0" }) ?? true, let p = path,
-                   FileManager.default.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue {
-                    b.localFile = p
+                   let safe = safeBookFile(p, under: filesRoot,
+                                           exts: ["pdf", "epub", "mobi", "azw3"]) {
+                    b.localFile = safe
                 }
                 return b
             }
