@@ -729,6 +729,7 @@ struct LibraryView: View {
                 sideLabel("Home", "house.fill")
                     .help("Capas da biblioteca com as estrelas; clique na capa abre a leitura")
                     .tag(SidebarSel.home)
+                    .contextMenu { HomeSettingsMenuItem(model: model) }
                 sideLabel("Todos os livros", "books.vertical.fill")
                     .help("Cada compra conta: o mesmo livro comprado em dois bundles aparece duas vezes")
                     .badge(model.stats?.totalItems ?? model.items.count)

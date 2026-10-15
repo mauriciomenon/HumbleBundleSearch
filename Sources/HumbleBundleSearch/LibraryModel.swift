@@ -206,6 +206,12 @@ final class LibraryModel {
     var sortMode: LibraryDatabase.ItemSort = .title {
         didSet { PrefStore.shared.set("itemSort", sortMode.rawValue) }
     }
+    /// Ordem das capas na Home (Ajustes → Home), separada da ordem da lista.
+    var homeSort: LibraryDatabase.ItemSort = .title {
+        didSet { PrefStore.shared.set("homeSort", homeSort.rawValue) }
+    }
+    /// Aba aberta nos Ajustes — o botao direito na Home abre direto na dela.
+    var settingsTab = "geral"
     /// Ordenação da lista de bundles na sidebar (nome/data de compra).
     var purchaseSort: LibraryDatabase.PurchaseSort = .recent {
         didSet { PrefStore.shared.set("purchaseSort", purchaseSort.rawValue) }
@@ -259,7 +265,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(ratingFilter.map(String.init) ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(purchaseOrderKey)"
+        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(ratingFilter.map(String.init) ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(homeSort.rawValue)|\(purchaseOrderKey)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -321,6 +327,8 @@ final class LibraryModel {
         for k in Self.prefKeys { if let d = UserDefaults.standard.data(forKey: k) { old[k] = d } }
         // PrefStore ja carregado pelo SharedDatabase.attach
         sortMode = PrefStore.shared.get("itemSort", as: String.self)
+            .flatMap(LibraryDatabase.ItemSort.init) ?? .title
+        homeSort = PrefStore.shared.get("homeSort", as: String.self)
             .flatMap(LibraryDatabase.ItemSort.init) ?? .title
         purchaseSort = PrefStore.shared.get("purchaseSort", as: String.self)
             .flatMap(LibraryDatabase.PurchaseSort.init) ?? .store
@@ -535,7 +543,8 @@ final class LibraryModel {
     /// As copias irmas mudam junto: rele as linhas do banco e troca so a
     /// nota de cada uma (mesma ordem, mesma selecao).
     private func refreshAfterRating() async {
-        if sortMode == .rating || ratingFilter != nil {
+        let activeSort = selection == .home ? homeSort : sortMode
+        if activeSort == .rating || ratingFilter != nil {
             await reloadItems(debounced: false)
             return
         }
@@ -675,7 +684,7 @@ final class LibraryModel {
             case .home:
                 // a biblioteca inteira, sem filtros (a Home nao mostra a
                 // barra de filtros — filtro escondido sumiria com livros)
-                items = (try await db?.itemRows(scope: .library, sort: sortMode)) ?? []
+                items = (try await db?.itemRows(scope: .library, sort: homeSort)) ?? []
             case .all:
                 let fuzzy = fuzzyMode && !searchText.isEmpty
                 var rows = try await db?.itemRows(

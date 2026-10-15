@@ -82,6 +82,7 @@ struct HomeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contextMenu { HomeSettingsMenuItem(model: model) }
         .overlay {
             if model.items.isEmpty {
                 ContentUnavailableView("Nenhum livro aqui", systemImage: "books.vertical")
@@ -94,5 +95,19 @@ struct HomeView: View {
     static func unique(_ rows: [ItemRow]) -> [ItemRow] {
         var seen = Set<String>()
         return rows.filter { seen.insert(($0.displayTitle ?? $0.remoteName).lowercased()).inserted }
+    }
+}
+
+/// Botao direito na Home (barra lateral ou area das capas): abre os
+/// Ajustes direto na aba Home.
+struct HomeSettingsMenuItem: View {
+    let model: LibraryModel
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button("Ajustes da Home…") {
+            model.settingsTab = "home"
+            openSettings()
+        }
     }
 }

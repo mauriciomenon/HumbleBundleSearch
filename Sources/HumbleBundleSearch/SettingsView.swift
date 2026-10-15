@@ -7,26 +7,53 @@ import LibraryCore
 /// de download e leitor editam os MESMOS valores das janelas (nada de
 /// copia de configuracao que diverge).
 struct SettingsView: View {
-    let model: LibraryModel
+    @Bindable var model: LibraryModel
 
     var body: some View {
-        TabView {
+        // aba controlada pelo model: o botao direito na Home abre na "home"
+        TabView(selection: $model.settingsTab) {
             GeneralSettings(model: model)
-                .tabItem { Label("Geral", systemImage: "gearshape") }
+                .tabItem { Label("Geral", systemImage: "gearshape") }.tag("geral")
+            HomeSettings(model: model)
+                .tabItem { Label("Home", systemImage: "house") }.tag("home")
             HumbleAccountSettings(model: model)
-                .tabItem { Label("Contas", systemImage: "person.crop.circle") }
+                .tabItem { Label("Contas", systemImage: "person.crop.circle") }.tag("contas")
             MetadataSettings()
-                .tabItem { Label("Metadados", systemImage: "text.book.closed") }
+                .tabItem { Label("Metadados", systemImage: "text.book.closed") }.tag("metadados")
             DownloadSettingsTab(folder: model.booksFolder)
-                .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
+                .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }.tag("downloads")
             ReaderSettings()
-                .tabItem { Label("Leitor", systemImage: "book") }
+                .tabItem { Label("Leitor", systemImage: "book") }.tag("leitor")
             AutomationSettings()
-                .tabItem { Label("Automação", systemImage: "clock.arrow.2.circlepath") }
+                .tabItem { Label("Automação", systemImage: "clock.arrow.2.circlepath") }.tag("automacao")
             BackupSettings(model: model)
-                .tabItem { Label("Cópias", systemImage: "externaldrive.badge.timemachine") }
+                .tabItem { Label("Cópias", systemImage: "externaldrive.badge.timemachine") }.tag("copias")
         }
         .frame(width: 680, height: 620)
+    }
+}
+
+/// Ordem das capas da Home. Vale na hora: a Home atras dos Ajustes ja
+/// reordena enquanto voce escolhe.
+private struct HomeSettings: View {
+    @Bindable var model: LibraryModel
+
+    var body: some View {
+        Form {
+            Section("Home") {
+                Picker("Ordenar as capas por", selection: $model.homeSort) {
+                    Text("Título").tag(LibraryDatabase.ItemSort.title)
+                    Text("Autor").tag(LibraryDatabase.ItemSort.author)
+                    Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
+                    Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
+                    Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
+                    Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
+                    Text("Avaliação").tag(LibraryDatabase.ItemSort.rating)
+                }
+                Hint("Só a Home. A ordem da lista fica em Geral → Lista e busca.")
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 
@@ -104,6 +131,7 @@ private struct GeneralSettings: View {
                     Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
                     Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
                     Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
+                    Text("Avaliação").tag(LibraryDatabase.ItemSort.rating)
                 }
                 HStack {
                     Text("Proporção das colunas")

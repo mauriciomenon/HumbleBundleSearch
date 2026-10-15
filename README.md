@@ -10,7 +10,8 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **Home** (casinha na barra lateral e na barra de cima): as capas da
   biblioteca com as estrelas embaixo; clique na capa abre a leitura. Na
   janela cheia cabem 6 colunas e 4 linhas; − e + mudam o tamanho e ↺ volta
-  ao padrão
+  ao padrão. Ordem das capas em Ajustes → Home (botão direito na Home abre
+  direto lá; muda na hora)
 - **Estrelas** (1 a 5) na ficha do livro (embaixo, rente à capa) e na Home:
   clique grava, clique na mesma nota apaga. Vale para todas as cópias da
   mesma obra. Filtro "Avaliação" e ordem "Avaliação" (Exibição → Ordenar por)
