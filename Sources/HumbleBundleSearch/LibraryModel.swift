@@ -426,7 +426,7 @@ final class LibraryModel {
         case .stats: "Estatísticas"
         case .compare: "Comparar bundle"
         case .search: "Pesquisa"
-        case .extras: "Extras (não contam)"
+        case .extras: "Extras"
         case .purchase(let id):
             purchases.first { $0.id == id }?.title ?? "bundle"
         }

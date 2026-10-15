@@ -625,7 +625,7 @@ struct LibraryView: View {
                 .help("Abre a janela Baixar livros (⌘⇧D)")
                 // cupom, jogo, assinatura, previa, revista: aqui com download,
                 // fora de toda contagem (badge cinza, nao o do tema)
-                sideLabel("Extras (não contam)", "gift")
+                sideLabel("Extras", "gift")
                     .foregroundStyle(.secondary)
                     .help("Itens que vieram nas compras mas não são livros catalogáveis: cupons, jogos, assinaturas, prévias de lançamento e revistas. Ficam aqui para baixar e não entram em nenhuma contagem.")
                     .badge(model.stats?.totalExtras ?? 0)
