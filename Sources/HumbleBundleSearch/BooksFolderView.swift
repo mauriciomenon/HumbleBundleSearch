@@ -107,6 +107,24 @@ struct DownloadStatusSection: View {
                         .disabled(folder.settings.formats.isEmpty || missing == 0)
                     }
                 }
+                // status por loja (mesmos formatos/livros escolhidos)
+                if folder.storeSummaries.count > 1 || folder.settings.store != nil {
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
+                        ForEach(folder.storeSummaries, id: \.store) { r in
+                            GridRow {
+                                Text(r.store == "humble" ? "Humble Bundle" : r.store == "fanatical" ? "Fanatical" : r.store.capitalized)
+                                    .font(uiStyle(.callout, weight: .semibold))
+                                Text("\(r.have.formatted()) de \(r.files.formatted()) na pasta")
+                                    .font(uiStyle(.callout)).monospacedDigit()
+                                Text(r.files > r.have
+                                     ? "faltam \((r.files - r.have).formatted()) · \(bytes(r.bytesMissing))"
+                                     : "completo")
+                                    .font(uiStyle(.callout))
+                                    .foregroundStyle(r.files > r.have ? Palette.accent : .secondary)
+                            }
+                        }
+                    }
+                }
                 if !s.skipped.isEmpty {
                     DisclosureGroup("Ver o que ficou fora pelos filtros (\(s.skipped.count))") {
                         Text(s.skipped.joined(separator: "\n"))

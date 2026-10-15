@@ -57,6 +57,7 @@ let fanaticalOrderJSON = """
     // --download --store fanatical: todos os itens da loja
     #expect(try await lib.itemIds(store: "fanatical").count == 4)
     #expect(try await lib.itemIds(store: "humble").isEmpty)
+    #expect(try await lib.storeNames() == ["fanatical"])
     // download por loja
     #expect(try await lib.downloadPlan(formats: ["pdf"], store: "fanatical").count == 2)
     #expect(try await lib.downloadPlan(formats: ["pdf"], store: "humble").isEmpty)

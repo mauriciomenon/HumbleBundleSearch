@@ -675,7 +675,6 @@ struct LibraryView: View {
                             .font(rounded(.caption, weight: .bold))
                             .foregroundStyle(.secondary)
                             .textCase(.uppercase)
-                        Spacer()
                         Menu {
                             Picker("Agrupar e ordenar", selection: $model.purchaseSort) {
                                 Text("Por loja").tag(LibraryDatabase.PurchaseSort.store)
@@ -695,13 +694,14 @@ struct LibraryView: View {
                         .menuStyle(.borderlessButton).menuIndicator(.hidden)
                         .fixedSize()
                         .help("Agrupar e ordenar os bundles")
+                        Spacer(minLength: 0)
                     }
                 }
                 .padding(.top, 8)
             }
-            // sem o botao Ocultar/Mostrar do sistema: ele aparecia no hover
-            // na ponta direita do cabecalho e empurrava o botao de ordenar
-            .collapsible(false)
+            // .collapsible(false) tiraria o Ocultar/Mostrar do hover, mas
+            // causava reentrada na NSTableView da sidebar (smoke travou, 14/10):
+            // o botao de ordenar fica a esquerda, onde o Ocultar nao empurra
         }
         // max proporcional (infinito e ignorado pelo modifier — o
         // NSSplitView cai num teto interno e a largura congela)

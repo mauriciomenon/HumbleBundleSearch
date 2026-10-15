@@ -29,6 +29,8 @@ final class BooksFolderModel {
     }
 
     var summary: (files: Int, have: Int, bytesMissing: Int64, skipped: [String])?
+    /// Status do download por loja (com os mesmos formatos/livros escolhidos).
+    var storeSummaries: [(store: String, files: Int, have: Int, bytesMissing: Int64)] = []
     var progress: DownloadProgress?
     var report: DownloadReport?
     var error: String?
@@ -47,6 +49,15 @@ final class BooksFolderModel {
         guard let db else { return }
         do {
             summary = try await db.downloadSummary(settings)
+            // status por loja: mesmas opcoes (formatos, livros), uma loja por vez
+            var per: [(store: String, files: Int, have: Int, bytesMissing: Int64)] = []
+            for store in try await db.storeNames() {
+                var s = settings
+                s.store = store
+                let r = try await db.downloadSummary(s)
+                if r.files > 0 { per.append((store, r.files, r.have, r.bytesMissing)) }
+            }
+            storeSummaries = per
             publishers = try await db.organizePublishers(root: settings.root)
             lastBatch = try await db.lastOrganizeBatch()
         } catch {

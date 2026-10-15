@@ -225,6 +225,16 @@ extension LibraryDatabase {
         return out
     }
 
+    /// Lojas com alguma compra (para filtros e status por loja).
+    public func storeNames() throws -> [String] {
+        try db.read { d in
+            try String.fetchAll(d, sql: """
+                SELECT DISTINCT s.name FROM stores s JOIN purchases p ON p.store_id = s.id
+                ORDER BY s.name COLLATE NOCASE
+                """)
+        }
+    }
+
     /// Itens de uma loja ("fanatical", "humble"…): baixar so o que veio dela.
     public func itemIds(store: String) throws -> [Int64] {
         try db.read { d in
