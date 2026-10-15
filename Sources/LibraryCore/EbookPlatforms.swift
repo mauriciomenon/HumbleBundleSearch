@@ -11,6 +11,12 @@ public struct PlatformBook: Sendable, Equatable {
     public var authors: [String] = []
     public var publisher: String?
     public var isbn: String?
+    /// Todos os ISBNs do registro (Google: ISBN_13 e ISBN_10) → edition_isbns.
+    public var isbns: [String] = []
+    public var subtitle: String?
+    public var pages: Int?
+    /// URL da capa (Google Play: imageLinks.thumbnail).
+    public var cover: String?
     public var asin: String?
     public var description: String?
     public var language: String?
@@ -28,7 +34,12 @@ public struct PlatformBook: Sendable, Equatable {
 /// Formatos documentados (calibre, foruns); conferidos so com bancos
 /// sinteticos — nenhum dos apps estava instalado nesta maquina (15/10).
 public enum EbookPlatform: String, CaseIterable, Sendable {
-    case kobo, kindle, applebooks
+    /// googleplay nao tem app no Mac: vem da API (GooglePlayBooks) ou do
+    /// Takeout (GooglePlayTakeout), chave "googleplay:<volumeId>".
+    case kobo, kindle, applebooks, googleplay
+
+    /// As que leem o banco de um app local (menus e --import-<nome>).
+    public static let localApps: [EbookPlatform] = [.kobo, .kindle, .applebooks]
 
     /// Nome da loja (stores.name) = rawValue.
     public var store: String { rawValue }
@@ -38,6 +49,7 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
         case .kobo: "Kobo"
         case .kindle: "Kindle"
         case .applebooks: "Apple Books"
+        case .googleplay: "Google Play Livros"
         }
     }
 
@@ -69,6 +81,8 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
                     h("Library/Containers/com.amazon.Kindle/Data/Library/Application Support/Kindle/Cache/KindleSyncMetadataCache.xml")]
         case .applebooks:
             return [h("Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary")]
+        case .googleplay:
+            return []
         }
     }
 
@@ -115,6 +129,10 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
         case .applebooks:
             let root = filesRoot ?? FileManager.default.homeDirectoryForCurrentUser
             return try Self.withCopy(url) { try Self.readAppleBooks($0, filesRoot: root) }
+        case .googleplay:
+            // so metadados de uma pasta do Takeout ja extraida (o zip e os
+            // arquivos enviados passam por importGooglePlayTakeout)
+            return GooglePlayTakeout.scan(url).books
         }
     }
 
@@ -427,10 +445,15 @@ extension LibraryDatabase {
             }
             guard linked == nil, !b.notBook,
                   !b.authors.isEmpty || b.publisher != nil || b.isbn != nil || b.description != nil
+                    || !b.isbns.isEmpty
             else { continue }
             var d = EditionDraft()
             d.source = p.store
             d.title = b.title
+            d.subtitle = b.subtitle
+            d.pages = b.pages
+            d.cover = b.cover
+            d.isbns = b.isbns.map { (isbn: $0, kind: ISBNCandidate.Kind.unknown) }
             d.authors = b.authors
             d.publisher = b.publisher
             d.pubDate = b.pubDate

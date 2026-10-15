@@ -247,10 +247,7 @@ public enum GoogleBooks {
             d.sourceId = entry.id
             // zoom=1 ~128px (thumbnail); zoom=3 ~500px e sem edge=curl (artefato
             // de "página dobrada" que a Google injeta na imagem)
-            d.cover = (v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail)?
-                .replacingOccurrences(of: "http://", with: "https://")
-                .replacingOccurrences(of: "zoom=1", with: "zoom=3")
-                .replacingOccurrences(of: "&edge=curl", with: "")
+            d.cover = GooglePlayBooks.cover(v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail)
             for idf in v.industryIdentifiers ?? [] {
                 switch idf.type {
                 case "ISBN_13": d.isbn13 = idf.identifier

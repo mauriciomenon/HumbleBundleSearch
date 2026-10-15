@@ -86,10 +86,11 @@ struct HumbleAccountSettings: View {
                 Hint("Abre o login do próprio site da Fanatical numa janela do app, com armazenamento descartável. O app guarda só o token de sessão, no Keychain. Livros entram na biblioteca; jogos e bônus vão para Extras.")
             }
             Section("Kobo, Kindle e Apple Books") {
-                ForEach(EbookPlatform.allCases, id: \.self) { p in
+                ForEach(EbookPlatform.localApps, id: \.self) { p in
                     PlatformImportRow(model: model, platform: p)
                 }
                 Hint("Lê a biblioteca que o app de cada loja guarda neste Mac (ou num Kobo conectado), sem alterar nada nele. Livros com DRM entram na biblioteca sem arquivo para baixar; arquivos sem DRM já no Mac ficam ligados. Importar de novo só atualiza.")
+                GooglePlayRow(model: model)
             }
         }
         .formStyle(.grouped)
@@ -154,6 +155,79 @@ struct PlatformImportRow: View {
             status = "\(platform.displayName): sem permissão — dê Acesso Total ao Disco em Ajustes do Sistema → Privacidade e Segurança, ou escolha uma cópia do arquivo."
         }
     }
+}
+
+/// Google Play Livros: cliente OAuth do proprio usuario + Takeout.
+struct GooglePlayRow: View {
+    let model: LibraryModel
+    @State private var clientId = ""
+    @State private var secret = ""
+    @State private var connected = false
+    @State private var confirmDisconnect = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Google Play Livros").font(.headline)
+            Text(connected ? "Conta Google conectada." : "Conta Google não conectada.")
+                .font(.callout).foregroundStyle(.secondary)
+            TextField("Client ID", text: $clientId).textFieldStyle(.roundedBorder)
+            SecureField("Segredo do cliente", text: $secret).textFieldStyle(.roundedBorder)
+            HStack {
+                Button("Conectar conta Google…") {
+                    Task {
+                        await model.connectGooglePlay(clientId: clientId.trimmingCharacters(in: .whitespaces),
+                                                      clientSecret: secret.trimmingCharacters(in: .whitespaces))
+                        await refresh()
+                    }
+                }
+                .disabled(clientId.isEmpty || model.isBusy)
+                Button("Sincronizar") { Task { await model.syncGooglePlay() } }
+                    .disabled(!connected || model.isBusy)
+                Button("Abrir Google Cloud") { NSWorkspace.shared.open(GoogleOAuth.consoleURL) }
+                Spacer()
+                if connected {
+                    Button("Desconectar…", role: .destructive) { confirmDisconnect = true }
+                        .confirmationDialog("Desconectar a conta Google?", isPresented: $confirmDisconnect) {
+                            Button("Desconectar", role: .destructive) {
+                                Keychain.delete(account: GoogleOAuth.refreshTokenAccount)
+                                connected = false
+                            }
+                        } message: {
+                            Text("Os livros já importados continuam na biblioteca.")
+                        }
+                }
+            }
+            Button("Importar exportação do Takeout…") {
+                if let u = pickTakeout() { Task { await model.importGooglePlayTakeout(u) } }
+            }
+            .disabled(model.isBusy)
+            Hint("No Google Cloud: crie um projeto, ative a Books API, configure a tela de consentimento (público externo, adicione seu e-mail como usuário de teste) e crie um ID do cliente OAuth do tipo “App para computador”. Cole aqui o Client ID e o segredo. Conectar abre o navegador; o app guarda só o token no Keychain.")
+            Hint("Sem API: em takeout.google.com exporte “Play Livros” e escolha a pasta extraída ou o .zip. Livros com DRM entram só na lista; os arquivos que você enviou ao Play Livros ficam ligados.")
+        }
+        .task { await refresh() }
+    }
+
+    /// Keychain fora da thread principal (pedido de acesso congelaria a janela).
+    private func refresh() async {
+        let (id, sec, on) = await Task.detached(priority: .utility) {
+            (Keychain.get(account: GoogleOAuth.clientIdAccount) ?? "",
+             Keychain.get(account: GoogleOAuth.clientSecretAccount) ?? "",
+             Keychain.get(account: GoogleOAuth.refreshTokenAccount) != nil)
+        }.value
+        if clientId.isEmpty { clientId = id }
+        if secret.isEmpty { secret = sec }
+        connected = on
+    }
+}
+
+/// Pasta extraida ou .zip do Google Takeout.
+@MainActor func pickTakeout() -> URL? {
+    let panel = NSOpenPanel()
+    panel.message = "Escolha a pasta extraída do Google Takeout (Play Livros) ou o arquivo .zip"
+    panel.canChooseDirectories = true
+    panel.allowedContentTypes = [.zip, .folder]
+    panel.allowsMultipleSelection = false
+    return panel.runModal() == .OK ? panel.url : nil
 }
 
 /// Banco/cache da plataforma escolhido a mao (copia, outro Mac, Kobo montado).

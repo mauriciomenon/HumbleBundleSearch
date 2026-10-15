@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LibraryCore
 
@@ -693,6 +694,65 @@ final class LibraryModel {
                 alertTitle = "Falha ao importar do \(p.displayName)"
                 alertMessage = error.localizedDescription
                 Log.write("import", "\(p.store) falhou: \(error)")
+            }
+        }
+    }
+
+    /// Google Play Livros: conecta (OAuth no navegador) e ja sincroniza.
+    func connectGooglePlay(clientId: String, clientSecret: String) async {
+        let ok = await withBusy("sync") { () async -> Bool in
+            do {
+                // Keychain fora da main: pedido de acesso nao congela a janela
+                await Task.detached(priority: .userInitiated) {
+                    Keychain.set(clientId, account: GoogleOAuth.clientIdAccount)
+                    Keychain.set(clientSecret, account: GoogleOAuth.clientSecretAccount)
+                }.value
+                try await GoogleOAuth.connect(clientId: clientId, clientSecret: clientSecret) { url in
+                    Task { @MainActor in NSWorkspace.shared.open(url) }
+                }
+                return true
+            } catch {
+                alertTitle = "Falha ao conectar o Google Play Livros"
+                alertMessage = Redact.secrets(error.localizedDescription)
+                Log.write("googleplay", "conectar falhou: \(Redact.secrets(error.localizedDescription))")
+                return false
+            }
+        }
+        if ok { await syncGooglePlay() }
+    }
+
+    /// Le a biblioteca pela API com o refresh token guardado.
+    func syncGooglePlay() async {
+        guard let db else { return }
+        await withBusy("sync") {
+            do {
+                let r = try await GooglePlayBooks.sync(into: db)
+                alertTitle = "Google Play Livros"
+                alertMessage = "\(r.books) livros sincronizados (com DRM: sem arquivo para baixar)."
+                await load()
+            } catch {
+                alertTitle = "Falha ao sincronizar o Google Play Livros"
+                alertMessage = Redact.secrets(error.localizedDescription)
+                Log.write("googleplay", "sync falhou: \(Redact.secrets(error.localizedDescription))")
+            }
+        }
+    }
+
+    /// Pasta ou .zip do Google Takeout ("Play Livros").
+    func importGooglePlayTakeout(_ url: URL) async {
+        guard let db else { return }
+        let skip = [booksFolder.settings.root]
+        await withBusy("import") {
+            do {
+                let r = try await db.importGooglePlayTakeout(url, skipping: skip)
+                alertTitle = "Google Play Livros (Takeout)"
+                alertMessage = "\(r.platform.books) livros da lista, \(r.folder.files) arquivos enviados por você "
+                    + "(\(r.folder.newBooks) livros novos). Arquivos lidos: \(r.recognized.count); ignorados: \(r.ignored.count) — detalhes no registro de atividade."
+                await load()
+            } catch {
+                alertTitle = "Falha ao importar o Takeout"
+                alertMessage = error.localizedDescription
+                Log.write("googleplay", "takeout falhou: \(error)")
             }
         }
     }

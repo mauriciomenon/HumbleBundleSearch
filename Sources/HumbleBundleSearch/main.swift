@@ -221,6 +221,9 @@ struct HumbleBundleSearchApp: App {
               --import-kobo [arq] importa a biblioteca do Kobo (Desktop, aparelho ou .sqlite)
               --import-kindle [arq]      idem Kindle (BookData.sqlite ou KindleSyncMetadataCache.xml)
               --import-applebooks [arq]  idem Apple Books (BKLibrary-1-*.sqlite)
+              --import-googleplay-takeout <pasta|zip>
+                                  importa a exportação "Play Livros" do Google Takeout
+              --sync-googleplay   sincroniza o Google Play Livros (conta conectada em Ajustes)
               --import-folder <pasta> --store <loja>
                                   importa livros soltos (PDF/EPUB/MOBI/AZW3/CBZ) comprados fora
               --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
@@ -249,7 +252,7 @@ struct HumbleBundleSearchApp: App {
         }
         // --import-kobo [arquivo] / --import-kindle / --import-applebooks:
         // sem arquivo, o caminho conhecido do app da plataforma
-        for p in EbookPlatform.allCases {
+        for p in EbookPlatform.localApps {
             guard let i = CommandLine.arguments.firstIndex(of: "--import-\(p.rawValue)") else { continue }
             let next = CommandLine.arguments.indices.contains(i + 1) ? CommandLine.arguments[i + 1] : nil
             let url = next.flatMap { $0.hasPrefix("--") ? nil : URL(fileURLWithPath: $0) }
@@ -260,6 +263,33 @@ struct HumbleBundleSearchApp: App {
                 } catch {
                     // mensagem legivel (permissao de disco) em vez do dump do erro
                     print("import-\(p.rawValue): \(error.localizedDescription)")
+                    box.code = 1
+                }
+            }
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--import-googleplay-takeout"),
+           CommandLine.arguments.indices.contains(i + 1) {
+            let path = CommandLine.arguments[i + 1]
+            runCLI("import-googleplay-takeout") { db, box in
+                do {
+                    let s = try await db.pref("books.download", as: DownloadSettings.self) ?? DownloadSettings()
+                    let r = try await db.importGooglePlayTakeout(URL(fileURLWithPath: path), skipping: [s.root])
+                    print("import-googleplay-takeout: \(r.platform.books) livros da lista, \(r.folder.files) arquivos enviados")
+                    print("  reconhecidos: \(r.recognized.joined(separator: ", "))")
+                    print("  ignorados: \(r.ignored.joined(separator: ", "))")
+                } catch {
+                    print("import-googleplay-takeout: \(error.localizedDescription)")
+                    box.code = 1
+                }
+            }
+        }
+        if CommandLine.arguments.contains("--sync-googleplay") {
+            runCLI("sync-googleplay") { db, box in
+                do {
+                    let r = try await GooglePlayBooks.sync(into: db)
+                    print("sync-googleplay: \(r.books) livros")
+                } catch {
+                    print("sync-googleplay: \(Redact.secrets(error.localizedDescription))")
                     box.code = 1
                 }
             }

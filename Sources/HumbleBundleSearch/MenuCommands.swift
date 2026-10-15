@@ -51,14 +51,18 @@ struct AppCommands: Commands {
             Button("Importar…") { model.uiCommand = .importFile }
                 .keyboardShortcut("i", modifiers: .command)
             Menu("Importar biblioteca de") {
-                ForEach(EbookPlatform.allCases, id: \.self) { p in
+                ForEach(EbookPlatform.localApps, id: \.self) { p in
                     Button(p.displayName) { Task { await model.importPlatform(p) } }
                 }
+                Button("Google Play Livros (sincronizar conta)") { Task { await model.syncGooglePlay() } }
                 Divider()
-                ForEach(EbookPlatform.allCases, id: \.self) { p in
+                ForEach(EbookPlatform.localApps, id: \.self) { p in
                     Button("\(p.displayName): escolher arquivo…") {
                         if let u = pickPlatformFile(p) { Task { await model.importPlatform(p, from: u) } }
                     }
+                }
+                Button("Google Play Livros: exportação do Takeout…") {
+                    if let u = pickTakeout() { Task { await model.importGooglePlayTakeout(u) } }
                 }
             }
             Button("Importar pasta de livros…") { model.uiCommand = .importFolder }

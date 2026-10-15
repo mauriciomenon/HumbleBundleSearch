@@ -1142,6 +1142,7 @@ func storeDisplayName(_ store: String) -> String {
     case "humble": "Humble Bundle"
     case "fanatical": "Fanatical"
     case "applebooks": "Apple Books"
+    case "googleplay": "Google Play Livros"
     case "casa do codigo": "Casa do Código"
     case "o'reilly": "O'Reilly" // capitalized dava "O'reilly"
     default: store.capitalized

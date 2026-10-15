@@ -20,6 +20,13 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   arquivo escolhido. Livros com DRM entram só na lista; os sem DRM ficam
   ligados ao arquivo. Reimportar não duplica. O Apple Books pode pedir
   Acesso Total ao Disco
+- **Google Play Livros** (Ajustes → Contas): pela API oficial, com um
+  cliente OAuth seu ("App para computador" no Google Cloud, Books API
+  ativada) — "Conectar conta Google…" abre o navegador e o app guarda só o
+  token no Keychain; ou pela exportação "Play Livros" do Google Takeout
+  (pasta ou .zip). Livros com DRM entram só na lista; os PDF/EPUB que você
+  enviou ao Play Livros e vierem no Takeout ficam ligados ao arquivo. CLI:
+  `--sync-googleplay` e `--import-googleplay-takeout <pasta|zip>`
 - **Pasta de livros** (Arquivo → Importar pasta de livros…): livros sem DRM
   comprados fora (Casa do Código, Packt, O'Reilly, Manning…) entram na loja
   escolhida; cada livro é identificado pelo ISBN de dentro do arquivo, os
