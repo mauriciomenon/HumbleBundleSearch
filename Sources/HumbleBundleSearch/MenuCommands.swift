@@ -50,6 +50,17 @@ struct AppCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Importar…") { model.uiCommand = .importFile }
                 .keyboardShortcut("i", modifiers: .command)
+            Menu("Importar biblioteca de") {
+                ForEach(EbookPlatform.allCases, id: \.self) { p in
+                    Button(p.displayName) { Task { await model.importPlatform(p) } }
+                }
+                Divider()
+                ForEach(EbookPlatform.allCases, id: \.self) { p in
+                    Button("\(p.displayName): escolher arquivo…") {
+                        if let u = pickPlatformFile(p) { Task { await model.importPlatform(p, from: u) } }
+                    }
+                }
+            }
             Button("Exportar CSV…") { model.uiCommand = .exportCSV }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             Divider()

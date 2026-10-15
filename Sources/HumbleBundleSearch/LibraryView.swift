@@ -1130,6 +1130,7 @@ func storeDisplayName(_ store: String) -> String {
     switch store.lowercased() {
     case "humble": "Humble Bundle"
     case "fanatical": "Fanatical"
+    case "applebooks": "Apple Books"
     default: store.capitalized
     }
 }

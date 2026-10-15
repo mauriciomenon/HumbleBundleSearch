@@ -85,6 +85,12 @@ struct HumbleAccountSettings: View {
                 }
                 Hint("Abre o login do próprio site da Fanatical numa janela do app, com armazenamento descartável. O app guarda só o token de sessão, no Keychain. Livros entram na biblioteca; jogos e bônus vão para Extras.")
             }
+            Section("Kobo, Kindle e Apple Books") {
+                ForEach(EbookPlatform.allCases, id: \.self) { p in
+                    PlatformImportRow(model: model, platform: p)
+                }
+                Hint("Lê a biblioteca que o app de cada loja guarda neste Mac (ou num Kobo conectado), sem alterar nada nele. Livros com DRM entram na biblioteca sem arquivo para baixar; arquivos sem DRM já no Mac ficam ligados. Importar de novo só atualiza.")
+            }
         }
         .formStyle(.grouped)
         .task { await refresh() }
@@ -110,6 +116,54 @@ struct HumbleAccountSettings: View {
         state = .checking
         state = await HumbleSession.isLoggedIn(s) ? .connected : .expired
     }
+}
+
+/// Uma plataforma: o que achou no caminho conhecido e os botoes de importar.
+struct PlatformImportRow: View {
+    let model: LibraryModel
+    let platform: EbookPlatform
+    @State private var status = "Procurando…"
+    @State private var found = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(status).font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Button("Importar biblioteca do \(platform.displayName)") {
+                    Task { await model.importPlatform(platform) }
+                }
+                .disabled(!found || model.isBusy)
+                Button("Escolher arquivo…") {
+                    if let u = pickPlatformFile(platform) { Task { await model.importPlatform(platform, from: u) } }
+                }
+                .disabled(model.isBusy)
+            }
+        }
+        .task { refresh() }
+    }
+
+    private func refresh() {
+        do {
+            if let u = try platform.defaultFile() {
+                found = true
+                status = "\(platform.displayName): encontrado em \(u.path)"
+            } else {
+                status = "\(platform.displayName): app não encontrado neste Mac."
+            }
+        } catch {
+            status = "\(platform.displayName): sem permissão — dê Acesso Total ao Disco em Ajustes do Sistema → Privacidade e Segurança, ou escolha uma cópia do arquivo."
+        }
+    }
+}
+
+/// Banco/cache da plataforma escolhido a mao (copia, outro Mac, Kobo montado).
+@MainActor func pickPlatformFile(_ p: EbookPlatform) -> URL? {
+    let panel = NSOpenPanel()
+    panel.message = "Escolha a biblioteca do \(p.displayName) (.sqlite\(p == .kindle ? " ou .xml" : ""))"
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.showsHiddenFiles = true // .kobo no aparelho e oculta
+    return panel.runModal() == .OK ? panel.url : nil
 }
 
 /// Metadados: chave do Google em 3 passos com teste real.

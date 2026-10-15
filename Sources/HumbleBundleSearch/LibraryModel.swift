@@ -674,6 +674,26 @@ final class LibraryModel {
         }
     }
 
+    /// Biblioteca do Kobo/Kindle/Apple Books lida do app local (ou de um
+    /// arquivo escolhido). Leitura fora da main: copia e le o banco.
+    func importPlatform(_ p: EbookPlatform, from url: URL? = nil) async {
+        guard let db else { return }
+        await withBusy("import") {
+            do {
+                let books = try await Task.detached { try p.read(url) }.value
+                let r = try await db.importPlatform(p, books)
+                alertTitle = p.displayName
+                alertMessage = "\(r.books) livros importados"
+                    + (r.files > 0 ? ", \(r.files) com arquivo sem DRM no Mac." : ".")
+                await load()
+            } catch {
+                alertTitle = "Falha ao importar do \(p.displayName)"
+                alertMessage = error.localizedDescription
+                Log.write("import", "\(p.store) falhou: \(error)")
+            }
+        }
+    }
+
     /// Pedidos da Fanatical (token da janela de login em Ajustes → Contas).
     func syncFanatical() async {
         guard let db else { return }

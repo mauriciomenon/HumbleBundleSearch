@@ -218,6 +218,9 @@ struct HumbleBundleSearchApp: App {
             print("""
             HumbleBundleSearch — biblioteca local de ebooks
               --import <arquivo>  importa humble-export.json ou CSV de outra loja
+              --import-kobo [arq] importa a biblioteca do Kobo (Desktop, aparelho ou .sqlite)
+              --import-kindle [arq]      idem Kindle (BookData.sqlite ou KindleSyncMetadataCache.xml)
+              --import-applebooks [arq]  idem Apple Books (BKLibrary-1-*.sqlite)
               --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
               --repair            devolve pra fila itens com metadados de outro livro
@@ -240,6 +243,23 @@ struct HumbleBundleSearchApp: App {
                     ? try await db.importCSV(data, source: path)
                     : try await db.importHumbleExport(data)
                 print("import: \(r.ordersSeen) orders, \(r.itemsUpserted) items, \(r.downloadsUpserted) downloads")
+            }
+        }
+        // --import-kobo [arquivo] / --import-kindle / --import-applebooks:
+        // sem arquivo, o caminho conhecido do app da plataforma
+        for p in EbookPlatform.allCases {
+            guard let i = CommandLine.arguments.firstIndex(of: "--import-\(p.rawValue)") else { continue }
+            let next = CommandLine.arguments.indices.contains(i + 1) ? CommandLine.arguments[i + 1] : nil
+            let url = next.flatMap { $0.hasPrefix("--") ? nil : URL(fileURLWithPath: $0) }
+            runCLI("import") { db, box in
+                do {
+                    let r = try await db.importPlatform(p, try p.read(url))
+                    print("import-\(p.rawValue): \(r.books) livros, \(r.files) arquivos sem DRM")
+                } catch {
+                    // mensagem legivel (permissao de disco) em vez do dump do erro
+                    print("import-\(p.rawValue): \(error.localizedDescription)")
+                    box.code = 1
+                }
             }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--probe-reader"),
