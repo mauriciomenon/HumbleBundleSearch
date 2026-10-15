@@ -175,67 +175,84 @@ public enum BookCoverExtractor {
         // so as paginas dos registros lidos sao carregadas do disco
         guard let raw = try? Data(contentsOf: URL(filePath: path),
                                   options: .alwaysMapped),
-              raw.count > 78 else { return nil }
-        func u16(_ d: Data, _ o: Int) -> Int {
-            Int(d[o]) << 8 | Int(d[o + 1])
+              let m = MobiFile(raw) else { return nil }
+        // CoverOffset e relativo ao primeiro registro de imagem
+        if let v = m.exth.first(where: { $0.tag == 201 && $0.value.count >= 4 })?.value,
+           let img = m.rec(m.firstImage + MobiFile.u32(v, v.startIndex)), isImage(img) {
+            return img
         }
-        func u32(_ d: Data, _ o: Int) -> Int {
-            Int(d[o]) << 24 | Int(d[o + 1]) << 16
-                | Int(d[o + 2]) << 8 | Int(d[o + 3])
+        // sem EXTH: varre do fim — a capa costuma ser a ultima imagem
+        for i in stride(from: m.offs.count - 1, through: max(m.firstImage, 1), by: -1) {
+            if let d = m.rec(i), isImage(d) { return d }
         }
-        let nRec = u16(raw, 76)
-        guard nRec > 0, 78 + nRec * 8 <= raw.count else { return nil }
-        var offs: [Int] = []
-        for i in 0 ..< nRec { offs.append(u32(raw, 78 + i * 8)) }
+        return nil
+    }
+
+    /// PalmDB/MOBI: registros e EXTH do record 0 (capa, titulo, ISBN...).
+    struct MobiFile {
+        let raw: Data, offs: [Int], r0: Data, firstImage: Int, utf8: Bool
+        var exth: [(tag: Int, value: Data)] = []
+
+        static func u16(_ d: Data, _ o: Int) -> Int { Int(d[o]) << 8 | Int(d[o + 1]) }
+        static func u32(_ d: Data, _ o: Int) -> Int {
+            Int(d[o]) << 24 | Int(d[o + 1]) << 16 | Int(d[o + 2]) << 8 | Int(d[o + 3])
+        }
+
+        init?(_ raw: Data) {
+            // offsets relativos: Data vinda de subdata/slice nao comeca em 0
+            let raw = raw.startIndex == 0 ? raw : Data(raw)
+            guard raw.count > 78 else { return nil }
+            let nRec = Self.u16(raw, 76)
+            guard nRec > 0, 78 + nRec * 8 <= raw.count else { return nil }
+            self.raw = raw
+            offs = (0 ..< nRec).map { Self.u32(raw, 78 + $0 * 8) }
+            let end0 = nRec > 1 ? offs[1] : raw.count
+            guard offs[0] < end0, end0 <= raw.count else { return nil }
+            let r0 = raw.subdata(in: offs[0] ..< end0)
+            guard r0.count > 132, r0[16 ..< 20].elementsEqual("MOBI".utf8) else { return nil }
+            self.r0 = r0
+            firstImage = Self.u32(r0, 108)
+            utf8 = Self.u32(r0, 28) == 65001
+            // EXTH vem logo apos o header MOBI (alinhado a 4 bytes).
+            // mlen conta desde o magic "MOBI" na maioria dos arquivos;
+            // alguns geradores excluem os 4 bytes — testa as duas bases.
+            guard Self.u32(r0, 128) & 0x40 != 0 else { return }
+            let mlen = Self.u32(r0, 20)
+            guard var ex = [16 + ((mlen + 3) & ~3), 16 + 4 + ((mlen + 3) & ~3)].first(where: {
+                $0 + 12 <= r0.count && r0[$0 ..< $0 + 4].elementsEqual("EXTH".utf8)
+            }) else { return }
+            let nTags = Self.u32(r0, ex + 8)
+            ex += 12
+            for _ in 0 ..< nTags {
+                // len>=8 garante progresso (len==0 travava) e
+                // ex+len<=count evita leitura fora do record
+                guard ex + 8 <= r0.count else { break }
+                let tag = Self.u32(r0, ex), len = Self.u32(r0, ex + 4)
+                guard len >= 8, ex + len <= r0.count else { break }
+                exth.append((tag, r0.subdata(in: ex + 8 ..< ex + len)))
+                ex += len
+            }
+        }
+
         func rec(_ i: Int) -> Data? {
             guard i >= 0, i < offs.count else { return nil }
             let end = i + 1 < offs.count ? offs[i + 1] : raw.count
             guard offs[i] < end, end <= raw.count else { return nil }
             return raw.subdata(in: offs[i] ..< end)
         }
-        guard let r0 = rec(0), r0.count > 132,
-              r0[16 ..< 20].elementsEqual("MOBI".utf8) else { return nil }
-        let firstImg = u32(r0, 108)
-        // EXTH vem logo apos o header MOBI (alinhado a 4 bytes).
-        // mlen conta desde o magic "MOBI" na maioria dos arquivos;
-        // alguns geradores excluem os 4 bytes — testa as duas bases.
-        var coverIdx: Int?
-        if u32(r0, 128) & 0x40 != 0 {
-            let mlen = u32(r0, 20)
-            var ex = -1
-            for base in [16 + ((mlen + 3) & ~3),
-                         16 + 4 + ((mlen + 3) & ~3)] {
-                if base + 12 <= r0.count,
-                   r0[base ..< base + 4].elementsEqual("EXTH".utf8) {
-                    ex = base
-                    break
-                }
-            }
-            if ex >= 0 {
-                let nTags = u32(r0, ex + 8)
-                ex += 12
-                for _ in 0 ..< nTags {
-                    // len>=8 garante progresso (len==0 travava) e
-                    // ex+len<=count evita leitura fora do record
-                    guard ex + 8 <= r0.count else { break }
-                    let tag = u32(r0, ex), len = u32(r0, ex + 4)
-                    guard len >= 8, ex + len <= r0.count else { break }
-                    if tag == 201, len >= 12, ex + 12 <= r0.count {
-                        coverIdx = u32(r0, ex + 8)
-                    }
-                    ex += len
-                }
-            }
+
+        func text(_ d: Data) -> String? {
+            String(data: d, encoding: utf8 ? .utf8 : .windowsCP1252) ?? String(data: d, encoding: .utf8)
         }
-        // CoverOffset e relativo ao primeiro registro de imagem
-        if let co = coverIdx, let img = rec(firstImg + co), isImage(img) {
-            return img
+        /// Valores texto de um tipo EXTH (100 autor, 101 editora, 104 ISBN,
+        /// 113 ASIN, 503 titulo...).
+        func strings(_ tag: Int) -> [String] { exth.filter { $0.tag == tag }.compactMap { text($0.value) } }
+        /// Titulo do header MOBI (offset/tamanho em 84/88 do record 0).
+        var fullName: String? {
+            let o = Self.u32(r0, 84), n = Self.u32(r0, 88)
+            guard n > 0, o + n <= r0.count else { return nil }
+            return text(r0.subdata(in: o ..< o + n))
         }
-        // sem EXTH: varre do fim — a capa costuma ser a ultima imagem
-        for i in stride(from: nRec - 1, through: max(firstImg, 1), by: -1) {
-            if let d = rec(i), isImage(d) { return d }
-        }
-        return nil
     }
 
     // MARK: - PDF

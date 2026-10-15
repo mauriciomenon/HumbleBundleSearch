@@ -17,19 +17,49 @@ public struct LocalBookMeta: Sendable, Equatable {
     public var description: String?
     /// ISBN-13 validos achados (convertidos de ISBN-10 quando preciso).
     public var isbns: [String] = []
-    /// Um ISBN so quando ha exatamente um: livro que lista impresso + ebook
-    /// + outra edicao nao diz qual e "o" dele.
-    public var isbn: String? { Set(isbns).count == 1 ? isbns.first : nil }
+    /// Escolha entre os candidatos do arquivo (ebook do formato > impresso).
+    public var isbnChoice: ISBNChoice?
+    public var asin: String?
+    /// Escolhido com rotulo; sem escolha, so quando ha exatamente um:
+    /// livro que lista impresso + ebook sem rotulo nao diz qual e "o" dele.
+    /// Numero solto (confianca baixa) nao conta.
+    public var isbn: String? {
+        if let c = isbnChoice { return c.confidence > .low ? c.isbn13 : nil }
+        return Set(isbns).count == 1 ? isbns.first : nil
+    }
 }
 
 public enum LocalMetadata {
-    public static func read(path: String, format: String) -> LocalBookMeta? {
+    /// `filenameFallback`: sem metadado embutido, tenta o nome do arquivo
+    /// (ultimo recurso — nome renomeado pelo organizador so ecoa o banco).
+    public static func read(path: String, format: String, filenameFallback: Bool = true) -> LocalBookMeta? {
         guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let m: LocalBookMeta?
         switch format.lowercased() {
-        case "epub": return epub(path)
-        case "pdf": return pdf(path)
+        case "epub": m = epub(path)
+        case "pdf": m = pdf(path)
+        case "mobi", "azw", "azw3", "prc": m = mobi(path)
         default: return nil
         }
+        return filenameFallback ? withFilename(m, path) : m
+    }
+
+    /// Completa so o que o arquivo nao trouxe.
+    static func withFilename(_ m: LocalBookMeta?, _ path: String) -> LocalBookMeta? {
+        let f = fromFilename(path)
+        guard f.title != nil || !f.isbns.isEmpty else { return m }
+        var out = m ?? LocalBookMeta()
+        if out.title == nil && out.authors.isEmpty {
+            out.title = f.title
+            out.authors = f.authors
+        }
+        out.publisher = out.publisher ?? f.publisher
+        out.date = out.date ?? f.date
+        if out.isbnChoice?.verdict != .chosen && out.isbns.isEmpty && !f.isbns.isEmpty {
+            out.isbns = f.isbns
+            out.isbnChoice = f.isbnChoice
+        }
+        return out
     }
 
     static func epub(_ path: String) -> LocalBookMeta? {
@@ -61,6 +91,11 @@ public enum LocalMetadata {
         m.language = p.language.map(clean)
         m.description = p.synopsis.map(stripHTML).flatMap { $0.count >= 40 ? $0 : nil }
         m.isbns = p.identifiers.compactMap(isbn13)
+        // so identificador que e numero (uuid/calibre:123 viravam "invalido")
+        let cands = p.identifiers.filter {
+            $0.range(of: #"^(urn:isbn:|isbn:?)?\s*[0-9Xx\- ]+$"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }.flatMap { candidates(inText: $0, assumeLabeled: true) }
+        if !cands.isEmpty { m.isbnChoice = chooseISBN(cands, format: "epub") }
         if let t = m.title, isPlaceholder(t) { m.title = nil }
         return m
     }
@@ -68,31 +103,107 @@ public enum LocalMetadata {
     #if canImport(PDFKit)
     static func pdf(_ path: String) -> LocalBookMeta? {
         guard let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { return nil }
-        // a pagina de creditos fica nas primeiras; alguns poem no fim
-        var text = ""
         let n = doc.pageCount
-        // PDF curto (< 12 paginas): o intervalo do fim ficava invertido e
-        // derrubava o processo — conjunto de indices validos, sem repetir
-        let pages = Set(0..<min(n, 12)).union(Set(max(0, n - 3)..<max(0, n))).sorted()
-        for i in pages { text += (doc.page(at: i)?.string ?? "") + "\n" }
+        func text(_ pages: Range<Int>) -> String {
+            pages.map { doc.page(at: $0)?.string ?? "" }.joined(separator: "\n")
+        }
+        // Subject/Keywords as vezes trazem o ISBN do ebook
+        let attrs = doc.documentAttributes ?? [:]
+        let meta = [PDFDocumentAttribute.subjectAttribute, .keywordsAttribute].compactMap { k -> String? in
+            (attrs[k] as? String) ?? (attrs[k] as? [String])?.joined(separator: " ")
+        }.joined(separator: "\n")
+        var cands = candidates(inText: meta, assumeLabeled: true).map { c -> ISBNCandidate in
+            var c = c; c.position = -1; return c
+        }
+        // a pagina de creditos fica nas primeiras; alguns poem no fim. O fim
+        // so se o comeco nao tem ISBN valido: la ficam os "outros livros da
+        // editora" (Packt), que virariam conflito. Intervalo do fim sem
+        // sobrepor (PDF curto derrubava o processo com intervalo invertido)
+        let front = min(n, 12)
+        cands += candidates(inText: text(0..<front))
+        if !cands.contains(where: \.valid) { cands += candidates(inText: text(max(front, n - 3)..<n)) }
+        guard !cands.isEmpty else { return nil }
         var m = LocalBookMeta()
-        m.isbns = isbns(inText: text)
-        return m.isbns.isEmpty ? nil : m
+        m.isbns = cands.filter { $0.valid && $0.labeled }.map(\.isbn13).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        m.isbnChoice = chooseISBN(cands, format: "pdf")
+        return m
     }
     #else
     static func pdf(_ path: String) -> LocalBookMeta? { nil }
     #endif
 
+    static func mobi(_ path: String) -> LocalBookMeta? {
+        guard let raw = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped) else { return nil }
+        return parseMOBI(raw)
+    }
+
+    /// EXTH do MOBI/AZW3 (mesmo parser da capa): 503 titulo, 100 autor,
+    /// 101 editora, 106 data, 104 ISBN, 113 ASIN.
+    public static func parseMOBI(_ raw: Data) -> LocalBookMeta? {
+        guard let f = BookCoverExtractor.MobiFile(raw) else { return nil }
+        var m = LocalBookMeta()
+        m.title = (f.strings(503).first ?? f.fullName).map { cleanTitle(clean($0)) }
+        if let t = m.title, t.isEmpty || isPlaceholder(t) { m.title = nil }
+        var seen = Set<String>()
+        m.authors = f.strings(100).flatMap { splitAuthors(clean($0)) }
+            .filter { !isPlaceholder($0) && seen.insert($0.lowercased()).inserted }
+        m.publisher = f.strings(101).first.map(clean).flatMap { $0.isEmpty ? nil : $0 }
+        m.date = f.strings(106).first.map(clean).flatMap { $0.count >= 4 ? $0 : nil }
+        m.asin = f.strings(113).first.map(clean)
+        let cands = f.strings(104).flatMap { candidates(inText: $0, assumeLabeled: true) }
+        m.isbns = cands.filter(\.valid).map(\.isbn13)
+        if !cands.isEmpty { m.isbnChoice = chooseISBN(cands, format: "mobi") }
+        return m == LocalBookMeta() ? nil : m
+    }
+
+    /// Ultimo recurso: "Autor - Titulo (Editora, 2021).pdf", "Titulo_ Subtitulo.epub",
+    /// ISBN no nome. Slug sem espaco ("linuxcommandline_2e") nao vira titulo.
+    public static func fromFilename(_ path: String) -> LocalBookMeta {
+        var base = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        var m = LocalBookMeta()
+        let cands = candidates(inText: base, assumeLabeled: true).filter(\.valid)
+        if !cands.isEmpty {
+            m.isbns = cands.map(\.isbn13)
+            m.isbnChoice = chooseISBN(cands, format: (path as NSString).pathExtension)
+            base = base.replacingOccurrences(of: #"(?:ISBN[-: ]*)?\d[\dXx\- ]{8,16}[\dXx]"#, with: "",
+                                             options: [.regularExpression, .caseInsensitive])
+        }
+        base = base.replacingOccurrences(of: #"\bISBN[-: ]*"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
+        // "(Editora, 2021)" / "(2021)" no fim; parentese sem ano e lixo ("(Z-Library)")
+        if let r = base.range(of: #"\s*\(([^()]*)\)\s*$"#, options: .regularExpression) {
+            let inner = base[r].trimmingCharacters(in: CharacterSet(charactersIn: "() "))
+            if let y = inner.range(of: #"(19|20)\d\d$"#, options: .regularExpression) {
+                m.date = String(inner[y])
+                let pub = clean(inner[..<y.lowerBound].trimmingCharacters(in: CharacterSet(charactersIn: ", ")))
+                m.publisher = pub.isEmpty ? nil : pub
+            }
+            base.removeSubrange(r)
+        }
+        guard base.contains(" ") else { return m }
+        let t = clean(base.replacingOccurrences(of: "_ ", with: ": ").replacingOccurrences(of: "_", with: " "))
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -:"))
+        // ponytail: "A - B" = autor - titulo (convencao calibre) so quando A
+        // parece nome (sem digito/":", ate 4 palavras); o padrao do
+        // organizador e titulo - autor, por isso o enrich nao usa o nome
+        let parts = t.components(separatedBy: " - ")
+        if parts.count >= 2, parts[0].range(of: #"[\d:]"#, options: .regularExpression) == nil,
+           parts[0].split(separator: " ").count <= 4 {
+            m.authors = splitAuthors(parts[0])
+            m.title = cleanTitle(parts.dropFirst().joined(separator: " - "))
+        } else if !t.isEmpty {
+            m.title = cleanTitle(t)
+        }
+        return m
+    }
+
     /// "ISBN: 978-1-492-08689-5", "ISBN-13 9781492086895", "ISBN 1-4920-8689-X"
     /// — so com o rotulo ISBN perto (numero solto pode ser outra coisa) e
     /// checksum valido; ISBN-10 vira 13.
     public static func isbns(inText text: String) -> [String] {
-        let re = try! NSRegularExpression(
-            pattern: #"ISBN(?:-1[03])?[:\s]*((?:97[89][\s\-]?)?(?:\d[\s\-]?){9}[\dXx])"#)
-        let ns = text as NSString
         var out: [String] = []
-        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            if let i = isbn13(ns.substring(with: m.range(at: 1))), !out.contains(i) { out.append(i) }
+        for c in candidates(inText: text) where c.valid && c.labeled && !out.contains(c.isbn13) {
+            out.append(c.isbn13)
         }
         return out
     }
@@ -210,15 +321,19 @@ extension LibraryDatabase {
                 SELECT e.id AS eid, e.work_id AS wid, dl.local_path AS path, lower(dl.format) AS fmt
                 FROM editions e JOIN items i ON i.edition_id = e.id
                 JOIN downloads dl ON dl.item_id = i.id
-                WHERE dl.local_path IS NOT NULL AND lower(dl.format) IN ('epub','pdf') \(filter)
-                ORDER BY e.id, CASE lower(dl.format) WHEN 'epub' THEN 0 ELSE 1 END
+                WHERE dl.local_path IS NOT NULL
+                  AND lower(dl.format) IN ('epub','pdf','mobi','azw','azw3','prc') \(filter)
+                ORDER BY e.id, CASE lower(dl.format) WHEN 'epub' THEN 0 WHEN 'pdf' THEN 2 ELSE 1 END
                 """).map { ($0["eid"], $0["wid"], $0["path"], $0["fmt"]) }
         }
         var done = Set<Int64>(), changed = 0, isbns = 0, covers = 0
         for (eid, wid, path, fmt) in rows where !done.contains(eid) {
             if Task.isCancelled { break }
-            // EPUB primeiro (ORDER BY); sem metadado util, tenta o PDF
-            guard let m = autoreleasepool(invoking: { LocalMetadata.read(path: path, format: fmt) }) else { continue }
+            // EPUB primeiro (ORDER BY), depois MOBI (EXTH), PDF por ultimo.
+            // Nome do arquivo nao vota: renomeado pelo organizador so ecoa o banco
+            guard let m = autoreleasepool(invoking: {
+                LocalMetadata.read(path: path, format: fmt, filenameFallback: false)
+            }) else { continue }
             done.insert(eid)
             let filled = try await db.write { d -> Bool in
                 let put = { (f: Refinement.Field, id: Int64, v: String?) in
