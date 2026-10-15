@@ -204,9 +204,14 @@ final class LibraryModel {
     var purchaseSort: LibraryDatabase.PurchaseSort = .recent {
         didSet { PrefStore.shared.set("purchaseSort", purchaseSort.rawValue) }
     }
+    /// Ordem invertida (mais antigo primeiro / Z→A).
+    var purchaseReversed = false {
+        didSet { PrefStore.shared.set("purchaseReversed", purchaseReversed) }
+    }
     var pendingOnly = false
     /// ordem com que `purchases` foi lida (recarrega so se mudar)
-    private var purchasesSortedBy: LibraryDatabase.PurchaseSort?
+    private var purchasesSortedBy: String?
+    private var purchaseOrderKey: String { "\(purchaseSort.rawValue)|\(purchaseReversed)" }
     var dupOnly = false
     var selection: SidebarSel = .all
     var uiCommand: UICommand?
@@ -232,7 +237,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(purchaseSort.rawValue)"
+        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(purchaseOrderKey)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -296,6 +301,7 @@ final class LibraryModel {
             .flatMap(LibraryDatabase.ItemSort.init) ?? .title
         purchaseSort = PrefStore.shared.get("purchaseSort", as: String.self)
             .flatMap(LibraryDatabase.PurchaseSort.init) ?? .store
+        purchaseReversed = PrefStore.shared.get("purchaseReversed", as: Bool.self) ?? false
         do {
             if !old.isEmpty {
                 try await db.adoptPrefs(old)
@@ -530,8 +536,10 @@ final class LibraryModel {
                 return fallback
             }
         }
-        purchases = await read("compras", purchases) { try await db.purchaseRows(sort: purchaseSort) }
-        purchasesSortedBy = purchaseSort
+        purchases = await read("compras", purchases) {
+            try await db.purchaseRows(sort: purchaseSort, reversed: purchaseReversed)
+        }
+        purchasesSortedBy = purchaseOrderKey
         works = await read("obras", works) { try await db.workRows() }
         formats = await read("formatos", formats) { try await db.distinctFormats() }
         publishers = await read("editoras", publishers) { try await db.distinctPublishers() }
@@ -568,9 +576,11 @@ final class LibraryModel {
             pendingCount = (try await db?.pendingCount()) ?? 0
             // bundles nao dependem de busca/filtro: so quando a ordem deles muda
             // (antes: a cada tecla na busca)
-            if purchaseSort != purchasesSortedBy {
-                purchases = await read("bundles") { try await db?.purchaseRows(sort: purchaseSort) } ?? purchases
-                purchasesSortedBy = purchaseSort
+            if purchaseOrderKey != purchasesSortedBy {
+                purchases = await read("bundles") {
+                    try await db?.purchaseRows(sort: purchaseSort, reversed: purchaseReversed)
+                } ?? purchases
+                purchasesSortedBy = purchaseOrderKey
             }
             switch selection {
             case .works:

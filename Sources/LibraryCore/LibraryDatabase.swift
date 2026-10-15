@@ -351,11 +351,14 @@ public actor LibraryDatabase {
         case recent, title, store
     }
 
-    public func purchaseRows(sort: PurchaseSort = .recent) throws -> [PurchaseRow] {
+    /// `reversed`: mais antigo primeiro (data, por loja) ou Z→A (nome). A
+    /// ordem das lojas entre si nao inverte.
+    public func purchaseRows(sort: PurchaseSort = .recent, reversed: Bool = false) throws -> [PurchaseRow] {
+        let date = reversed ? "p.purchased_at ASC" : "p.purchased_at DESC"
         let order = switch sort {
-        case .title: "p.title COLLATE NOCASE"
-        case .recent: "p.purchased_at DESC"
-        case .store: "COALESCE(s.name,'') COLLATE NOCASE, p.purchased_at DESC"
+        case .title: reversed ? "p.title COLLATE NOCASE DESC" : "p.title COLLATE NOCASE"
+        case .recent: date
+        case .store: "COALESCE(s.name,'') COLLATE NOCASE, \(date)"
         }
         return try db.read { d in
             try PurchaseRow.fetchAll(d, sql: """

@@ -677,13 +677,15 @@ struct LibraryView: View {
                             .textCase(.uppercase)
                         Spacer()
                         Menu {
-                            Picker("Ordenar bundles", selection: $model.purchaseSort) {
-                                Text("Por loja (mais recente primeiro)")
-                                    .tag(LibraryDatabase.PurchaseSort.store)
-                                Text("Todos por data")
-                                    .tag(LibraryDatabase.PurchaseSort.recent)
-                                Text("Todos por nome")
-                                    .tag(LibraryDatabase.PurchaseSort.title)
+                            Picker("Agrupar e ordenar", selection: $model.purchaseSort) {
+                                Text("Por loja").tag(LibraryDatabase.PurchaseSort.store)
+                                Text("Todos por data").tag(LibraryDatabase.PurchaseSort.recent)
+                                Text("Todos por nome").tag(LibraryDatabase.PurchaseSort.title)
+                            }
+                            .pickerStyle(.inline)
+                            Picker("Ordem", selection: $model.purchaseReversed) {
+                                Text(model.purchaseSort == .title ? "A → Z" : "Mais recente primeiro").tag(false)
+                                Text(model.purchaseSort == .title ? "Z → A" : "Mais antigo primeiro").tag(true)
                             }
                             .pickerStyle(.inline)
                         } label: {
@@ -692,10 +694,14 @@ struct LibraryView: View {
                         }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden)
                         .fixedSize()
+                        .help("Agrupar e ordenar os bundles")
                     }
                 }
                 .padding(.top, 8)
             }
+            // sem o botao Ocultar/Mostrar do sistema: ele aparecia no hover
+            // na ponta direita do cabecalho e empurrava o botao de ordenar
+            .collapsible(false)
         }
         // max proporcional (infinito e ignorado pelo modifier — o
         // NSSplitView cai num teto interno e a largura congela)
