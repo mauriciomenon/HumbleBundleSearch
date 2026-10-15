@@ -17,6 +17,13 @@ public enum Fanatical {
     /// Prefixo do link guardado em downloads.url: "fanatical:<pedido>/<arquivo>".
     static let linkPrefix = "fanatical:"
 
+    /// A API manda a capa so pelo nome do arquivo ("1896….jpeg"); sem o CDN
+    /// o app mostrava icone vazio. URL completa passa como esta.
+    static let coverCDN = "https://fanatical.imgix.net/product/original/"
+    static func coverURL(_ cover: String) -> String {
+        cover.contains("://") ? cover : coverCDN + cover
+    }
+
     /// Token vencido ou ausente: o usuario entra de novo pela janela do app.
     public struct NotLoggedIn: Error, CustomStringConvertible {
         public var description: String { "sessão da Fanatical expirou — entre de novo em Ajustes → Contas" }
@@ -144,10 +151,8 @@ extension LibraryDatabase {
         var r = FanaticalResult()
         let storeId = try upsertStore(name: Fanatical.store)
         for order in orders {
-            let day = order.date.map { String($0.prefix(10)) }
-            // itens avulsos do pedido numa compra; cada pacote na sua (como o
-            // bundle do Humble), com o nome do pacote
-            var orderPurchase: Int64?
+            // cada pacote e cada produto avulso numa compra com o proprio nome,
+            // como os bundles do Humble (escolha do usuario, 15/10)
             r.orders += 1
             for item in order.items {
                 if item.type == "bundle" {
@@ -159,13 +164,12 @@ extension LibraryDatabase {
                     }
                     continue
                 }
-                if orderPurchase == nil {
-                    orderPurchase = try upsertPurchase(Purchase(
-                        storeId: storeId, remoteKey: "fanatical:" + order._id,
-                        title: "Fanatical — pedido de \(day ?? order._id)",
-                        purchasedAt: order.date))
-                }
-                try importFanaticalItem(item, order: order._id, purchase: orderPurchase!, into: &r)
+                // avulso: uma compra com o nome do produto, como no Humble
+                // (antes "Fanatical — pedido de <data>" juntava tudo)
+                let pid = try upsertPurchase(Purchase(
+                    storeId: storeId, remoteKey: "fanatical:\(order._id):\(item._id)",
+                    title: item.name, purchasedAt: order.date))
+                try importFanaticalItem(item, order: order._id, purchase: pid, into: &r)
             }
         }
         _ = try createSkeletalEditions()
@@ -180,7 +184,7 @@ extension LibraryDatabase {
                                      purchase: Int64, into r: inout FanaticalResult) throws {
         var extras: [String: String] = [:]
         if (item.type ?? "book") != "book" { extras["type"] = "game"; r.games += 1 }
-        if let c = item.cover, !c.isEmpty { extras["icon"] = c }
+        if let c = item.cover, !c.isEmpty { extras["icon"] = Fanatical.coverURL(c) }
         let json = extras.isEmpty ? nil
             : (try? JSONSerialization.data(withJSONObject: extras)).flatMap { String(data: $0, encoding: .utf8) }
         let itemId = try upsertItem(Item(purchaseId: purchase, remoteName: item.name,

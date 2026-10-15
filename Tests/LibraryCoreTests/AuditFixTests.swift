@@ -512,3 +512,59 @@ private func tempDir() throws -> URL {
         _ = try await MetadataSources.first([("apple", apple)], "Rust") { _ in true }
     }
 }
+
+/// Banco antigo: avulsos da Fanatical num "pedido de <data>" e capa so com
+/// nome de arquivo. A migracao separa (como no Humble) sem perder arquivo.
+@Test func fanaticalOrderPurchaseMigratesToOnePerProduct() throws {
+    let q = try DatabaseQueue()
+    try Schema.migrator.migrate(q, upTo: "v20-download-md5-trigger-no-conflict")
+    try q.write { d in
+        try d.execute(sql: """
+            INSERT INTO stores(id, name) VALUES (1, 'fanatical'), (2, 'humble');
+            INSERT INTO purchases(id, store_id, remote_key, title, purchased_at) VALUES
+              (1, 1, 'fanatical:o1', 'Fanatical — pedido de 2024-11-25', '2024-11-25'),
+              (2, 1, 'fanatical:o1:b1', 'C++ Bundle', '2024-11-25'),
+              (3, 2, 'humblekey', 'Humble X', '2024-01-01');
+            INSERT INTO items(id, purchase_id, remote_name, machine_name, extras) VALUES
+              (10, 1, 'Advanced Python', 'fanatical:i1', '{"icon":"a.jpeg"}'),
+              (11, 1, 'Black Friday Sale Wheel', 'fanatical:i2', '{"icon":"b.jpeg","type":"game"}'),
+              (12, 2, 'Modern CMake', 'fanatical:n1', '{"icon":"https://x/c.jpg"}'),
+              (13, 3, 'Humble Book', 'hb_book', NULL);
+            INSERT INTO downloads(item_id, format, local_path) VALUES (10, 'pdf', '/x/a.pdf');
+            """)
+    }
+    try Schema.migrator.migrate(q)
+    let (titles, icons, file) = try q.read { d in
+        (try String.fetchAll(d, sql: """
+            SELECT p.title || '|' || i.remote_name FROM items i JOIN purchases p ON p.id = i.purchase_id
+            ORDER BY i.id
+            """),
+         try String.fetchAll(d, sql: "SELECT json_extract(extras,'$.icon') FROM items WHERE extras IS NOT NULL ORDER BY id"),
+         try String.fetchOne(d, sql: "SELECT local_path FROM downloads WHERE item_id = 10"))
+    }
+    #expect(titles == ["Advanced Python|Advanced Python", "Black Friday Sale Wheel|Black Friday Sale Wheel",
+                       "C++ Bundle|Modern CMake", "Humble X|Humble Book"])
+    #expect(icons == ["https://fanatical.imgix.net/product/original/a.jpeg",
+                      "https://fanatical.imgix.net/product/original/b.jpeg", "https://x/c.jpg"])
+    #expect(file == "/x/a.pdf")
+    let old = try q.read { d in try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM purchases WHERE remote_key = 'fanatical:o1'") }
+    #expect(old == 0)
+}
+
+/// Autor gravado com entidade HTML: decodifica, e junta com o nome certo.
+@Test func authorWithHTMLEntitiesIsDecodedAndMerged() async throws {
+    let lib = try LibraryDatabase()
+    try await lib.db.write { d in
+        try d.execute(sql: "INSERT INTO works(id, title) VALUES (1,'A'),(2,'B')")
+        try d.execute(sql: """
+            INSERT INTO authors(id, name) VALUES
+              (10,'Rafał Świdziński'),(11,'Rafa&#322; &#346;widzi&#324;ski'),(12,'Tom O&#39;Neil')
+            """)
+        try d.execute(sql: "INSERT INTO work_authors(work_id, author_id, position) VALUES (1,10,0),(1,11,1),(2,12,0)")
+    }
+    #expect(try await lib.mergeFoldedAuthors() == 1)
+    let names = try await lib.db.read { d in
+        try String.fetchAll(d, sql: "SELECT name FROM authors ORDER BY name")
+    }
+    #expect(names == ["Rafał Świdziński", "Tom O'Neil"])
+}

@@ -568,12 +568,8 @@ struct LibraryView: View {
     /// ilegivel sobre o realce azul da linha selecionada.
     /// "humble" → "HUMBLE BUNDLE", "fanatical" → "FANATICAL", outras: o nome.
     private func storeLabel(_ store: String?) -> String {
-        switch (store ?? "").lowercased() {
-        case "humble": "HUMBLE BUNDLE"
-        case "fanatical": "FANATICAL"
-        case "": "SEM LOJA"
-        default: (store ?? "").uppercased()
-        }
+        guard let store, !store.isEmpty else { return "SEM LOJA" }
+        return storeDisplayName(store).uppercased()
     }
 
     private func sideLabel(_ title: String, _ icon: String) -> some View {
@@ -1117,6 +1113,16 @@ struct PurchaseDetailContent: View {
     }
 }
 
+/// Nome da loja igual em toda tela (tag da sidebar, rodape do livro,
+/// janela de download): antes so a Fanatical tinha tag.
+func storeDisplayName(_ store: String) -> String {
+    switch store.lowercased() {
+    case "humble": "Humble Bundle"
+    case "fanatical": "Fanatical"
+    default: store.capitalized
+    }
+}
+
 /// Linha de bundle na sidebar.
 struct PurchaseRowView: View {
     let purchase: PurchaseRow
@@ -1125,14 +1131,14 @@ struct PurchaseRowView: View {
             Text(purchase.title).lineLimit(2)
                 .font(rounded(.callout, weight: .medium))
             HStack(spacing: 4) {
-                if let store = purchase.store, store != "humble" {
-                    Text(store).font(rounded(.caption2, weight: .bold))
+                if let store = purchase.store {
+                    Text(storeDisplayName(store)).font(rounded(.caption2, weight: .bold))
                         .foregroundStyle(Palette.accent)
                     Text("·")
                 }
                 Text(String(purchase.purchasedAt?.prefix(10) ?? ""))
                 Text("·")
-                Text("\(purchase.itemCount) itens").monospacedDigit()
+                Text(purchase.itemCount == 1 ? "1 item" : "\(purchase.itemCount) itens").monospacedDigit()
             }
             .font(uiStyle(.caption)).foregroundStyle(.secondary)
         }
@@ -1230,9 +1236,7 @@ struct ItemRowView: View {
 
     /// "Bundle · Loja · 2024" — contexto de aquisição na 3a linha.
     private var footer: String {
-        let bundle = row.store.map {
-            $0 == "humble" ? row.bundle : "\(row.bundle) · \($0)"
-        } ?? row.bundle
+        let bundle = row.store.map { "\(row.bundle) · \(storeDisplayName($0))" } ?? row.bundle
         return [bundle, row.purchasedAt.map { String($0.prefix(4)) }]
             .compactMap { $0 }.joined(separator: " · ")
     }

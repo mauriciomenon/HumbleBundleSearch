@@ -1475,13 +1475,31 @@ extension LibraryDatabase {
                 FROM authors a ORDER BY a.id
                 """)
             var groups: [String: [(id: Int64, name: String, uses: Int)]] = [:]
+            var renamed = 0
             for r in rows {
-                let name: String = r["name"]
-                groups[Self.authorKey(name), default: []].append((r["id"], name, r["uses"]))
+                var name: String = r["name"]
+                // fonte que manda "Rafa&#322; &#346;widzi&#324;ski": o nome
+                // vira o decodificado (e junta com o certo, se ja existir)
+                let decoded = HTMLEntities.decode(name)
+                if decoded != name {
+                    let id: Int64 = r["id"]
+                    let clash = try Bool.fetchOne(d, sql: "SELECT 1 FROM authors WHERE name = ?",
+                                                  arguments: [decoded]) ?? false
+                    if !clash {
+                        try d.execute(sql: "UPDATE authors SET name = ? WHERE id = ?", arguments: [decoded, id])
+                        name = decoded
+                        renamed += 1
+                    }
+                }
+                groups[Self.authorKey(decoded), default: []].append((r["id"], name, r["uses"]))
             }
+            if renamed > 0 { Log.write("enrich", "\(renamed) autor(es) com entidade HTML decodificados") }
             var merged = 0
             for (key, g) in groups where g.count > 1 && !key.isEmpty {
                 let keep = g.max { a, b in
+                    let ae = HTMLEntities.decode(a.name) != a.name
+                    let be = HTMLEntities.decode(b.name) != b.name
+                    if ae != be { return ae }               // com entidade perde
                     let ax = a.name.unicodeScalars.contains { !$0.isASCII }
                     let bx = b.name.unicodeScalars.contains { !$0.isASCII }
                     if ax != bx { return !ax }          // com acento vence

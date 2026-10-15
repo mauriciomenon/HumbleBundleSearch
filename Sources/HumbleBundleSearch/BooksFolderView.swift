@@ -112,7 +112,7 @@ struct DownloadStatusSection: View {
                     Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
                         ForEach(folder.storeSummaries, id: \.store) { r in
                             GridRow {
-                                Text(r.store == "humble" ? "Humble Bundle" : r.store == "fanatical" ? "Fanatical" : r.store.capitalized)
+                                Text(storeDisplayName(r.store))
                                     .font(uiStyle(.callout, weight: .semibold))
                                 Text("\(r.have.formatted()) de \(r.files.formatted()) na pasta")
                                     .font(uiStyle(.callout)).monospacedDigit()
@@ -273,7 +273,7 @@ struct DownloadOptionsSection: View {
                     set: { folder.settings.store = $0.isEmpty ? nil : $0 })) {
                     Text("Todas").tag("")
                     ForEach(Array(Set(model.purchases.compactMap(\.store))).sorted(), id: \.self) { s in
-                        Text(s == "humble" ? "Humble Bundle" : s == "fanatical" ? "Fanatical" : s.capitalized).tag(s)
+                        Text(storeDisplayName(s)).tag(s)
                     }
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
@@ -571,8 +571,10 @@ struct DownloadFormatControls: View {
                 FlowLayout(spacing: 10) {
                     Button {
                         folder.settings.formats = DownloadSettings.bookFormats
-                    } label: { Label("Só livros (PDF, EPUB, MOBI)", systemImage: "book.closed") }
-                    .buttonStyle(.borderedProminent)
+                    } label: { Label("Marcar só livros (PDF, EPUB, MOBI)", systemImage: "book.closed") }
+                    // botao de acao, nao estado: em destaque parecia "ligado"
+                    // com ZIP e Suplementos marcados embaixo
+                    .buttonStyle(.bordered)
                     .disabled(onlyBooks)
                     .fixedSize()
                     Text(onlyBooks ? "Só livros marcados." : "Livros e outros arquivos marcados.")

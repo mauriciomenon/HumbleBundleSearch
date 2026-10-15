@@ -485,6 +485,33 @@ enum Schema {
                 END;
                 """)
         }
+        // Fanatical igual ao Humble: o "pedido de <data>" que juntava os
+        // avulsos vira uma compra por produto (nome do produto, mesma data);
+        // capa so com nome de arquivo ganha a URL do CDN. Sem rede.
+        m.registerMigration("v21-fanatical-like-humble") { db in
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO purchases(store_id, remote_key, title, purchased_at)
+                SELECT p.store_id, p.remote_key || ':' || substr(i.machine_name, 11), i.remote_name, p.purchased_at
+                FROM purchases p JOIN items i ON i.purchase_id = p.id
+                WHERE p.remote_key LIKE 'fanatical:%' AND instr(substr(p.remote_key, 11), ':') = 0
+                  AND i.machine_name LIKE 'fanatical:%';
+                UPDATE items SET purchase_id = (
+                    SELECT n.id FROM purchases o JOIN purchases n
+                      ON n.store_id = o.store_id
+                     AND n.remote_key = o.remote_key || ':' || substr(items.machine_name, 11)
+                    WHERE o.id = items.purchase_id)
+                WHERE machine_name LIKE 'fanatical:%' AND purchase_id IN (
+                    SELECT id FROM purchases
+                    WHERE remote_key LIKE 'fanatical:%' AND instr(substr(remote_key, 11), ':') = 0);
+                DELETE FROM purchases
+                WHERE remote_key LIKE 'fanatical:%' AND instr(substr(remote_key, 11), ':') = 0
+                  AND NOT EXISTS (SELECT 1 FROM items WHERE purchase_id = purchases.id);
+                UPDATE items SET extras = json_set(extras, '$.icon',
+                    '\(Fanatical.coverCDN)' || json_extract(extras, '$.icon'))
+                WHERE machine_name LIKE 'fanatical:%' AND json_extract(extras, '$.icon') IS NOT NULL
+                  AND instr(json_extract(extras, '$.icon'), '://') = 0;
+                """)
+        }
         return m
     }()
 }

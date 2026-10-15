@@ -45,8 +45,14 @@ let fanaticalOrderJSON = """
     #expect(urls == ["fanatical:66c337a65dda990a8dd11dfc/f1", "fanatical:66c337a65dda990a8dd11dfc/f2",
                      "fanatical:66c337a65dda990a8dd11dfc/nf1", "fanatical:66c337a65dda990a8dd11dfc/nf2"])
     #expect(formats == ["pdf", "epub", "pdf", "zip"]) // "mixed" vira zip
-    // pacote vira compra com o proprio nome
-    #expect(purchases == ["C++ 4th Edition Bundle", "Fanatical — pedido de 2024-08-19"])
+    // pacote e avulso viram compra com o proprio nome (igual ao Humble)
+    #expect(purchases == ["C++ 4th Edition Bundle", "Hands-On Data Preprocessing in Python",
+                          "Summer Sale - Free Bonus"])
+    let icon = try await lib.db.read { d in
+        try String.fetchOne(d, sql: "SELECT json_extract(extras,'$.icon') FROM items WHERE remote_name LIKE 'Hands-On%'")
+    }
+    #expect(icon == "https://cdn.x/c1.jpg") // URL completa fica como veio
+    #expect(Fanatical.coverURL("a.jpeg") == "https://fanatical.imgix.net/product/original/a.jpeg")
 
     // livros na biblioteca; bonus e voucher so em Extras, fora dos pendentes
     #expect(Set(try await lib.itemRows(scope: .library).map(\.remoteName))
