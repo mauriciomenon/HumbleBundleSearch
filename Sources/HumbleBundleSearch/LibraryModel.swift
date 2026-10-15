@@ -507,7 +507,10 @@ final class LibraryModel {
         syncRuns = await read("histórico de sync") { try await db?.syncRuns() } ?? syncRuns
         if let s = await read("último sync", { try await db?.lastSync() }) { lastSync = s.finishedAt }
         pendingCount = await read("pendentes") { try await db?.pendingCount() } ?? pendingCount
-        googleKeyMissing = GoogleBooks.apiKey == nil
+        // fora da thread principal: build com assinatura nova faz o macOS
+        // pedir o Keychain e, aqui, o pedido congelava a janela inteira
+        // (biblioteca vazia ate clicar em Permitir — 15/10)
+        googleKeyMissing = await Task.detached(priority: .utility) { GoogleBooks.apiKey == nil }.value
     }
 
     func load() async {
