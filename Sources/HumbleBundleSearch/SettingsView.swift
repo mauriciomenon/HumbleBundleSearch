@@ -37,10 +37,12 @@ struct SettingsView: View {
 /// reordena enquanto voce escolhe.
 private struct HomeSettings: View {
     @Bindable var model: LibraryModel
+    /// O mesmo valor dos botoes − + ↺ da Home: mexer aqui ou la da no mesmo.
+    @Pref("homeZoom") private var zoom = 1.0
 
     var body: some View {
         Form {
-            Section("Home") {
+            Section("Ordem") {
                 Picker("Ordenar as capas por", selection: $model.homeSort) {
                     Text("Título").tag(LibraryDatabase.ItemSort.title)
                     Text("Autor").tag(LibraryDatabase.ItemSort.author)
@@ -50,7 +52,50 @@ private struct HomeSettings: View {
                     Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
                     Text("Avaliação").tag(LibraryDatabase.ItemSort.rating)
                 }
+                Toggle("Ordem invertida", isOn: $model.homeReversed)
                 Hint("Só a Home. A ordem da lista fica em Geral → Lista e busca.")
+            }
+            Section("Organização") {
+                Picker("Agrupar as capas por", selection: $model.homeGroup) {
+                    ForEach(HomeGroup.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Hint("Separa a Home em blocos com título (ex.: uma loja por bloco).")
+            }
+            Section("Quais livros aparecem") {
+                Picker("Avaliação", selection: $model.homeMinRating) {
+                    Text("Todas").tag(Int?.none)
+                    ForEach([5, 4, 3, 2, 1], id: \.self) { n in
+                        Text(String(repeating: "★", count: n) + (n < 5 ? " ou mais" : "")).tag(Int?(n))
+                    }
+                    Text("Sem avaliação").tag(Int?(0))
+                }
+                Picker("Loja", selection: $model.homeStore) {
+                    Text("Todas").tag(String?.none)
+                    ForEach(model.stores, id: \.self) { Text(storeDisplayName($0)).tag(String?($0)) }
+                }
+                Toggle("Só livros que abrem no leitor (PDF ou EPUB)", isOn: $model.homeReadableOnly)
+                Toggle("Mostrar cada cópia", isOn: $model.homeAllCopies)
+                Hint("Desligado, o mesmo livro comprado em bundles diferentes aparece uma vez só.")
+            }
+            Section("Tamanho das capas") {
+                HStack {
+                    Slider(value: $zoom, in: 0.5...2, step: 0.1) {
+                        Text("Tamanho")
+                    } minimumValueLabel: {
+                        Image(systemName: "minus")
+                    } maximumValueLabel: {
+                        Image(systemName: "plus")
+                    }
+                    Text("\(Int((zoom * 100).rounded()))%").monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+                Hint("O mesmo dos botões − e + da Home. 100% = 6 colunas e 4 linhas na janela cheia.")
+            }
+            Section {
+                HStack {
+                    Spacer()
+                    Button("Restaurar padrão da Home") { model.resetHome() }
+                }
             }
         }
         .formStyle(.grouped)

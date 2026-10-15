@@ -210,6 +210,25 @@ final class LibraryModel {
     var homeSort: LibraryDatabase.ItemSort = .title {
         didSet { PrefStore.shared.set("homeSort", homeSort.rawValue) }
     }
+    /// Demais opcoes da Home (Ajustes → Home). Um valor so: o que mudar
+    /// nos Ajustes ou na propria Home aparece nos dois lugares.
+    var homeReversed = false { didSet { PrefStore.shared.set("homeReversed", homeReversed) } }
+    /// nil = todas; 0 = so sem avaliacao; n = n estrelas ou mais.
+    var homeMinRating: Int? { didSet { PrefStore.shared.set("homeMinRating", homeMinRating ?? -1) } }
+    /// nil = todas as lojas.
+    var homeStore: String? { didSet { PrefStore.shared.set("homeStore", homeStore ?? "") } }
+    /// So livros que abrem no leitor (PDF ou EPUB).
+    var homeReadableOnly = false { didSet { PrefStore.shared.set("homeReadableOnly", homeReadableOnly) } }
+    /// Cada copia (mesmo livro em bundles diferentes) em vez de uma capa por titulo.
+    var homeAllCopies = false { didSet { PrefStore.shared.set("homeAllCopies", homeAllCopies) } }
+    var homeGroup: HomeGroup = .none { didSet { PrefStore.shared.set("homeGroup", homeGroup.rawValue) } }
+
+    /// Volta a Home ao padrao (inclui o tamanho das capas).
+    func resetHome() {
+        homeSort = .title; homeReversed = false; homeMinRating = nil; homeStore = nil
+        homeReadableOnly = false; homeAllCopies = false; homeGroup = .none
+        PrefStore.shared.set("homeZoom", 1.0)
+    }
     /// Aba aberta nos Ajustes — o botao direito na Home abre direto na dela.
     var settingsTab = "geral"
     /// Ordenação da lista de bundles na sidebar (nome/data de compra).
@@ -265,7 +284,7 @@ final class LibraryModel {
 
     /// mudança nessa chave dispara reload via .task(id:)
     var filterKey: String {
-        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(ratingFilter.map(String.init) ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(homeSort.rawValue)|\(purchaseOrderKey)"
+        "\(listConditions.map { String(describing: $0) } ?? "")|\(selection.key)|\(searchText)|\(fuzzyMode)|\(formatFilter ?? "")|\(publisherFilter ?? "")|\(yearFilter ?? "")|\(pubYearFilter ?? "")|\(authorFilter ?? "")|\(storeFilter ?? "")|\(ratingFilter.map(String.init) ?? "")|\(pendingOnly)|\(dupOnly)|\(sortMode.rawValue)|\(homeSort.rawValue)|\(homeReversed)|\(homeMinRating ?? -1)|\(homeStore ?? "")|\(homeReadableOnly)|\(purchaseOrderKey)"
     }
 
     var selectedPurchaseId: Int64? {
@@ -330,6 +349,12 @@ final class LibraryModel {
             .flatMap(LibraryDatabase.ItemSort.init) ?? .title
         homeSort = PrefStore.shared.get("homeSort", as: String.self)
             .flatMap(LibraryDatabase.ItemSort.init) ?? .title
+        homeReversed = PrefStore.shared.get("homeReversed", as: Bool.self) ?? false
+        homeMinRating = PrefStore.shared.get("homeMinRating", as: Int.self).flatMap { $0 < 0 ? nil : $0 }
+        homeStore = PrefStore.shared.get("homeStore", as: String.self).flatMap { $0.isEmpty ? nil : $0 }
+        homeReadableOnly = PrefStore.shared.get("homeReadableOnly", as: Bool.self) ?? false
+        homeAllCopies = PrefStore.shared.get("homeAllCopies", as: Bool.self) ?? false
+        homeGroup = PrefStore.shared.get("homeGroup", as: String.self).flatMap(HomeGroup.init) ?? .none
         purchaseSort = PrefStore.shared.get("purchaseSort", as: String.self)
             .flatMap(LibraryDatabase.PurchaseSort.init) ?? .store
         purchaseReversed = PrefStore.shared.get("purchaseReversed", as: Bool.self) ?? false
@@ -544,7 +569,8 @@ final class LibraryModel {
     /// nota de cada uma (mesma ordem, mesma selecao).
     private func refreshAfterRating() async {
         let activeSort = selection == .home ? homeSort : sortMode
-        if activeSort == .rating || ratingFilter != nil {
+        let homeFiltered = selection == .home && homeMinRating != nil
+        if activeSort == .rating || ratingFilter != nil || homeFiltered {
             await reloadItems(debounced: false)
             return
         }
@@ -684,7 +710,13 @@ final class LibraryModel {
             case .home:
                 // a biblioteca inteira, sem filtros (a Home nao mostra a
                 // barra de filtros — filtro escondido sumiria com livros)
-                items = (try await db?.itemRows(scope: .library, sort: homeSort)) ?? []
+                var rows = (try await db?.itemRows(store: homeStore, minRating: homeMinRating,
+                                                   scope: .library, sort: homeSort)) ?? []
+                if homeReadableOnly {
+                    rows = rows.filter { formatList($0.formats).contains { ["pdf", "epub"].contains($0) } }
+                }
+                if homeReversed { rows.reverse() }
+                items = rows
             case .all:
                 let fuzzy = fuzzyMode && !searchText.isEmpty
                 var rows = try await db?.itemRows(

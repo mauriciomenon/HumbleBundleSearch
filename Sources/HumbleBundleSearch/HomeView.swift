@@ -61,18 +61,19 @@ struct HomeView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.gap),
                                          count: cols),
                           spacing: Self.gap) {
-                    ForEach(Self.unique(model.items)) { row in
-                        VStack(spacing: 8) {
-                            Button { onOpen(row) } label: {
-                                CoverBadge(cover: row.cover.flatMap(URL.init(string:)),
-                                           format: formatList(row.formats).first ?? "book",
-                                           size: cover)
-                            }
-                            .buttonStyle(.plain)
-                            .help(row.displayTitle ?? row.remoteName)
-                            .accessibilityLabel("Ler \(row.displayTitle ?? row.remoteName)")
-                            StarRating(rating: row.rating, size: 15) { r in
-                                Task { await model.setRating(itemId: row.id, r) }
+                    let rows = model.homeAllCopies ? model.items : Self.unique(model.items)
+                    ForEach(HomeGrouping.sections(rows, by: model.homeGroup,
+                                                  storeName: storeDisplayName,
+                                                  publisherName: canonicalPublisher)) { s in
+                        Section {
+                            ForEach(s.rows) { row in tile(row, cover: cover) }
+                        } header: {
+                            if model.homeGroup != .none {
+                                Text("\(s.id) (\(s.rows.count))")
+                                    .font(rounded(.title3, weight: .bold))
+                                    .foregroundStyle(Palette.accent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, 8)
                             }
                         }
                     }
@@ -86,6 +87,23 @@ struct HomeView: View {
         .overlay {
             if model.items.isEmpty {
                 ContentUnavailableView("Nenhum livro aqui", systemImage: "books.vertical")
+            }
+        }
+    }
+
+    /// Capa (clique abre a leitura) + estrelas.
+    private func tile(_ row: ItemRow, cover: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            Button { onOpen(row) } label: {
+                CoverBadge(cover: row.cover.flatMap(URL.init(string:)),
+                           format: formatList(row.formats).first ?? "book",
+                           size: cover)
+            }
+            .buttonStyle(.plain)
+            .help(row.displayTitle ?? row.remoteName)
+            .accessibilityLabel("Ler \(row.displayTitle ?? row.remoteName)")
+            StarRating(rating: row.rating, size: 15) { r in
+                Task { await model.setRating(itemId: row.id, r) }
             }
         }
     }
