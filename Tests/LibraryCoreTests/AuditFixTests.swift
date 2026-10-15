@@ -551,6 +551,36 @@ private func tempDir() throws -> URL {
     #expect(old == 0)
 }
 
+/// v22: a capa da EDICAO (a que a tela mostra) ganha a URL do CDN; v21 nao
+/// aborta quando o item ja existe na compra nova (banco vindo de CSV).
+@Test func fanaticalMigrationsFixEditionCoverAndSurviveCSVCollision() throws {
+    let q = try DatabaseQueue()
+    try Schema.migrator.migrate(q, upTo: "v20-download-md5-trigger-no-conflict")
+    try q.write { d in
+        try d.execute(sql: """
+            INSERT INTO stores(id, name) VALUES (1, 'fanatical');
+            INSERT INTO works(id, title) VALUES (1, 'W');
+            INSERT INTO editions(id, work_id, extras) VALUES (5, 1, '{"cover":"a.jpeg"}');
+            INSERT INTO edition_covers(edition_id, source, url) VALUES (5, 'store', 'a.jpeg');
+            INSERT INTO purchases(id, store_id, remote_key, title) VALUES
+              (1, 1, 'fanatical:o1', 'Fanatical — pedido'), (2, 1, 'fanatical:o1:i1', 'Livro');
+            INSERT INTO items(id, purchase_id, edition_id, remote_name, machine_name) VALUES
+              (10, 1, 5, 'Livro', 'fanatical:i1'), (11, 2, 5, 'Livro', 'fanatical:i1');
+            INSERT INTO downloads(item_id, format, local_path) VALUES (10, 'pdf', '/x/a.pdf');
+            """)
+    }
+    try Schema.migrator.migrate(q) // nao lanca
+    let (cover, alt, file) = try q.read { d in
+        (try String.fetchOne(d, sql: "SELECT json_extract(extras,'$.cover') FROM editions WHERE id = 5"),
+         try String.fetchOne(d, sql: "SELECT url FROM edition_covers WHERE edition_id = 5"),
+         try String.fetchOne(d, sql: "SELECT local_path FROM downloads WHERE item_id = 10"))
+    }
+    let cdn = "https://fanatical.imgix.net/product/original/a.jpeg"
+    #expect(cover == cdn)
+    #expect(alt == cdn)
+    #expect(file == "/x/a.pdf") // item em conflito fica onde estava, com o arquivo
+}
+
 /// Autor gravado com entidade HTML: decodifica, e junta com o nome certo.
 @Test func authorWithHTMLEntitiesIsDecodedAndMerged() async throws {
     let lib = try LibraryDatabase()
@@ -561,12 +591,25 @@ private func tempDir() throws -> URL {
               (10,'Rafał Świdziński'),(11,'Rafa&#322; &#346;widzi&#324;ski'),(12,'Tom O&#39;Neil')
             """)
         try d.execute(sql: "INSERT INTO work_authors(work_id, author_id, position) VALUES (1,10,0),(1,11,1),(2,12,0)")
+        // livro da obra 2 no indice com o nome ainda errado
+        try d.execute(sql: """
+            INSERT INTO stores(id, name) VALUES (1, 'humble');
+            INSERT INTO purchases(id, store_id, remote_key, title) VALUES (1, 1, 'k', 'B');
+            INSERT INTO editions(id, work_id) VALUES (7, 2);
+            INSERT INTO items(id, purchase_id, edition_id, remote_name, machine_name) VALUES (70, 1, 7, 'B', 'b');
+            """)
     }
+    try await lib.rebuildFTS()
     #expect(try await lib.mergeFoldedAuthors() == 1)
     let names = try await lib.db.read { d in
         try String.fetchAll(d, sql: "SELECT name FROM authors ORDER BY name")
     }
     #expect(names == ["Rafał Świdziński", "Tom O'Neil"])
+    // o indice de busca acompanha o nome corrigido
+    let hits = try await lib.db.read { d in
+        try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM books_fts WHERE author MATCH ?", arguments: ["\"O'Neil\""])
+    }
+    #expect(hits == 1) // antes da reindexacao o indice so tinha "O&#39;Neil"
 }
 
 /// Link assinado da Fanatical pedido na hora de cada transferencia: com 3

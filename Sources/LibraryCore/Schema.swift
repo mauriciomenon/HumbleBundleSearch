@@ -495,7 +495,10 @@ enum Schema {
                 FROM purchases p JOIN items i ON i.purchase_id = p.id
                 WHERE p.remote_key LIKE 'fanatical:%' AND instr(substr(p.remote_key, 11), ':') = 0
                   AND i.machine_name LIKE 'fanatical:%';
-                UPDATE items SET purchase_id = (
+                -- OR IGNORE: item ja na compra nova (banco vindo de CSV) fica na
+                -- antiga, com seus arquivos; antes a migracao abortava e o banco
+                -- nao abria (revisao codex, 15/10)
+                UPDATE OR IGNORE items SET purchase_id = (
                     SELECT n.id FROM purchases o JOIN purchases n
                       ON n.store_id = o.store_id
                      AND n.remote_key = o.remote_key || ':' || substr(items.machine_name, 11)
@@ -510,6 +513,20 @@ enum Schema {
                     '\(Fanatical.coverCDN)' || json_extract(extras, '$.icon'))
                 WHERE machine_name LIKE 'fanatical:%' AND json_extract(extras, '$.icon') IS NOT NULL
                   AND instr(json_extract(extras, '$.icon'), '://') = 0;
+                """)
+        }
+        // a capa que a tela mostra e a da EDICAO (copiada do icon na
+        // importacao): a v21 so corrigiu o item e o icone seguia vazio
+        m.registerMigration("v22-fanatical-edition-cover-url") { db in
+            try db.execute(sql: """
+                UPDATE editions SET extras = json_set(extras, '$.cover',
+                    '\(Fanatical.coverCDN)' || json_extract(extras, '$.cover'))
+                WHERE json_extract(extras, '$.cover') IS NOT NULL
+                  AND instr(json_extract(extras, '$.cover'), '://') = 0
+                  AND id IN (SELECT edition_id FROM items WHERE machine_name LIKE 'fanatical:%');
+                UPDATE edition_covers SET url = '\(Fanatical.coverCDN)' || url
+                WHERE instr(url, '://') = 0
+                  AND edition_id IN (SELECT edition_id FROM items WHERE machine_name LIKE 'fanatical:%');
                 """)
         }
         return m

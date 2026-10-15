@@ -1468,7 +1468,7 @@ extension LibraryDatabase {
     /// Nada se perde: as ligacoes obra-autor passam para o que fica.
     @discardableResult
     public func mergeFoldedAuthors() async throws -> Int {
-        try await db.write { d in
+        let changes = try await db.write { d -> (Int, Int) in
             let rows = try Row.fetchAll(d, sql: """
                 SELECT a.id, a.name, (SELECT COUNT(*) FROM work_authors wa
                                       WHERE wa.author_id = a.id) AS uses
@@ -1535,8 +1535,12 @@ extension LibraryDatabase {
                 }
             }
             if merged > 0 { Log.write("enrich", "\(merged) autor(es) repetido(s) por acento/caixa juntados") }
-            return merged
+            return (merged, renamed)
         }
+        // nome do autor mudou: sem reindexar, buscar "Świdziński" nao achava
+        // o livro (revisao codex, 15/10)
+        if changes.0 + changes.1 > 0 { try rebuildFTS() }
+        return changes.0
     }
 
     /// Esqueleto que JA tem ISBN, autor e sinopse (vindos do payload do
