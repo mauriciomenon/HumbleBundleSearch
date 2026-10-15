@@ -57,8 +57,12 @@ struct AppCommands: Commands {
                 .keyboardShortcut("d", modifiers: [.command, .shift])
         }
         CommandGroup(after: .textEditing) {
-            Button("Buscar na biblioteca") { model.uiCommand = .focusSearch }
+            // ⌘F = procurar na pagina, como no navegador (pedido do usuario,
+            // 15/10); a busca da biblioteca continua igual, no ⇧⌘F
+            Button("Procurar na página") { model.openFind() }
                 .keyboardShortcut("f", modifiers: .command)
+            Button("Buscar na biblioteca") { model.uiCommand = .focusSearch }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
         }
         CommandGroup(before: .toolbar) {
             sections

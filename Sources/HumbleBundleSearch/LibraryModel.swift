@@ -226,16 +226,13 @@ final class LibraryModel {
         default: false
         }
     }
-    /// ⌘F numa tela com lista propria (bundle, Comparar): filtra ela em vez
-    /// de pular pra busca da biblioteca. Limpo ao trocar de tela.
-    var listFilter = ""
-    var listFocusTick = 0
-    var hasLocalList: Bool {
-        switch selection {
-        case .purchase, .compare: true
-        default: false
-        }
-    }
+    /// ⌘F "procurar na página": marca o termo no texto da tela (FindBar).
+    /// Independente da busca da biblioteca (⇧⌘F).
+    var findVisible = false
+    var findQuery = ""
+    var findFocusTick = 0
+    func openFind() { findVisible = true; findFocusTick += 1 }
+    func closeFind() { findVisible = false; findQuery = "" }
     var selectedItemCount = 0
     var selectedWorkCount = 0
 

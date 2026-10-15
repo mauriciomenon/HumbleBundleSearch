@@ -346,7 +346,7 @@ struct MetaField: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(uiStyle(.caption2, weight: .medium))
                 .foregroundStyle(.secondary).textCase(.uppercase)
-            Text(has ? value! : "—").font(uiStyle(.callout))
+            FindText(has ? value! : "—").font(uiStyle(.callout))
                 .foregroundStyle(has ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                 .textSelection(.enabled)
         }

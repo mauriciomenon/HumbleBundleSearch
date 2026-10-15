@@ -24,9 +24,9 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **Arquivos de cada livro** (no detalhe do livro e em cada cópia da obra):
   Revelar, Abrir (leitor do app), Baixar quando falta e, à direita, "Abrir no
   app padrão" do macOS junto do tamanho
-- **⌘F na lista da tela**: na ficha de um bundle e no Comparar bundle filtra
-  a própria lista (capas e totais seguem o bundle todo); nas outras telas vai
-  para a busca da biblioteca
+- **⌘F procurar na página**: como no navegador, marca o termo no texto da
+  tela (ficha do livro com sinopse e sumário, bundle, obra, Comparar) e conta
+  as ocorrências; não filtra nada. A busca da biblioteca fica em ⇧⌘F
 - **Todos os livros × Livros (Obras)**: "Todos" lista cada cópia comprada
   (o mesmo livro em 2 bundles = 2 linhas, cada uma com bundle, data e
   arquivos); "Obras" junta as cópias numa linha por livro e é onde se junta,

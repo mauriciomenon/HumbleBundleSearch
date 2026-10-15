@@ -92,6 +92,7 @@ struct LibraryView: View {
     @State private var showLogin = false
     @State private var showAddBook = false
     @FocusState private var toolbarSearchFocused: Bool
+    @State private var findHits = 0
     @State private var deleteConfirm: PurchaseRow?
     // 0 = padrão atual; ±1/±2 = um passo de Dynamic Type por vez
     @Pref("uiFontSize") private var fontStep = 0
@@ -240,7 +241,16 @@ struct LibraryView: View {
             if let r = model.reading, !sel.contains(r.itemId) { model.closeReader() }
             model.readerError = nil
         }
-        .onChange(of: model.selection) { model.closeReader(); model.listFilter = "" }
+        .onChange(of: model.selection) { model.closeReader() }
+        // ⌘F: marca o termo em todo FindText da janela e soma as ocorrencias
+        .environment(\.findQuery, model.findVisible ? model.findQuery : "")
+        .onPreferenceChange(FindHitsKey.self) { findHits = $0 }
+        // barra ocupa espaco proprio (como no Safari): nao cobre o texto
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.findVisible {
+                HStack { Spacer(); FindBar(model: model, hits: findHits) }
+            }
+        }
         // barra de menus: habilita Ler/Apagar/Mesclar e executa pedidos
         .onChange(of: selectedItems, initial: true) { model.selectedItemCount = selectedItems.count }
         .onChange(of: selectedWorks, initial: true) { model.selectedWorkCount = selectedWorks.count }
@@ -266,7 +276,7 @@ struct LibraryView: View {
             case .mergeSelected:
                 if selectedWorks.count > 1, model.selection == .works { mergeConfirm = selectedWorks }
             case .focusSearch:
-                if model.hasLocalList { model.listFocusTick += 1 } else { toolbarSearchFocused = true }
+                toolbarSearchFocused = true
             case .advancedConditions: return // ActiveFiltersBar
             }
             model.uiCommand = nil
@@ -809,11 +819,8 @@ struct LibraryView: View {
             // bundle selecionado → o meio mostra a ficha do bundle (capas,
             // meta, formatos, livros); clicar num livro abre na direita
             ScrollView {
-                ListFilterField(model: model, prompt: "Filtrar livros deste bundle (⌘F)")
-                    .padding([.horizontal, .top])
                 PurchaseDetailContent(
                     purchase: p, items: model.items,
-                    bookFilter: model.listFilter,
                     busy: model.isBusy,
                     onSelectItem: { selectedItems = [$0] },
                     onDeleteItem: { deleteItemsConfirm = [$0] },
@@ -995,12 +1002,7 @@ struct PurchaseDetailView: View {
 struct PurchaseDetailContent: View {
     let purchase: PurchaseRow
     let items: [ItemRow]
-    /// ⌘F: filtra so a lista "Livros"; capas, formatos e totais seguem o bundle todo
-    var bookFilter = ""
     var busy = false // desabilita "Tentar completar dados" do context menu
-    private var shownItems: [ItemRow] {
-        items.filter { ListFilter.matches(bookFilter, [$0.displayTitle, $0.remoteName, $0.authors]) }
-    }
     var onSelectItem: ((Int64) -> Void)? = nil
     var onDeleteItem: ((Int64) -> Void)? = nil
     var onEnrichItem: ((Int64) -> Void)? = nil
@@ -1069,10 +1071,8 @@ struct PurchaseDetailContent: View {
                     }
                 }
             }
-            SectionCard(title: bookFilter.isEmpty ? "Livros (\(items.count))"
-                                                  : "Livros (\(shownItems.count) de \(items.count))",
-                        icon: "books.vertical") {
-                ForEach(shownItems) { it in
+            SectionCard(title: "Livros (\(items.count))", icon: "books.vertical") {
+                ForEach(items) { it in
                     Button {
                         onSelectItem?(it.id)
                     } label: {
@@ -1082,10 +1082,10 @@ struct PurchaseDetailContent: View {
                                            .first.map(String.init) ?? "book",
                                        size: 36)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(it.displayTitle ?? it.remoteName)
+                                FindText(it.displayTitle ?? it.remoteName)
                                     .font(uiStyle(.callout)).lineLimit(1)
                                 if let a = it.authors {
-                                    Text(a).font(uiStyle(.caption))
+                                    FindText(a).font(uiStyle(.caption))
                                         .foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }
@@ -1348,13 +1348,13 @@ struct ItemDetailContent: View {
                 HStack(alignment: .top, spacing: 16) {
                     CoverBadge(cover: edition?.coverURL, format: primaryFormat, size: 140)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(row.displayTitle ?? row.remoteName)
+                        FindText(row.displayTitle ?? row.remoteName)
                             .font(rounded(.title2, weight: .bold))
                         if let s = edition?.subtitle {
-                            Text(s).font(uiStyle(.subheadline)).foregroundStyle(.secondary)
+                            FindText(s).font(uiStyle(.subheadline)).foregroundStyle(.secondary)
                         }
                         // a linha do autor existe sempre (sem dado: "sem autor")
-                        Text(edition?.authors ?? "sem autor")
+                        FindText(edition?.authors ?? "sem autor")
                             .font(rounded(.callout, weight: .medium))
                             .foregroundStyle(edition?.authors == nil
                                              ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary.opacity(0.75)))
@@ -1452,8 +1452,8 @@ struct ItemDetailContent: View {
                             // do "⋯" dos cabeçalhos de card
                             HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(c.remoteName).font(uiStyle(.callout, weight: .medium))
-                                    Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
+                                    FindText(c.remoteName).font(uiStyle(.callout, weight: .medium))
+                                    FindText("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
                                         .font(uiStyle(.caption)).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -1501,7 +1501,7 @@ struct ItemDetailContent: View {
 
                 if let desc = edition?.description, !desc.isEmpty {
                     SectionCard(title: "Sobre", icon: "text.alignleft") {
-                        Text(HTMLEntities.decode(desc)).font(uiStyle(.callout)).foregroundStyle(.secondary)
+                        FindText(HTMLEntities.decode(desc)).font(uiStyle(.callout)).foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
                 }
@@ -1544,7 +1544,7 @@ struct ItemDetailContent: View {
                 if let toc = edition?.toc, !toc.isEmpty {
                     SectionCard(title: "Sumário", icon: "list.bullet") {
                         ForEach(toc.prefix(15), id: \.self) {
-                            Text($0).font(uiStyle(.caption))
+                            FindText($0).font(uiStyle(.caption))
                         }
                         if toc.count > 15 {
                             Text("… e mais \(toc.count - 15)")

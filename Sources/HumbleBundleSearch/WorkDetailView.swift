@@ -47,10 +47,10 @@ struct WorkDetailView: View {
                     CoverBadge(cover: work.cover.flatMap(URL.init(string:)),
                                format: "work", size: 64)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(work.title)
+                        FindText(work.title)
                             .font(rounded(.title2, weight: .bold))
                         if let a = work.authors {
-                            Text(a).font(rounded(.callout, weight: .medium))
+                            FindText(a).font(rounded(.callout, weight: .medium))
                                 .foregroundStyle(.primary.opacity(0.75))
                         }
                         HStack(spacing: 6) {
@@ -123,8 +123,8 @@ struct WorkDetailView: View {
                             // ações ao topo — mesma régua do "⋯" dos cards
                             HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(c.remoteName).font(uiStyle(.callout, weight: .medium))
-                                    Text("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
+                                    FindText(c.remoteName).font(uiStyle(.callout, weight: .medium))
+                                    FindText("\(c.bundle) — \(c.purchasedAt?.prefix(10) ?? "")")
                                         .font(uiStyle(.caption)).foregroundStyle(.secondary)
                                 }
                                 Spacer()

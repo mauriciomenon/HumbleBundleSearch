@@ -606,11 +606,13 @@ private func tempDir() throws -> URL {
     #expect(legacy == 0)
 }
 
-@Test func listFilterMatchesEveryWordAcrossFields() {
-    #expect(ListFilter.matches("", ["x"]))
-    #expect(ListFilter.matches("python hyppö", ["Advanced Python", "Mikko Hyppönen"]))
-    #expect(ListFilter.matches("PYTHON", ["advanced python", nil]))
-    #expect(!ListFilter.matches("python rust", ["Advanced Python", "Quan Nguyen"]))
+/// ⌘F "procurar na página": todas as ocorrências, sem acento nem caixa.
+@Test func findInPageFindsEveryOccurrence() {
+    let text = "Python e PYTHON; Pythön de novo"
+    let hits = FindInPage.ranges(of: "python", in: text).map { String(text[$0]) }
+    #expect(hits == ["Python", "PYTHON", "Pythön"])
+    #expect(FindInPage.ranges(of: "  ", in: text).isEmpty)
+    #expect(FindInPage.ranges(of: "rust", in: text).isEmpty)
 }
 
 /// Autor gravado com entidade HTML: decodifica, e junta com o nome certo.

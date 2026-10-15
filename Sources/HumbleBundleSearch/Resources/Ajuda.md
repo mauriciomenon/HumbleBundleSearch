@@ -14,7 +14,7 @@ Uma biblioteca local dos livros que você comprou no Humble Bundle (e em outras 
 
 ## Atalhos úteis
 
-- ⌘F buscar na biblioteca (na ficha de um bundle e no Comparar bundle, filtra a lista da tela; Esc limpa) · ⌘1 a ⌘5 seções · ⌘[ voltar
+- ⌘F procurar na página (marca o termo no texto da tela, como no navegador; Esc fecha) · ⇧⌘F buscar na biblioteca · ⌘1 a ⌘5 seções · ⌘[ voltar
 - ⌘O ler o livro selecionado · ⌥⌘E completar só o selecionado
 - ⌥⌘F condições avançadas de busca · ⌥⌘L registro de atividade
 
