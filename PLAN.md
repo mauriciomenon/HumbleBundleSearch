@@ -148,6 +148,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 
 ## Pendências (15/10)
 
+- [ ] **Amanhã, 1º:** vários livros sem capa mesmo com o arquivo presente e abrindo normal no leitor (descobrir por que a extração não gravou capa: sem candidato `book`? PDF sem página 1? EPUB com logo recusado e sem 2º arquivo?)
 - [ ] Usuário aprovar a v1.5.0 no app → `git tag v1.5.0`, `gh release create`, `glab release create`
 - [ ] Google Play: criar cliente OAuth "App para computador", conectar e ajustar o mapeamento com a resposta real
 - [ ] Takeout: testar com exportação real
