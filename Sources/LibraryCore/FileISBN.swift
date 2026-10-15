@@ -208,7 +208,7 @@ extension LibraryDatabase {
         return bad
     }
 
-    private nonisolated func fileISBNChecks(filter: String) throws -> [FileISBNCheck] {
+    nonisolated func fileISBNChecks(filter: String) throws -> [FileISBNCheck] {
         let rows: [(Int64, Int64?, String, String, String?, String?)] = try db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT i.id AS iid, e.id AS eid, dl.local_path AS path, lower(dl.format) AS fmt,

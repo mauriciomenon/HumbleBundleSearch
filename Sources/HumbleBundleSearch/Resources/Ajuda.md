@@ -22,7 +22,7 @@ Uma biblioteca local dos livros que você comprou no Humble Bundle (e em outras 
 
 Em Ajustes → Metadados cada fonte pode ser desligada: Google Books (precisa de uma chave gratuita), Open Library, Apple Books, BrasilAPI/CBL, páginas das editoras (capa, sinopse, ISBN, autor, ano e páginas, só onde falta) e Amazon (confirma o que as outras dizem e, por último, busca pelo título os livros Kindle sem ISBN).
 
-**Conferir ISBN dos arquivos** (menu Biblioteca): lê o ISBN de dentro de cada arquivo baixado e compara com o da edição, sem mudar nada. "Diferente" quase sempre é ebook × impresso; detalhes no Registro de atividade. Só o ISBN ou o título do livro é enviado a essas fontes. Uma fonte fora do ar ou em pausa nunca faz o livro ser marcado como "não encontrado"; ele é tentado de novo depois.
+**Conferir e completar ISBN dos arquivos** (menu Biblioteca): lê os ISBNs de dentro de cada arquivo baixado, guarda os do ebook e do impresso na edição (aparecem em "Outros ISBN" e na busca; edição sem ISBN ganha o do arquivo) e compara com o da edição. Arquivo com mais de um livro possível não grava nada. "Diferente" quase sempre é ebook × impresso; detalhes no Registro de atividade. Só o ISBN ou o título do livro é enviado a essas fontes. Uma fonte fora do ar ou em pausa nunca faz o livro ser marcado como "não encontrado"; ele é tentado de novo depois.
 
 ## Segurança e privacidade
 

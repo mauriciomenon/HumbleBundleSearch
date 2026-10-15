@@ -375,10 +375,10 @@ extension LibraryDatabase {
     /// a obra declara o mesmo número, ou se o ISBN é o da URL da editora
     /// (edição específica). Senão "Python Cookbook, 3E · 2002" (a 3ª é 2013).
     static func yearIsTrusted(edition: Int?, workTitle: String?,
-                              isbn: String?, extras: String?) -> Bool {
+                              isbns: [String?], extras: String?) -> Bool {
         guard let edition, edition >= 2 else { return true }
         return workTitle.flatMap(editionOrdinal) == edition
-            || isURLISBN([isbn], extras: extras)
+            || isURLISBN(isbns, extras: extras)
     }
 
     /// Edição de um título: ordinal no nome, senão o do machine_name.
@@ -407,7 +407,9 @@ extension LibraryDatabase {
             try Row.fetchAll(d, sql: """
                 SELECT i.remote_name AS name, i.machine_name AS machine,
                        i.extras AS extras, e.work_id AS wid, e.pub_date AS dt,
-                       e.isbn13 AS isbn, w.title AS wtitle
+                       e.isbn13 AS isbn, w.title AS wtitle,
+                       (SELECT GROUP_CONCAT(x.isbn13, char(31)) FROM edition_isbns x
+                          WHERE x.edition_id = e.id) AS more
                 FROM items i
                 LEFT JOIN editions e ON e.id = i.edition_id
                 LEFT JOIN works w ON w.id = e.work_id
@@ -419,7 +421,9 @@ extension LibraryDatabase {
             let raw = (r["dt"] as String?).map { String($0.prefix(4)) }
                 .flatMap { $0.first?.isNumber == true ? $0 : nil }
             let year = Self.yearIsTrusted(edition: ed, workTitle: r["wtitle"],
-                                          isbn: r["isbn"], extras: r["extras"])
+                                          isbns: [r["isbn"]] + ((r["more"] as String?)?
+                                              .split(separator: "\u{1F}").map { String($0) } ?? []),
+                                          extras: r["extras"])
                 ? raw : nil
             return Mine(copy: OwnedCopy(name: name, year: year, workId: r["wid"],
                                         edition: ed),

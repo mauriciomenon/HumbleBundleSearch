@@ -356,7 +356,7 @@ extension LibraryDatabase {
     /// tentativa (lookups, source_records, host_blocks, job_runs) — servem
     /// mesmo quando o resultado e desfeito — e cover_blobs (cache binario).
     static let undoTables = ["works", "editions", "work_authors", "authors", "items",
-                             "edition_covers", "series", "work_series", "field_sources"]
+                             "edition_covers", "edition_isbns", "series", "work_series", "field_sources"]
 
     // sincronos: dentro de funcao async o db.write resolveria para a
     // versao async (e defer nao pode await)

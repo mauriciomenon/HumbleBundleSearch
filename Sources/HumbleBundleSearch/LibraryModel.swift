@@ -1177,15 +1177,21 @@ final class LibraryModel {
 
     var isbnAuditRunning = false
 
-    /// Biblioteca → Conferir ISBN dos arquivos: le o ISBN de dentro de cada
-    /// arquivo baixado e compara com a edicao, em segundo plano (~40 s para
-    /// 2 mil arquivos). So confere: o resultado vai pro aviso e, linha a
-    /// linha, pro Registro de atividade.
+    /// Biblioteca → Conferir e completar ISBN dos arquivos: guarda os ISBNs
+    /// de dentro de cada arquivo baixado (ebook e impresso) e depois compara
+    /// com a edicao, em segundo plano (~40 s por passada para 2 mil
+    /// arquivos). O resultado vai pro aviso e, linha a linha, pro Registro.
     func auditFileISBNs() {
         guard let db, !isbnAuditRunning else { return }
         isbnAuditRunning = true
         Task {
-            let rows = await Task.detached(priority: .utility) { try? db.auditFileISBNs() }.value ?? []
+            let (got, rows) = await Task.detached(priority: .utility) { () -> ((files: Int, added: Int, primaries: Int)?, [FileISBNCheck]) in
+                var got: (files: Int, added: Int, primaries: Int)?
+                do { got = try db.collectFileISBNs() } catch {
+                    Log.write("isbn", "guardar ISBNs dos arquivos falhou: \(error)")
+                }
+                return (got, (try? db.auditFileISBNs()) ?? [])
+            }.value
             for r in rows {
                 Log.write("isbn", "\(r.status) item \(r.itemId): edição \(r.editionISBN13 ?? "-") × "
                           + "arquivo \(r.choice.isbn13 ?? "-") — \(r.path)")
@@ -1194,12 +1200,16 @@ final class LibraryModel {
             func n(_ k: String) -> Int { count[k] ?? 0 }
             isbnAuditRunning = false
             alertTitle = "Conferência de ISBN"
-            alertMessage = rows.isEmpty
+            let added = got.map {
+                "\($0.added) ISBNs novos guardados; \($0.primaries) edições ganharam ISBN principal.\n\n"
+            } ?? "Falha ao guardar os ISBNs dos arquivos (ver Registro de atividade).\n\n"
+            if (got?.added ?? 0) > 0 { await reloadItems(debounced: false) }
+            alertMessage = added + (rows.isEmpty
                 ? "Todos os arquivos conferem com o ISBN da edição."
                 : "\(n("mismatch")) com ISBN diferente do da edição (em geral ebook × impresso), "
                   + "\(n("missingInEdition")) edições sem ISBN que o arquivo tem, "
                   + "\(n("conflict")) arquivos com mais de um livro possível e "
-                  + "\(n("invalid")) com ISBN inválido. Detalhes em Registro de atividade (⌥⌘L)."
+                  + "\(n("invalid")) com ISBN inválido. Detalhes em Registro de atividade (⌥⌘L).")
         }
     }
 

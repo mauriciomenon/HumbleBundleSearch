@@ -29,6 +29,9 @@ public struct EditionDraft: Sendable {
     /// todas as editoras da obra (busca OL) — `publisher` é só a primeira,
     /// muitas vezes distribuidor; confere contra a editora da Humble
     public var publishers: [String] = []
+    /// Outros ISBNs que o MESMO registro lista (impresso/ebook, workExample
+    /// da O'Reilly, isbn_10/isbn_13 do OL) — vao para edition_isbns.
+    public var isbns: [(isbn: String, kind: ISBNCandidate.Kind)] = []
     public init() {}
 
     /// Higieniza os ISBNs no lugar: APIs devolvem hífens, lixo ou o valor
@@ -41,6 +44,12 @@ public struct EditionDraft: Sendable {
         // par SEMPRE coerente: o 10 é derivado do 13. API às vezes lista o
         // 10 do impresso e o 13 do e-book/outra edição no mesmo volume
         isbn10 = isbn13.flatMap(LibraryDatabase.isbn10Of13)
+        // o 10 descartado e outro ISBN do mesmo registro: nao se perde
+        for s in all {
+            guard let i = LibraryDatabase.isbn13Normalized(s), i != isbn13,
+                  !isbns.contains(where: { LibraryDatabase.isbn13Normalized($0.isbn) == i }) else { continue }
+            isbns.append((i, .print))
+        }
     }
 
     /// Tudo que todo caminho de gravacao precisa: ISBNs higienizados e,
@@ -82,6 +91,8 @@ public struct EditionInfo: Decodable, FetchableRecord, Sendable {
     public var language: String?
     public var description: String?
     public var extras: String?
+    /// "978… (ebook), 978… (impresso)" — ISBNs alem do par principal
+    public var otherIsbns: String?
 
     private var extrasDict: [String: Any]? {
         extras.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }
@@ -1286,6 +1297,8 @@ extension LibraryDatabase {
             WHERE id=?
             """, arguments: [m.isbn13, m.isbn13.flatMap(LibraryDatabase.isbn10Of13),
                              m.publisher, m.pubDate, m.pages, eid])
+        try Self.addEditionISBNs(d, editionId: eid, m.isbns.map { ($0.isbn, $0.kind, nil) },
+                                 source: "página da editora")
         let hasAuthors = try Int.fetchOne(d, sql: """
             SELECT count(*) FROM work_authors WHERE work_id=? AND role='author'
             """, arguments: [wid]) ?? 0 > 0
@@ -1349,9 +1362,10 @@ extension LibraryDatabase {
                 if let i = isbn, try db.read({ d in
                     try Bool.fetchOne(d, sql: """
                         SELECT EXISTS(SELECT 1 FROM editions
-                                      WHERE ((isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?))
+                                      WHERE ((isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?)
+                                             OR id IN (SELECT edition_id FROM edition_isbns WHERE isbn13 = ?))
                                         AND work_id <> ?)
-                        """, arguments: [i, i, workId]) ?? false
+                        """, arguments: [i, i, Self.isbn13Normalized(i), workId]) ?? false
                 }) {
                     Log.write("enrich", "ISBN \(i) da URL de \"\(first.remoteName)\" é de outra obra — ignorado")
                     isbn = nil
@@ -1680,6 +1694,7 @@ extension LibraryDatabase {
                                              categories: d.categories,
                                              sourceId: d.sourceId,
                                              source: d.source)
+                        try await db.write { try Self.addDraftISBNs($0, editionId: dup, d) }
                         upgraded += 1
                         try? await Task.sleep(for: .milliseconds(300))
                         continue
@@ -1709,6 +1724,7 @@ extension LibraryDatabase {
                             """, arguments: [d.isbn13, d.isbn10, d.publisher,
                                            d.pubDate, d.pages, d.place,
                                            d.source, d.sourceId, e.id])
+                        try Self.addDraftISBNs(db, editionId: e.id, d)
                         for (i, name) in d.authors.enumerated() {
                             try db.execute(sql:
                                 "INSERT OR IGNORE INTO authors(name) VALUES(?)",
@@ -1798,6 +1814,7 @@ extension LibraryDatabase {
                                      place: d.place, kind: kind,
                                      language: d.language, extras: extras))
         }
+        try db.write { [d] in try Self.addDraftISBNs($0, editionId: eid, d) }
         // capa do draft vira versao registrada (selecionada se nao tinha)
         if let cov = d.cover, !cov.isEmpty {
             // sem source: — addCoverCandidate infere pela URL; a chave
@@ -1992,14 +2009,18 @@ extension LibraryDatabase {
             if isbn13 != nil || isbn10 != nil {
                 // casa nas duas direções — o catálogo pode registrar o
                 // ISBN-10 da mesma edição que o draft traz como ISBN-13
+                // e qualquer outro ISBN da edicao (ebook/impresso)
                 return try Int64.fetchOne(d, sql: """
                     SELECT id FROM editions WHERE
                       ((isbn13<>'' AND isbn13 IN (?,?))
-                       OR (isbn10<>'' AND isbn10 IN (?,?)))
+                       OR (isbn10<>'' AND isbn10 IN (?,?))
+                       OR id IN (SELECT edition_id FROM edition_isbns WHERE isbn13 IN (?,?)))
                       AND (CASE WHEN ? = 'print' THEN COALESCE(kind,'') = 'print'
                                 ELSE COALESCE(kind,'') <> 'print' END)
                     ORDER BY id LIMIT 1
-                    """, arguments: [isbn13, isbn10, isbn10, isbn13, kind])
+                    """, arguments: [isbn13, isbn10, isbn10, isbn13,
+                                     isbn13.flatMap(Self.isbn13Normalized),
+                                     isbn10.flatMap(Self.isbn13Normalized), kind])
             }
             return try Int64.fetchOne(d, sql: """
                 SELECT id FROM editions WHERE work_id=?
@@ -2021,10 +2042,13 @@ extension LibraryDatabase {
             try Int64.fetchOne(d, sql: """
                 SELECT id FROM editions WHERE
                   ((isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?)
-                   OR (isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?))
+                   OR (isbn13<>'' AND isbn13=?) OR (isbn10<>'' AND isbn10=?)
+                   OR id IN (SELECT edition_id FROM edition_isbns WHERE isbn13 IN (?,?)))
                   AND COALESCE(kind,'') <> 'print'
                 LIMIT 1
-                """, arguments: [isbn13, isbn10, isbn10, isbn13])
+                """, arguments: [isbn13, isbn10, isbn10, isbn13,
+                                 isbn13.flatMap(Self.isbn13Normalized),
+                                 isbn10.flatMap(Self.isbn13Normalized)])
         }
     }
 
@@ -2043,6 +2067,10 @@ extension LibraryDatabase {
             try d.execute(sql: """
                 INSERT OR IGNORE INTO edition_covers(edition_id, source, url, selected)
                 SELECT ?, source, url, 0 FROM edition_covers WHERE edition_id = ?
+                """, arguments: [to, from])
+            try d.execute(sql: """
+                INSERT OR IGNORE INTO edition_isbns(edition_id, isbn13, isbn10, kind, label, source, created_at)
+                SELECT ?, isbn13, isbn10, kind, label, source, created_at FROM edition_isbns WHERE edition_id = ?
                 """, arguments: [to, from])
             try d.execute(sql: """
                 UPDATE editions SET
@@ -2102,7 +2130,8 @@ extension LibraryDatabase {
                           JOIN series s ON s.id = ws.series_id
                           WHERE ws.work_id = w.id) AS series,
                        e.publisher, e.pub_date, e.isbn10, e.isbn13, e.pages, e.place,
-                       e.kind, e.language, w.description, e.extras
+                       e.kind, e.language, w.description, e.extras,
+                       \(Self.otherISBNsSQL("e")) AS other_isbns
                 FROM items i
                 JOIN editions e ON e.id = i.edition_id
                 JOIN works w ON w.id = e.work_id
@@ -2277,6 +2306,7 @@ extension LibraryDatabase {
             do { d = try await isbnFetch(isbn); responded = true } catch { failed = true }
         }
         if let d {
+            try await db.write { try Self.addDraftISBNs($0, editionId: id, d) }
             mDesc = d.description
             mCats = d.categories
             mSid = d.sourceId
@@ -2571,6 +2601,8 @@ public enum PublisherMeta {
         /// edicao da propria editora; gravados so onde falta
         public var title: String?
         public var isbn13: String?
+        /// todos os ISBNs da pagina (workExample: um por formato)
+        public var isbns: [(isbn: String, kind: ISBNCandidate.Kind)] = []
         public var authors: [String] = []
         public var pubDate: String?
         public var pages: Int?
@@ -2657,9 +2689,9 @@ public enum PublisherMeta {
             r.authors = metaAll("citation_author", in: html) + metaAll("book:author", in: html)
         }
         let isbns = (ld.map { isbnValues($0) } ?? [])
-            + ["citation_isbn", "book:isbn", "books:isbn"].compactMap { meta($0, in: html) }
-        r.isbn13 = isbns.lazy.compactMap(LibraryDatabase.normalizeISBN)
-            .compactMap { $0.count == 13 ? $0 : LibraryDatabase.isbn13Of10($0) }.first
+            + ["citation_isbn", "book:isbn", "books:isbn"].compactMap { meta($0, in: html) }.map { ($0, .print) }
+        r.isbn13 = isbns.lazy.compactMap { LibraryDatabase.isbn13Normalized($0.isbn) }.first
+        r.isbns = isbns
         let date = (ld?["datePublished"] as? String) ?? meta("citation_publication_date", in: html)
             ?? meta("book:release_date", in: html)
         r.pubDate = date.flatMap { AmazonBooks.first(#"^\s*(\d{4}(?:-\d{2}(?:-\d{2})?)?)"#, in: $0) }
@@ -2703,10 +2735,16 @@ public enum PublisherMeta {
         return []
     }
 
-    /// isbn do no e das edicoes em workExample (O'Reilly lista um por formato)
-    static func isbnValues(_ n: [String: Any]) -> [String] {
-        let own = (n["isbn"] as? String).map { [$0] } ?? (n["isbn"] as? [String]) ?? []
-        let ex = (n["workExample"] as? [[String: Any]] ?? []).compactMap { $0["isbn"] as? String }
+    /// isbn do no e das edicoes em workExample (O'Reilly lista um por
+    /// formato), com o tipo pelo bookFormat ("EBook" = ebook; resto impresso)
+    static func isbnValues(_ n: [String: Any]) -> [(isbn: String, kind: ISBNCandidate.Kind)] {
+        func kind(_ x: [String: Any]) -> ISBNCandidate.Kind {
+            ((x["bookFormat"] as? String) ?? "").lowercased().hasSuffix("ebook") ? .ebook : .print
+        }
+        let own = ((n["isbn"] as? String).map { [$0] } ?? (n["isbn"] as? [String]) ?? []).map { ($0, kind(n)) }
+        let ex = (n["workExample"] as? [[String: Any]] ?? []).compactMap { x in
+            (x["isbn"] as? String).map { ($0, kind(x)) }
+        }
         return own + ex
     }
 
@@ -2941,6 +2979,12 @@ public enum OpenLibrary {
         d.place = (obj["publish_places"] as? [String]).flatMap { $0.isEmpty ? nil : $0.joined(separator: "; ") }
         if isbn.count == 13 { d.isbn13 = isbn } else { d.isbn10 = isbn }
         d.normalizeISBNs()
+        // o registro da edicao lista os ISBNs dela (impresso e as vezes o ebook)
+        let pf = ((obj["physical_format"] as? String) ?? "").lowercased()
+        let ebook = ["ebook", "e-book", "electronic"].contains { pf.contains($0) }
+        for s in ((obj["isbn_13"] as? [String]) ?? []) + ((obj["isbn_10"] as? [String]) ?? []) {
+            d.isbns.append((s, ebook ? .ebook : .print))
+        }
         return d.title == nil ? nil : d
     }
 

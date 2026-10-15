@@ -739,9 +739,12 @@ public actor LibraryDatabase {
     /// Reconstrói o índice FTS a partir de items (+ edições quando existirem).
     /// Barato nesse volume; roda a cada import.
     public func rebuildFTS() throws {
-        try db.write { d in
-            try d.execute(sql: "DELETE FROM books_fts")
-            try d.execute(sql: """
+        try db.write { try Self.rebuildFTS($0) }
+    }
+
+    static func rebuildFTS(_ d: Database) throws {
+        try d.execute(sql: "DELETE FROM books_fts")
+        try d.execute(sql: """
                 INSERT INTO books_fts(rowid, title, author, publisher, isbn, series)
                 SELECT i.id,
                        COALESCE(w.title, i.remote_name),
@@ -749,8 +752,11 @@ public actor LibraryDatabase {
                           JOIN authors a ON a.id = wa.author_id
                           WHERE wa.work_id = e.work_id),
                        COALESCE(e.publisher, json_extract(i.extras,'$.payee')),
-                       -- os dois: buscar pelo ISBN-10 acha livro que tambem tem o 13
-                       NULLIF(TRIM(COALESCE(e.isbn13,'') || ' ' || COALESCE(e.isbn10,'')), ''),
+                       -- os dois: buscar pelo ISBN-10 acha livro que tambem tem o 13;
+                       -- e os outros da edicao (ebook/impresso)
+                       NULLIF(TRIM(COALESCE(e.isbn13,'') || ' ' || COALESCE(e.isbn10,'') || ' ' ||
+                         COALESCE((SELECT GROUP_CONCAT(x.isbn13 || ' ' || COALESCE(x.isbn10,''), ' ')
+                                   FROM edition_isbns x WHERE x.edition_id = e.id), '')), ''),
                        (SELECT GROUP_CONCAT(s.name, '; ') FROM work_series ws
                           JOIN series s ON s.id = ws.series_id
                           WHERE ws.work_id = e.work_id)
@@ -758,7 +764,6 @@ public actor LibraryDatabase {
                 LEFT JOIN editions e ON e.id = i.edition_id
                 LEFT JOIN works w ON w.id = e.work_id
                 """)
-        }
     }
 
     public func distinctFormats() throws -> [String] {

@@ -544,6 +544,44 @@ enum Schema {
                 CREATE INDEX reader_bookmarks_item ON reader_bookmarks(item_id, format);
                 """)
         }
+        // todos os ISBNs da edicao (ebook e impresso): as fontes online quase
+        // so conhecem o impresso. editions.isbn13/isbn10 segue o par principal
+        m.registerMigration("v24-edition-isbns") { db in
+            try db.execute(sql: """
+                CREATE TABLE edition_isbns(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    edition_id INTEGER NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+                    isbn13 TEXT NOT NULL,
+                    isbn10 TEXT,
+                    kind TEXT NOT NULL DEFAULT 'unknown' CHECK(kind IN ('ebook', 'print', 'unknown')),
+                    label TEXT,
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(edition_id, isbn13));
+                CREATE INDEX edition_isbns_isbn13 ON edition_isbns(isbn13);
+                """)
+            // par principal de hoje; checksum conferido em Swift (dado antigo
+            // pode ter lixo). 10 que nao e par do 13 vira uma linha propria
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT e.id, e.isbn13, e.isbn10,
+                       (SELECT source FROM field_sources WHERE subject = 'edition'
+                          AND subject_id = e.id AND field = 'isbn13') AS s13,
+                       (SELECT source FROM field_sources WHERE subject = 'edition'
+                          AND subject_id = e.id AND field = 'isbn10') AS s10
+                FROM editions e WHERE COALESCE(e.isbn13,'') <> '' OR COALESCE(e.isbn10,'') <> ''
+                """)
+            for r in rows {
+                let eid: Int64 = r["id"]
+                for (raw, src) in [(r["isbn13"] as String?, r["s13"] as String?),
+                                   (r["isbn10"] as String?, r["s10"] as String?)] {
+                    guard let i13 = raw.flatMap(LibraryDatabase.isbn13Normalized) else { continue }
+                    try db.execute(sql: """
+                        INSERT OR IGNORE INTO edition_isbns(edition_id, isbn13, isbn10, kind, source)
+                        VALUES(?, ?, ?, 'unknown', ?)
+                        """, arguments: [eid, i13, LibraryDatabase.isbn10Of13(i13), src ?? "edicao"])
+                }
+            }
+        }
         return m
     }()
 }

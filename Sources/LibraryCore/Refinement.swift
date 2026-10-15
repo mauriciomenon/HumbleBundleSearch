@@ -456,6 +456,7 @@ extension LibraryDatabase {
                     answered += 1
                     // fonte que devolveu OUTRO ISBN nao fala deste livro
                     guard draft.matches(i13) else { continue }
+                    try await db.write { try Self.addDraftISBNs($0, editionId: eid, draft) }
                     try recordCandidates(editionId: eid, workId: wid, from: draft,
                                          source: draft.source.isEmpty ? s.name : draft.source)
                 } catch {

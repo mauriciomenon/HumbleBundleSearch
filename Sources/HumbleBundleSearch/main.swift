@@ -346,6 +346,14 @@ struct HumbleBundleSearchApp: App {
                 print("audit-isbn: \(rows.count) para conferir")
             }
         }
+        // guarda os ISBNs de dentro dos arquivos (ebook e impresso)
+        if CommandLine.arguments.contains("--collect-isbn") {
+            runCLI("collect-isbn") { db, _ in
+                let r = try db.collectFileISBNs()
+                print("collect-isbn: \(r.files) arquivos lidos, \(r.added) ISBNs novos, "
+                      + "\(r.primaries) edições ganharam ISBN principal")
+            }
+        }
         // refinamento sem rede: candidatos locais (loja + valor atual) e escolha
         if CommandLine.arguments.contains("--refine") {
             runCLI("refine") { db, box in

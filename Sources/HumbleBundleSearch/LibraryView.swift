@@ -1504,6 +1504,10 @@ struct ItemDetailContent: View {
                             place: e?.place,
                             publisher: e?.publisher ?? extrasValue(row.extras, "payee")))
                     }
+                    // ebook/impresso alem do par principal, numa linha so
+                    if let more = edition?.otherIsbns, !more.isEmpty {
+                        MetaField(label: "Outros ISBN", value: more)
+                    }
                     if edition == nil {
                         Text("Sem metadados — use Completar dados")
                             .font(uiStyle(.caption)).foregroundStyle(.secondary)

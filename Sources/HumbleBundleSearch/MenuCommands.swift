@@ -111,9 +111,9 @@ struct AppCommands: Commands {
                 .disabled(model.enrichBusy)
             Button("Completar dados dos pendentes (\(model.pendingCount))") { model.enrichPending() }
                 .disabled(model.isBusy || model.pendingCount == 0)
-            Button("Conferir ISBN dos arquivos…") { model.auditFileISBNs() }
+            Button("Conferir e completar ISBN dos arquivos…") { model.auditFileISBNs() }
                 .disabled(model.isbnAuditRunning)
-                .help("Lê o ISBN dentro de cada arquivo baixado e compara com o da edição (só confere, não muda nada)")
+                .help("Lê os ISBNs de dentro de cada arquivo baixado, guarda os do ebook e do impresso e compara com o da edição")
             Divider()
             Section("Livro selecionado") {
                 Button("Ler") { model.uiCommand = .readSelected }

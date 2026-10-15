@@ -33,9 +33,11 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   preâmbulo do PDF, o OPF do EPUB e o EXTH do MOBI, junta todos os ISBNs
   (impresso, ebook, 10 e 13; os dígitos trocados da Packt são corrigidos),
   confere o dígito verificador e escolhe o da edição do arquivo, com aviso
-  de conflito ou de ISBN inválido. Biblioteca → Conferir ISBN dos arquivos
-  compara com o da edição sem mudar nada; na linha de comando,
-  `--isbn-file <arquivo>` e `--audit-isbn`
+  de conflito ou de ISBN inválido. Cada edição guarda todos os seus ISBNs
+  (ebook e impresso, do arquivo e das fontes), buscáveis e mostrados em
+  "Outros ISBN". Biblioteca → Conferir e completar ISBN dos arquivos guarda
+  os do arquivo e compara com o da edição; na linha de comando,
+  `--isbn-file <arquivo>`, `--collect-isbn` e `--audit-isbn`
 - **⌘F procurar na página**: como no navegador, marca o termo no texto da
   tela (ficha do livro com sinopse e sumário, bundle, obra, Comparar) e conta
   as ocorrências; não filtra nada. A busca da biblioteca fica em ⇧⌘F

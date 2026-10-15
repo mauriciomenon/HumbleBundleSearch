@@ -326,7 +326,7 @@ extension LibraryDatabase {
                 ORDER BY e.id, CASE lower(dl.format) WHEN 'epub' THEN 0 WHEN 'pdf' THEN 2 ELSE 1 END
                 """).map { ($0["eid"], $0["wid"], $0["path"], $0["fmt"]) }
         }
-        var done = Set<Int64>(), changed = 0, isbns = 0, covers = 0
+        var done = Set<Int64>(), changed = 0, isbns = 0, covers = 0, more = 0
         for (eid, wid, path, fmt) in rows where !done.contains(eid) {
             if Task.isCancelled { break }
             // EPUB primeiro (ORDER BY), depois MOBI (EXTH), PDF por ultimo.
@@ -366,11 +366,19 @@ extension LibraryDatabase {
                 return true
             }
             if filled { isbns += 1 }
+            // ebook e impresso que o arquivo lista: mesma leitura, sem reler
+            // (o diario fica completo sem uma segunda passada nos arquivos)
+            if let ch = m.isbnChoice {
+                let r = try await db.write { try Self.storeFileISBNs($0, editionId: eid, choice: ch) }
+                more += r.added
+                if r.primary { isbns += 1 }
+            }
             if !(try refine(editionId: eid)).isEmpty { changed += 1 }
         }
         covers = try await preferFileCovers(editionIds: editionIds)
         Log.write("enrich", "arquivos locais: \(done.count) livros lidos, \(changed) com dados corrigidos, "
-                  + "\(isbns) ISBNs preenchidos, \(covers) capas trocadas pela do arquivo")
+                  + "\(isbns) ISBNs preenchidos, \(more) ISBNs a mais (ebook/impresso), "
+                  + "\(covers) capas trocadas pela do arquivo")
         return (done.count, changed, isbns, covers)
     }
 

@@ -481,7 +481,9 @@ extension LibraryDatabase {
                        (SELECT GROUP_CONCAT(dl.format, char(31)) FROM downloads dl
                           WHERE dl.item_id = i.id) AS formats,
                        p.title AS bundle, s.name AS store,
-                       e.isbn13, e.isbn10, w.description, w.language
+                       e.isbn13, e.isbn10, w.description, w.language,
+                       (SELECT GROUP_CONCAT(x.isbn13 || COALESCE(char(31) || x.isbn10, ''), char(31))
+                          FROM edition_isbns x WHERE x.edition_id = e.id) AS more_isbns
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
                 LEFT JOIN stores s ON s.id = p.store_id
@@ -498,7 +500,7 @@ extension LibraryDatabase {
                     publisher: r["publisher"], pubYear: r["pub_year"],
                     purchaseYear: r["purchase_year"], formats: list("formats"),
                     bundle: r["bundle"], store: r["store"],
-                    isbns: [r["isbn13"], r["isbn10"]].compactMap { $0 },
+                    isbns: [r["isbn13"], r["isbn10"]].compactMap { $0 } + list("more_isbns"),
                     description: r["description"], language: r["language"])
             }
         }
