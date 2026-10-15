@@ -529,6 +529,21 @@ enum Schema {
                   AND edition_id IN (SELECT edition_id FROM items WHERE machine_name LIKE 'fanatical:%');
                 """)
         }
+        // marcadores e trechos marcados do leitor interno; somem junto com o item
+        m.registerMigration("v23-reader-bookmarks") { db in
+            try db.execute(sql: """
+                CREATE TABLE reader_bookmarks(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+                    format TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'bookmark' CHECK(kind IN ('bookmark', 'highlight')),
+                    locator TEXT NOT NULL,
+                    label TEXT NOT NULL DEFAULT '',
+                    text TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+                CREATE INDEX reader_bookmarks_item ON reader_bookmarks(item_id, format);
+                """)
+        }
         return m
     }()
 }

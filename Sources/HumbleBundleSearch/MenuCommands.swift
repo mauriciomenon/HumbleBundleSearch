@@ -59,8 +59,21 @@ struct AppCommands: Commands {
         CommandGroup(after: .textEditing) {
             // ⌘F = procurar na pagina, como no navegador (pedido do usuario,
             // 15/10); a busca da biblioteca continua igual, no ⇧⌘F
-            Button("Procurar na página") { model.openFind() }
-                .keyboardShortcut("f", modifiers: .command)
+            // com o leitor aberto o ⌘F procura dentro do livro
+            Button("Procurar na página") {
+                if model.reading != nil { ReaderCommand.find.send() } else { model.openFind() }
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            Section("Leitor") {
+                Button("Próxima ocorrência") { ReaderCommand.next.send() }
+                    .keyboardShortcut("g", modifiers: .command)
+                Button("Ocorrência anterior") { ReaderCommand.previous.send() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Adicionar ou remover marcador") { ReaderCommand.bookmark.send() }
+                    .keyboardShortcut("d", modifiers: .command)
+                Button("Marcar seleção em amarelo") { ReaderCommand.highlight.send() }
+            }
+            .disabled(model.reading == nil)
             Button("Buscar na biblioteca") { model.uiCommand = .focusSearch }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
         }

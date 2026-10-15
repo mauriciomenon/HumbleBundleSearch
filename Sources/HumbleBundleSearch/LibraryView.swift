@@ -906,7 +906,7 @@ struct LibraryView: View {
         if let r = model.reading {
             ReaderPane(target: r, others: model.readingOthers,
                        onSwitch: { model.reading = $0 },
-                       onClose: { model.closeReader() })
+                       onClose: { model.closeReader() }, db: model.db)
         } else {
             VStack(spacing: 0) {
                 if let e = model.readerError {
