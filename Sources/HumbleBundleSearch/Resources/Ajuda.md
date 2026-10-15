@@ -10,6 +10,8 @@ Uma biblioteca local dos livros que você comprou no Humble Bundle (e em outras 
 - **Baixar livros:** Arquivo → Baixar livros (⇧⌘D). Cada arquivo é conferido pelo md5 do Humble ou do servidor antes de ser aceito.
 - **Fanatical:** Ajustes → Contas → Entrar na Fanatical. Depois do login o app importa os pedidos sozinho; para atualizar, Biblioteca → Sincronizar com a Fanatical (⌥⌘R). Livros entram na biblioteca e baixam como os do Humble (conferidos pelo md5); cada pacote e cada produto avulso aparece em Bundles com o próprio nome; jogos e bônus vão para Extras.
 - **Arquivos de um livro:** no detalhe do livro (e em cada cópia em Livros (Obras)): Revelar mostra no Finder, Abrir usa o leitor do app, "Abrir no app padrão" usa o aplicativo do macOS; Baixar aparece quando o arquivo falta.
+- **Kobo, Kindle e Apple Books:** Arquivo → Importar biblioteca de (ou Ajustes → Contas). Lê a biblioteca do app no Mac ou um arquivo escolhido; livros com DRM entram só na lista. O Apple Books pode pedir Acesso Total ao Disco (Ajustes do Sistema → Privacidade e Segurança).
+- **Pasta de livros:** Arquivo → Importar pasta de livros… para livros sem DRM comprados fora (Casa do Código, editoras). Escolha a pasta e a loja; o app reconhece cada livro pelo ISBN de dentro do arquivo e não duplica o que você já tem.
 - **Outras lojas:** Arquivo → Importar (⌘I) aceita o CSV de Amazon e outras.
 
 ## Atalhos úteis

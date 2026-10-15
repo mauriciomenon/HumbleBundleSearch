@@ -14,7 +14,17 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   app; importa pedidos e pacotes e baixa os arquivos conferindo o md5. Igual
   ao Humble: cada pacote e cada produto avulso vira uma compra com o próprio
   nome. Jogos, bônus e vouchers vão para Extras
-- **Outras lojas via CSV** (Amazon, Casa do Código…) — linhas com
+- **Kobo, Kindle e Apple Books** (Ajustes → Contas ou Arquivo → Importar
+  biblioteca de): lê a biblioteca do app no Mac (Kobo Desktop ou o leitor
+  Kobo ligado no USB, cache do Kindle para Mac, banco do app Livros) ou um
+  arquivo escolhido. Livros com DRM entram só na lista; os sem DRM ficam
+  ligados ao arquivo. Reimportar não duplica. O Apple Books pode pedir
+  Acesso Total ao Disco
+- **Pasta de livros** (Arquivo → Importar pasta de livros…): livros sem DRM
+  comprados fora (Casa do Código, Packt, O'Reilly, Manning…) entram na loja
+  escolhida; cada livro é identificado pelo ISBN de dentro do arquivo, os
+  formatos do mesmo livro se juntam e um livro que você já tem vira cópia
+- **Outras lojas via CSV** (Amazon, Skeelo…) — linhas com
   ISBN criam edição de verdade e já deduplicam
 - **Extras**: jogos, cupons, assinaturas, prévias "Early
   Access" e revistas ficam numa seção própria, com download, fora de toda
