@@ -330,7 +330,9 @@ struct CoverBadge: View {
 
     var body: some View {
         Group {
-            if let image {
+            // faixa larga (logo da editora gravado como capa) cortada para
+            // caber no retrato virava "REIL…": mostra o selo padrao
+            if let image, image.size.height >= image.size.width * 0.9 {
                 Image(nsImage: image).resizable().scaledToFill()
                     .frame(width: size, height: size * 1.35)
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.22))

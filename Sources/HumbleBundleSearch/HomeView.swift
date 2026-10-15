@@ -11,21 +11,52 @@ struct HomeView: View {
 
     static let pad: CGFloat = 24
     static let gap: CGFloat = 20
+    /// Faixa dos botoes − + ↺ no topo da Home.
+    static let barH: CGFloat = 34
 
-    /// Capa que faz caber 6 colunas e 4 linhas (com folga) na area;
-    /// janela menor = menos colunas. Altura da capa = 1,35 x largura.
-    static func layout(_ size: CGSize) -> (cover: CGFloat, columns: Int) {
+    /// Tamanho escolhido nos botoes − / + (1 = padrao: 6 x 4).
+    @Pref("homeZoom") private var zoom = 1.0
+
+    /// Capa padrao faz caber 6 colunas e 4 linhas (com folga) na area;
+    /// `zoom` aumenta/diminui a partir dela. Altura da capa = 1,35 x largura.
+    static func layout(_ size: CGSize, zoom: Double = 1) -> (cover: CGFloat, columns: Int) {
         let starsH: CGFloat = 26
+        let h = size.height - barH
         let byWidth = (size.width - 2 * pad - 5 * gap) / 6
-        let byHeight = ((size.height - 2 * pad - 3 * gap) / 4 * 0.92 - starsH) / 1.35
-        let cover = max(90, min(byWidth, byHeight).rounded(.down))
-        let cols = Int((size.width - 2 * pad + gap) / (cover + gap))
-        return (cover, max(1, min(6, cols)))
+        let byHeight = ((h - 2 * pad - 3 * gap) / 4 * 0.92 - starsH) / 1.35
+        let cover = max(60, (min(byWidth, byHeight) * zoom).rounded(.down))
+        let fit = Int((size.width - 2 * pad + gap) / (cover + gap))
+        // 6 colunas no padrao; + tira coluna, − poe (6/zoom), nunca alem
+        // do que cabe na largura
+        let wanted = Int((6 / zoom).rounded())
+        return (cover, max(1, min(wanted, fit)))
+    }
+
+    private var zoomBar: some View {
+        HStack(spacing: 4) {
+            Spacer()
+            Button { zoom = max(0.5, zoom - 0.1) } label: { Image(systemName: "minus") }
+                .help("Capas menores")
+                .disabled(zoom <= 0.5)
+            Button { zoom = min(2, zoom + 0.1) } label: { Image(systemName: "plus") }
+                .help("Capas maiores")
+                .disabled(zoom >= 2)
+            Button { zoom = 1 } label: { Image(systemName: "arrow.counterclockwise") }
+                .help("Voltar ao tamanho padrão")
+                .disabled(abs(zoom - 1) < 0.01)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(Palette.accent)
+        .padding(.horizontal, Self.pad)
+        .frame(height: Self.barH)
     }
 
     var body: some View {
         GeometryReader { geo in
-            let (cover, cols) = Self.layout(geo.size)
+            let (cover, cols) = Self.layout(geo.size, zoom: zoom)
+            VStack(spacing: 0) {
+            zoomBar
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.gap),
                                          count: cols),
@@ -46,7 +77,8 @@ struct HomeView: View {
                         }
                     }
                 }
-                .padding(Self.pad)
+                .padding(.horizontal, Self.pad).padding(.bottom, Self.pad)
+            }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

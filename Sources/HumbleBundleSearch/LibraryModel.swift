@@ -40,7 +40,6 @@ enum SidebarSel: Hashable {
 /// zera so os casos que atende.
 enum UICommand: Equatable {
     case addBook, importFile, importFolder, exportCSV, resetColumns, back
-    case goHome, toggleSidebar, toggleList, toggleDetail
     case readSelected, enrichSelected, deleteSelected, mergeSelected
     case focusSearch, advancedConditions
 }

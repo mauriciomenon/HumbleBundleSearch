@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import GRDB
+import ImageIO
 #if canImport(PDFKit)
 import PDFKit
 #endif
@@ -16,13 +17,28 @@ public enum BookCoverExtractor {
     /// ("EPUB","PDF","CBZ"...). Retorna nil se nao extrair — o chamador
     /// mostra a opcao so quando ha arquivo vinculado.
     public static func extract(from path: String, format: String) -> Data? {
+        let found: Data?
         switch format.uppercased() {
-        case "EPUB": return epubCover(path)
-        case "CBZ": return cbzCover(path)
-        case "PDF": return pdfCover(path)
-        case "MOBI", "AZW", "AZW3", "PRC": return mobiCover(path)
+        case "EPUB": found = epubCover(path)
+        case "CBZ": found = cbzCover(path)
+        case "PDF": return pdfCover(path) // pagina 1 renderizada: e a capa
+        case "MOBI", "AZW", "AZW3", "PRC": found = mobiCover(path)
         default: return nil
         }
+        // imagem marcada como capa no EPUB/MOBI as vezes e o logo da
+        // editora (O'Reilly: 400x79) — recusada, o chamador tenta o
+        // proximo arquivo (o PDF da mesma edicao, por ex.)
+        return found.flatMap { looksLikeCover($0) ? $0 : nil }
+    }
+
+    /// Tem forma de capa: retrato ou quase quadrada, e nao minuscula.
+    /// Faixa larga (logo, banner) ou icone nao e capa.
+    public static func looksLikeCover(_ d: Data) -> Bool {
+        guard let src = CGImageSourceCreateWithData(d as CFData, nil),
+              let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = p[kCGImagePropertyPixelWidth] as? Int,
+              let h = p[kCGImagePropertyPixelHeight] as? Int else { return false }
+        return min(w, h) >= 100 && Double(h) >= Double(w) * 0.9
     }
 
     // MARK: - EPUB
@@ -316,12 +332,60 @@ extension LibraryDatabase {
         return nil
     }
 
+    /// Remove capas `book` (tiradas do arquivo) que nao tem forma de capa
+    /// — ex.: logo 400x79 marcado como capa no EPUB. Se era a capa da
+    /// edicao, passa para outra versao registrada (ou fica sem capa ate a
+    /// proxima extracao). Retorna quantas saíram.
+    @discardableResult
+    public func dropBadBookCovers() throws -> Int {
+        struct Bad: FetchableRecord, Decodable { var editionId: Int64; var url: String; var data: Data }
+        let rows: [Bad] = try db.read { d in
+            try Bad.fetchAll(d, sql: """
+                SELECT c.edition_id AS editionId, c.url, b.data
+                FROM edition_covers c JOIN cover_blobs b ON b.url = c.url
+                WHERE c.source = 'book'
+                """)
+        }
+        let bad = rows.filter { !BookCoverExtractor.looksLikeCover($0.data) }
+        guard !bad.isEmpty else { return 0 }
+        try db.write { d in
+            for b in bad {
+                try d.execute(sql: "DELETE FROM edition_covers WHERE edition_id=? AND url=?",
+                              arguments: [b.editionId, b.url])
+                try d.execute(sql: "DELETE FROM cover_blobs WHERE url=? AND NOT EXISTS (SELECT 1 FROM edition_covers WHERE url=?)",
+                              arguments: [b.url, b.url])
+                let current = try String.fetchOne(d, sql:
+                    "SELECT json_extract(extras,'$.cover') FROM editions WHERE id=?",
+                    arguments: [b.editionId])
+                guard current == b.url else { continue }
+                let other = try String.fetchOne(d, sql: """
+                    SELECT url FROM edition_covers WHERE edition_id=?
+                    ORDER BY selected DESC, rowid LIMIT 1
+                    """, arguments: [b.editionId])
+                if let other {
+                    try d.execute(sql: "UPDATE edition_covers SET selected = (url = ?) WHERE edition_id=?",
+                                  arguments: [other, b.editionId])
+                    try d.execute(sql: "UPDATE editions SET extras = json_set(COALESCE(extras,'{}'),'$.cover',?) WHERE id=?",
+                                  arguments: [other, b.editionId])
+                } else {
+                    try d.execute(sql: "UPDATE editions SET extras = json_remove(extras,'$.cover') WHERE id=?",
+                                  arguments: [b.editionId])
+                }
+            }
+        }
+        return bad.count
+    }
+
     /// Extrai capa de TODAS as edições com arquivo vinculado que ainda
     /// não têm candidato `book` — fase do enrichAll. Idempotente: a
     /// query exclui edições já cobertas, então re-rodar não re-renderiza
     /// PDFs nem duplica candidatos. Commit por edição, como o resto do
     /// enrich — um kill no meio não perde o que já saiu.
     public func extractLocalCovers() async throws -> Int {
+        // capas de arquivo ruins gravadas antes (logo no lugar da capa)
+        // saem primeiro: a edicao volta para a fila e extrai de novo
+        let dropped = try dropBadBookCovers()
+        if dropped > 0 { Log.write("enrich", "capas de arquivo sem forma de capa removidas: \(dropped)") }
         let ids: [Int64] = try await db.read { d in
             try Int64.fetchAll(d, sql: """
                 SELECT DISTINCT i.edition_id

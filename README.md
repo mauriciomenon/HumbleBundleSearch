@@ -7,14 +7,18 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 
 ## O que faz
 
-- **Home** (⌘0, casinha na barra lateral e na barra de cima): as capas da
+- **Home** (casinha na barra lateral e na barra de cima): as capas da
   biblioteca com as estrelas embaixo; clique na capa abre a leitura. Na
-  janela cheia cabem 6 colunas e 4 linhas
-- **Estrelas** (1 a 5) em cada livro, na lista e na Home: clique grava, clique
-  na mesma nota apaga. Vale para todas as cópias da mesma obra. Filtro
-  "Avaliação" e ordem "Avaliação" (Exibição → Ordenar por)
-- **Colunas**: barra lateral, lista e detalhe somem e voltam (⌥⌘1, ⌥⌘2, ⌥⌘3
-  ou Exibição). Padrão: barra lateral 20%, lista e detalhe 40% cada
+  janela cheia cabem 6 colunas e 4 linhas; − e + mudam o tamanho e ↺ volta
+  ao padrão
+- **Estrelas** (1 a 5) na ficha do livro (embaixo, rente à capa) e na Home:
+  clique grava, clique na mesma nota apaga. Vale para todas as cópias da
+  mesma obra. Filtro "Avaliação" e ordem "Avaliação" (Exibição → Ordenar por)
+- **Colunas**: cada uma tem seu ícone na barra de cima para sumir e voltar
+  (barra lateral, lista e detalhe). Padrão: barra lateral 20%, lista e
+  detalhe 40% cada
+- **Capas**: imagem tirada do arquivo que não tem forma de capa (logo da
+  editora, faixa larga) é recusada; "Completar dados" troca as já gravadas
 - **Importa suas compras do Humble** (export JSON, ou sync direto pela API
   depois de entrar na conta pela janela de login do app) — idempotente,
   reimportar nunca duplica

@@ -44,12 +44,12 @@ private func png(_ w: Int, _ h: Int) -> Data {
     let pages = dir.appendingPathComponent("pages")
     try FileManager.default.createDirectory(at: pages.appendingPathComponent("__MACOSX"),
                                             withIntermediateDirectories: true)
-    let cover = png(4, 6)
+    let cover = png(400, 600)
     // lixo do Finder e "jpg" que nao e imagem ordenam antes da capa
     try Data("junk".utf8).write(to: pages.appendingPathComponent("__MACOSX/._000.png"))
     try Data("not an image".utf8).write(to: pages.appendingPathComponent("000.jpg"))
     try cover.write(to: pages.appendingPathComponent("001.png"))
-    try png(8, 8).write(to: pages.appendingPathComponent("002.png"))
+    try png(800, 800).write(to: pages.appendingPathComponent("002.png"))
 
     let cbz = dir.appendingPathComponent("comic.cbz")
     let p = Process()
@@ -61,4 +61,35 @@ private func png(_ w: Int, _ h: Int) -> Data {
 
     #expect(BookCoverExtractor.cbzCover(cbz.path) == cover)
     #expect(BookCoverExtractor.extract(from: cbz.path, format: "cbz") == cover)
+}
+
+/// Logo da editora marcado como capa no EPUB (O'Reilly 400x79) nao e capa;
+/// a limpeza tira a versao ruim e devolve a edicao a outra capa.
+@Test func bannerIsNotACoverAndIsDropped() async throws {
+    #expect(BookCoverExtractor.looksLikeCover(png(400, 79)) == false)
+    #expect(BookCoverExtractor.looksLikeCover(png(40, 60)) == false)
+    #expect(BookCoverExtractor.looksLikeCover(png(400, 600)) == true)
+    #expect(BookCoverExtractor.looksLikeCover(png(500, 500)) == true)
+    #expect(BookCoverExtractor.looksLikeCover(Data("lixo".utf8)) == false)
+
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    let item = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Livro", machineName: "l"))
+    _ = try await lib.enrichMissing { t, _ in var d = EditionDraft(); d.title = t; return d }
+    let eid = try #require(try await lib.items(purchaseId: p).first { $0.id == item }?.editionId)
+
+    let good = "https://example.com/capa.jpg"
+    let bad = "book://cover/banner"
+    try await lib.db.write { d in
+        try CoverStore.put(d, png(400, 600), URL(string: good)!)
+        try CoverStore.put(d, png(400, 79), URL(string: bad)!)
+    }
+    _ = try await lib.addCoverCandidate(eid, url: good, source: "openlibrary")
+    _ = try await lib.addCoverCandidate(eid, url: bad, source: "book", select: true)
+    #expect(try await lib.editionInfo(itemId: item)?.coverURL?.absoluteString == bad)
+
+    #expect(try await lib.dropBadBookCovers() == 1)
+    #expect(try await lib.editionInfo(itemId: item)?.coverURL?.absoluteString == good)
+    #expect(try await lib.dropBadBookCovers() == 0)
 }

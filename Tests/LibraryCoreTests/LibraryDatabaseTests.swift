@@ -1679,7 +1679,8 @@ import GRDB
     try d.write(to: f)
     defer { try? FileManager.default.removeItem(at: f) }
     #expect(BookCoverExtractor.mobiCover(f.path) == jpeg)
-    #expect(BookCoverExtractor.extract(from: f.path, format: "mobi") == jpeg)
+    // bytes JPEG falsos (sem dimensoes) nao tem forma de capa: extract recusa
+    #expect(BookCoverExtractor.extract(from: f.path, format: "mobi") == nil)
     // arquivo truncado / nao-mobi → nil, sem crash
     #expect(BookCoverExtractor.mobiCover("/etc/hosts") == nil)
 }

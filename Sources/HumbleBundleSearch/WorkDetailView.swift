@@ -63,7 +63,14 @@ struct WorkDetailView: View {
                                 FormatChip(format: s)
                             }
                         }
+                        // mesmo lugar da ficha do livro: pe da secao, rente
+                        // a borda de baixo da capa, alinhadas ao chip de cima
+                        Spacer(minLength: 0)
+                        StarRating(rating: work.rating, size: 16) { r in
+                            Task { await model.setRating(workId: work.id, r) }
+                        }
                     }
+                    .frame(minHeight: 64 * 1.35, alignment: .top)
                 }
                 if let b = work.bundles {
                     Text(b).font(uiStyle(.caption)).foregroundStyle(.secondary)
