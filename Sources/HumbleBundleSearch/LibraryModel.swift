@@ -16,6 +16,8 @@ enum SidebarSel: Hashable {
     /// fora de toda contagem de livros
     case extras
     case purchase(Int64)
+    /// Compra (pedido na loja) - aba COMPRAS; varios bundles na Fanatical
+    case order(String)
 
     var key: String {
         switch self {
@@ -28,6 +30,7 @@ enum SidebarSel: Hashable {
         case .search: "search"
         case .books: "books"
         case .purchase(let id): "p\(id)"
+        case .order(let k): "o\(k)"
         }
     }
 
@@ -242,10 +245,14 @@ final class LibraryModel {
     var purchaseReversed = false {
         didSet { PrefStore.shared.set("purchaseReversed", purchaseReversed) }
     }
+    /// Lojas de Z a A (agrupado por loja)
+    var purchaseStoresReversed = false {
+        didSet { PrefStore.shared.set("purchaseStoresReversed", purchaseStoresReversed) }
+    }
     var pendingOnly = false
     /// ordem com que `purchases` foi lida (recarrega so se mudar)
     private var purchasesSortedBy: String?
-    private var purchaseOrderKey: String { "\(purchaseSort.rawValue)|\(purchaseReversed)" }
+    private var purchaseOrderKey: String { "\(purchaseSort.rawValue)|\(purchaseReversed)|\(purchaseStoresReversed)" }
     var dupOnly = false
     var selection: SidebarSel = .home
     var uiCommand: UICommand?
@@ -256,7 +263,7 @@ final class LibraryModel {
     /// que o usuario nem via (revisao codex, 14/10).
     var showsItemList: Bool {
         switch selection {
-        case .all, .extras, .purchase: true
+        case .all, .extras, .purchase, .order: true
         default: false
         }
     }
@@ -293,6 +300,9 @@ final class LibraryModel {
     var selectedPurchaseId: Int64? {
         if case .purchase(let id) = selection { id } else { nil }
     }
+
+    /// Compras (pedidos) na ordem dos bundles - aba COMPRAS.
+    var orders: [OrderRow] { OrderRow.group(purchases) }
 
     /// Onde o usuario estava antes de um salto programatico (Ver obra,
     /// outra copia, barra de stats, Comparar) — o "Voltar" restaura
@@ -368,6 +378,7 @@ final class LibraryModel {
         purchaseSort = PrefStore.shared.get("purchaseSort", as: String.self)
             .flatMap(LibraryDatabase.PurchaseSort.init) ?? .store
         purchaseReversed = PrefStore.shared.get("purchaseReversed", as: Bool.self) ?? false
+        purchaseStoresReversed = PrefStore.shared.get("purchaseStoresReversed", as: Bool.self) ?? false
         do {
             if !old.isEmpty {
                 try await db.adoptPrefs(old)
@@ -489,6 +500,8 @@ final class LibraryModel {
         case .extras: "Extras"
         case .purchase(let id):
             purchases.first { $0.id == id }?.title ?? "bundle"
+        case .order(let k):
+            orders.first { $0.id == k }?.title ?? "compra"
         }
     }
 
@@ -660,7 +673,8 @@ final class LibraryModel {
             }
         }
         purchases = await read("compras", purchases) {
-            try await db.purchaseRows(sort: purchaseSort, reversed: purchaseReversed)
+            try await db.purchaseRows(sort: purchaseSort, reversed: purchaseReversed,
+                                    storesReversed: purchaseStoresReversed)
         }
         purchasesSortedBy = purchaseOrderKey
         works = await read("obras", works) { try await db.workRows() }
@@ -701,7 +715,8 @@ final class LibraryModel {
             // (antes: a cada tecla na busca)
             if purchaseOrderKey != purchasesSortedBy {
                 purchases = await read("bundles") {
-                    try await db?.purchaseRows(sort: purchaseSort, reversed: purchaseReversed)
+                    try await db?.purchaseRows(sort: purchaseSort, reversed: purchaseReversed,
+                                    storesReversed: purchaseStoresReversed)
                 } ?? purchases
                 purchasesSortedBy = purchaseOrderKey
             }
@@ -724,6 +739,13 @@ final class LibraryModel {
                 // detalhe caía num fallback duplicado
                 items = (try await db?.itemRows(
                     purchaseId: selectedPurchaseId, sort: sortMode)) ?? []
+            case .order(let key):
+                // livros de todos os bundles do pedido, na ordem da lista
+                var rows: [ItemRow] = []
+                for pid in orders.first(where: { $0.id == key })?.purchaseIds ?? [] {
+                    rows += (try await db?.itemRows(purchaseId: pid, sort: sortMode)) ?? []
+                }
+                items = rows
             case .extras:
                 items = (try await db?.itemRows(scope: .extras, sort: sortMode)) ?? []
             case .home:

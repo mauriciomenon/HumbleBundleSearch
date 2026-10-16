@@ -748,3 +748,26 @@ private func tempDir() throws -> URL {
         #expect(!RateGate.isPublicHTTPS(URL(string: bad)!), "\(bad)")
     }
 }
+
+/// Aba COMPRAS: os bundles de um pedido da Fanatical viram uma compra so;
+/// na Humble cada compra e o proprio bundle. Lojas A→Z e Z→A.
+@Test func ordersGroupBundlesAndStoresSortBothWays() async throws {
+    let lib = try LibraryDatabase()
+    let f = try await lib.upsertStore(name: "fanatical")
+    let h = try await lib.upsertStore(name: "humble")
+    for (k, t) in [("fanatical:o1:a", "Bundle A"), ("fanatical:o1:b", "Bundle B"), ("fanatical:o2:c", "Solo")] {
+        _ = try await lib.upsertPurchase(Purchase(storeId: f, remoteKey: k, title: t, purchasedAt: "2024-11-25T10:00:00Z"))
+    }
+    _ = try await lib.upsertPurchase(Purchase(storeId: h, remoteKey: "gk1", title: "Humble X", purchasedAt: "2024-01-01"))
+
+    let rows = try await lib.purchaseRows(sort: .store)
+    let orders = OrderRow.group(rows)
+    #expect(orders.count == 3)
+    let o1 = try #require(orders.first { $0.id == "fanatical:o1" })
+    #expect(o1.purchaseIds.count == 2 && o1.title == "Pedido de 2024-11-25")
+    #expect(orders.first { $0.id == "fanatical:o2" }?.title == "Solo")
+    #expect(orders.first { $0.id == "gk1" }?.title == "Humble X")
+
+    #expect(try await lib.purchaseRows(sort: .store).first?.store == "fanatical")
+    #expect(try await lib.purchaseRows(sort: .store, storesReversed: true).first?.store == "humble")
+}

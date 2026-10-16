@@ -166,6 +166,50 @@ public struct PurchaseRow: Decodable, FetchableRecord, Sendable, Identifiable {
     public var currency: String?
     public var store: String?
     public var itemCount: Int
+    public var remoteKey: String = ""
+
+    /// Pedido (compra) a que este bundle pertence. Fanatical: um pedido
+    /// traz varios bundles — chave "fanatical:<pedido>:<item>" → pedido.
+    /// Nas outras lojas a compra e o proprio registro.
+    public var orderKey: String {
+        let parts = remoteKey.split(separator: ":", omittingEmptySubsequences: false)
+        if store == "fanatical", parts.count >= 3 { return parts[0 ... 1].joined(separator: ":") }
+        return remoteKey.isEmpty ? "id:\(id)" : remoteKey
+    }
+}
+
+/// Compra (pedido na loja) com os bundles que vieram nela — aba COMPRAS.
+public struct OrderRow: Sendable, Identifiable, Hashable {
+    public var id: String
+    public var store: String?
+    public var purchasedAt: String?
+    public var purchaseIds: [Int64]
+    public var bundleTitles: [String]
+    public var itemCount: Int
+
+    /// Um bundle so: o nome dele; varios: "Pedido de AAAA-MM-DD".
+    public var title: String {
+        bundleTitles.count == 1 ? bundleTitles[0] : "Pedido de \(purchasedAt.map { String($0.prefix(10)) } ?? "?")"
+    }
+
+    /// Agrupa os bundles (na ordem recebida) por pedido; a ordem do 1o
+    /// bundle de cada pedido define a ordem dos pedidos.
+    public static func group(_ rows: [PurchaseRow]) -> [OrderRow] {
+        var out: [OrderRow] = []
+        var at: [String: Int] = [:]
+        for r in rows {
+            if let i = at[r.orderKey] {
+                out[i].purchaseIds.append(r.id)
+                out[i].bundleTitles.append(r.title)
+                out[i].itemCount += r.itemCount
+            } else {
+                at[r.orderKey] = out.count
+                out.append(OrderRow(id: r.orderKey, store: r.store, purchasedAt: r.purchasedAt,
+                                    purchaseIds: [r.id], bundleTitles: [r.title], itemCount: r.itemCount))
+            }
+        }
+        return out
+    }
 }
 
 /// Linha de histórico de sync (auditoria).
@@ -360,17 +404,19 @@ public actor LibraryDatabase {
 
     /// `reversed`: mais antigo primeiro (data, por loja) ou Z→A (nome). A
     /// ordem das lojas entre si nao inverte.
-    public func purchaseRows(sort: PurchaseSort = .recent, reversed: Bool = false) throws -> [PurchaseRow] {
+    /// `storesReversed`: lojas de Z a A (agrupado por loja).
+    public func purchaseRows(sort: PurchaseSort = .recent, reversed: Bool = false,
+                             storesReversed: Bool = false) throws -> [PurchaseRow] {
         let date = reversed ? "p.purchased_at ASC" : "p.purchased_at DESC"
         let order = switch sort {
         case .title: reversed ? "p.title COLLATE NOCASE DESC" : "p.title COLLATE NOCASE"
         case .recent: date
-        case .store: "COALESCE(s.name,'') COLLATE NOCASE, \(date)"
+        case .store: "COALESCE(s.name,'') COLLATE NOCASE \(storesReversed ? "DESC" : "ASC"), \(date)"
         }
         return try db.read { d in
             try PurchaseRow.fetchAll(d, sql: """
                 SELECT p.id, p.title, p.purchased_at, p.total_cents, p.currency,
-                       s.name AS store,
+                       s.name AS store, p.remote_key,
                        (SELECT COUNT(*) FROM items i WHERE i.purchase_id = p.id) AS item_count
                 FROM purchases p
                 LEFT JOIN stores s ON s.id = p.store_id

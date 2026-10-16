@@ -132,6 +132,8 @@ struct LibraryView: View {
     // cada coluna pode sumir pelo seu icone na barra de cima: barra lateral
     // (icone do sistema), lista e detalhe (lembradas entre sessoes)
     @Pref("showListCol") private var showListCol = true
+    /// Aba da barra lateral: "bundles" (padrao) ou "orders" (compras)
+    @Pref("sidebarPurchaseTab") private var purchaseTab = "bundles"
     @Pref("showDetailCol") private var showDetailCol = true
 
     /// Coluna do meio: filtros + lista (ou ficha do bundle). Com as duas
@@ -778,6 +780,21 @@ struct LibraryView: View {
                     .textCase(.uppercase)
             }
             Section {
+              if purchaseTab == "orders" {
+                // COMPRAS: o pedido na loja; na Fanatical um pedido traz
+                // varios bundles (a aba BUNDLES mostra cada um)
+                ForEach(model.orders) { o in
+                    if model.purchaseSort == .store,
+                       o.id == model.orders.first(where: { $0.store == o.store })?.id {
+                        Text(storeLabel(o.store))
+                            .font(rounded(.caption2, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 6)
+                    }
+                    OrderRowView(order: o)
+                        .tag(SidebarSel.order(o.id))
+                }
+              } else {
                 ForEach(model.purchases) { p in
                     // por loja: titulo da loja antes do 1o bundle dela (linha
                     // sem tag — nao seleciona)
@@ -798,6 +815,7 @@ struct LibraryView: View {
                             }
                         }
                 }
+              }
             } header: {
                 // separador marcante + ordenação — o bloco de navegação
                 // (Biblioteca) fica separado das compras reais por uma
@@ -808,10 +826,15 @@ struct LibraryView: View {
                         .frame(height: 2)
                         .frame(maxWidth: .infinity)
                     HStack {
-                        Label("Bundles", systemImage: "shippingbox.fill")
-                            .font(rounded(.caption, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
+                        // abas: BUNDLES (padrao, como antes) | COMPRAS
+                        Button { purchaseTab = "bundles" } label: {
+                            Label("Bundles", systemImage: "shippingbox.fill")
+                                .font(rounded(.caption, weight: .bold))
+                                .textCase(.uppercase)
+                                .foregroundStyle(purchaseTab == "orders" ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Bundles: coleções de livros (uma compra da Fanatical pode ter vários)")
                         Menu {
                             Picker("Agrupar e ordenar", selection: $model.purchaseSort) {
                                 Text("Por loja").tag(LibraryDatabase.PurchaseSort.store)
@@ -824,13 +847,30 @@ struct LibraryView: View {
                                 Text(model.purchaseSort == .title ? "Z → A" : "Mais antigo primeiro").tag(true)
                             }
                             .pickerStyle(.inline)
+                            if model.purchaseSort == .store {
+                                Picker("Lojas", selection: $model.purchaseStoresReversed) {
+                                    Text("Lojas A → Z").tag(false)
+                                    Text("Lojas Z → A").tag(true)
+                                }
+                                .pickerStyle(.inline)
+                            }
                         } label: {
                             Image(systemName: "arrow.up.arrow.down.circle")
                                 .foregroundStyle(.secondary)
                         }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden)
                         .fixedSize()
-                        .help("Agrupar e ordenar os bundles")
+                        .help("Agrupar e ordenar os bundles e as compras")
+                        // espaco de reserva entre as duas abas
+                        Spacer().frame(width: 18)
+                        Button { purchaseTab = "orders" } label: {
+                            Label("Compras", systemImage: "cart.fill")
+                                .font(rounded(.caption, weight: .bold))
+                                .textCase(.uppercase)
+                                .foregroundStyle(purchaseTab == "orders" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Compras: cada pedido na loja, com todos os bundles que vieram nele")
                         Spacer(minLength: 0)
                     }
                 }
@@ -1339,6 +1379,33 @@ struct PurchaseRowView: View {
             }
             .font(uiStyle(.caption)).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Linha da aba COMPRAS: pedido com quantos bundles e itens vieram nele.
+struct OrderRowView: View {
+    let order: OrderRow
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(order.title).lineLimit(2)
+                .font(rounded(.callout, weight: .medium))
+            HStack(spacing: 4) {
+                if let store = order.store {
+                    Text(storeDisplayName(store)).font(rounded(.caption2, weight: .bold))
+                        .foregroundStyle(Palette.accent)
+                    Text("·")
+                }
+                Text(String(order.purchasedAt?.prefix(10) ?? ""))
+                if order.purchaseIds.count > 1 {
+                    Text("·")
+                    Text("\(order.purchaseIds.count) bundles").monospacedDigit()
+                }
+                Text("·")
+                Text(order.itemCount == 1 ? "1 item" : "\(order.itemCount) itens").monospacedDigit()
+            }
+            .font(uiStyle(.caption)).foregroundStyle(.secondary)
+        }
+        .help(order.bundleTitles.joined(separator: "\n"))
     }
 }
 
