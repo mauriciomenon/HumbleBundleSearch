@@ -148,7 +148,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 
 ## Pendências (15/10)
 
-- [ ] **Amanhã, 1º:** vários livros sem capa mesmo com o arquivo presente e abrindo normal no leitor (descobrir por que a extração não gravou capa: sem candidato `book`? PDF sem página 1? EPUB com logo recusado e sem 2º arquivo?)
+- [x] Livros sem capa com arquivo presente: era a capa aberta da gráfica (PDF em paisagem) recusada pela tela; EPUB/MOBI/CBZ agora vêm antes do PDF e o PDF em paisagem fica só com a capa (16/10). Limpeza de capas não remove mais a escolhida à mão
 - [ ] Usuário aprovar a v1.5.0 no app → `git tag v1.5.0`, `gh release create`, `glab release create`
 - [ ] Google Play: criar cliente OAuth "App para computador", conectar e ajustar o mapeamento com a resposta real
 - [ ] Takeout: testar com exportação real
@@ -156,7 +156,8 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Rodar "Completar dados" no banco real para trocar as capas ruins (logo no lugar da capa)
 - [ ] Seleção pulou para a Home ao ocultar a lista (1 vez, aviso "reentrant NSTableView"); não reproduziu
 - [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos; capa do Kobo
-- [ ] ISBN do corpo do EPUB; livro do Takeout + API aparece duas vezes
+- [x] Livro do Takeout + API aparecia duas vezes: junta por ISBN com título igual ou pela chave título+autor (16/10)
+- [ ] ISBN do corpo do EPUB
 - [ ] Inventário visual de Estatísticas, Pesquisa, Ajustes, Extras, Baixar livros
 
 ## Releases

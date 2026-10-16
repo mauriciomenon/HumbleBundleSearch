@@ -419,7 +419,8 @@ extension LibraryDatabase {
     public func importPlatform(_ p: EbookPlatform, _ books: [PlatformBook]) throws -> PlatformResult {
         var r = PlatformResult()
         let storeId = try upsertStore(name: p.store)
-        for b in books {
+        for var b in books {
+            if let k = try existingPlatformKey(storeId: storeId, store: p.store, b) { b.key = k }
             let pid = try upsertPurchase(Purchase(storeId: storeId, remoteKey: b.key,
                                                   title: b.title, purchasedAt: b.purchasedAt))
             var extras: [String: String] = [:]
@@ -471,5 +472,52 @@ extension LibraryDatabase {
         try recordSync(source: p.store, purchasesSeen: r.books)
         Log.write("sync", "\(p.store): \(r.books) livros, \(r.files) arquivos sem DRM")
         return r
+    }
+
+    /// Chave da compra ja gravada nesta loja para o mesmo livro com outra
+    /// chave — API (volumeId) e Takeout (ISBN ou titulo+autor) do mesmo
+    /// livro viravam duas compras. Casa por ISBN da edicao ou pela chave
+    /// fraca de titulo+autor. nil: livro novo (ou mesma chave).
+    /// ponytail: Takeout so com titulo depois da API sem ISBN ainda duplica
+    /// — casar por titulo+autor da obra se aparecer na exportacao real.
+    func existingPlatformKey(storeId: Int64, store: String, _ b: PlatformBook) throws -> String? {
+        let isbns = Array(Set((b.isbns + [b.isbn].compactMap { $0 })
+            .compactMap(Self.isbn13Normalized)))
+        let weak = "\(store):title:" + FolderImport.storeKey(b.title)
+            + "|" + FolderImport.storeKey(b.authors.first ?? "")
+        // dois volumeIds sao dois volumes da loja, mesmo com ISBN igual:
+        // so junta quando um dos lados tem chave fraca (isbn:/title:)
+        let isWeak = b.key.hasPrefix("\(store):isbn:") || b.key.hasPrefix("\(store):title:")
+        return try db.read { d in
+            if !isbns.isEmpty {
+                let marks = Array(repeating: "?", count: isbns.count).joined(separator: ",")
+                let args = StatementArguments([storeId, b.key, isWeak, store + ":isbn:%",
+                                               store + ":title:%"] as [any DatabaseValueConvertible])
+                    + StatementArguments(isbns) + StatementArguments(isbns)
+                // ISBN igual com titulo diferente nao junta: juntar renomearia
+                // a compra existente — em duvida, dois registros
+                let t = FolderImport.storeKey(b.title)
+                let sameTitle = { (o: String) in
+                    let o = FolderImport.storeKey(o)
+                    return !o.isEmpty && !t.isEmpty && (o.hasPrefix(t) || t.hasPrefix(o))
+                }
+                let rows = try Row.fetchAll(d, sql: """
+                    SELECT p.remote_key, p.title FROM purchases p
+                    JOIN items i ON i.purchase_id = p.id
+                    JOIN editions e ON e.id = i.edition_id
+                    WHERE p.store_id = ? AND p.remote_key <> ?
+                      AND (? OR p.remote_key LIKE ? OR p.remote_key LIKE ?)
+                      AND (e.isbn13 IN (\(marks))
+                           OR EXISTS (SELECT 1 FROM edition_isbns x
+                                      WHERE x.edition_id = e.id AND x.isbn13 IN (\(marks))))
+                    ORDER BY p.id
+                    """, arguments: args)
+                if let r = rows.first(where: { sameTitle($0["title"]) }) { return r["remote_key"] }
+            }
+            guard weak != b.key else { return nil }
+            return try String.fetchOne(d, sql: """
+                SELECT remote_key FROM purchases WHERE store_id = ? AND remote_key = ?
+                """, arguments: [storeId, weak])
+        }
     }
 }

@@ -271,3 +271,37 @@ private func makeTakeout() throws -> URL {
     }
     #expect(links == 0)
 }
+
+/// O mesmo livro pela API (chave = volumeId) e pelo Takeout (sem volumeId:
+/// chave por ISBN ou por titulo+autor) aparecia duas vezes. A segunda
+/// importacao reaproveita a compra que ja existe na loja.
+@Test func takeoutAndApiDoNotDuplicate() async throws {
+    let lib = try LibraryDatabase()
+    func purchases() async throws -> Int {
+        try await lib.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM purchases") ?? 0 }
+    }
+    // API primeiro, Takeout depois com o mesmo ISBN
+    var api = PlatformBook(key: "googleplay:VOL123", title: "Livro A")
+    api.authors = ["Ana"]; api.isbn = "9780134685991"; api.isbns = ["9780134685991"]
+    _ = try await lib.importPlatform(.googleplay, [api])
+    let tk = GooglePlayTakeout.make(title: "Livro A", authors: ["Ana"],
+                                    isbns: ["0134685997"], volumeId: nil, fields: [:])
+    #expect(tk.key != api.key)
+    _ = try await lib.importPlatform(.googleplay, [tk])
+    #expect(try await purchases() == 1)
+
+    // Takeout primeiro so com titulo+autor, API depois com volumeId
+    let weak = GooglePlayTakeout.make(title: "Livro  B", authors: ["Bia"],
+                                      isbns: [], volumeId: nil, fields: [:])
+    _ = try await lib.importPlatform(.googleplay, [weak])
+    var api2 = PlatformBook(key: "googleplay:VOL456", title: "livro b")
+    api2.authors = ["Bia"]
+    _ = try await lib.importPlatform(.googleplay, [api2])
+    #expect(try await purchases() == 2)
+
+    // livro diferente continua entrando
+    var other = PlatformBook(key: "googleplay:VOL789", title: "Livro C")
+    other.authors = ["Ana"]
+    _ = try await lib.importPlatform(.googleplay, [other])
+    #expect(try await purchases() == 3)
+}
