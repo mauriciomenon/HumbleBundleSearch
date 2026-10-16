@@ -9,7 +9,8 @@ DEST="/Applications/HumbleBundleSearch.app"
 [[ -x "$NEW/Contents/MacOS/HumbleBundleSearch" ]] || { echo "empacote antes (Scripts/package_app.sh)"; exit 2; }
 
 if pgrep -f "^$DEST/Contents/MacOS/HumbleBundleSearch" >/dev/null; then
-  osascript -e 'tell application id "com.menon.humblebundlesearch" to quit' || true
+  # pelo caminho: o pacote do repo tem o mesmo bundle id e o "id" errava o alvo
+  osascript -e "tell application \"$DEST\" to quit" || true
   for _ in $(seq 1 30); do
     pgrep -f "^$DEST/Contents/MacOS/HumbleBundleSearch" >/dev/null || break
     sleep 1
