@@ -649,6 +649,40 @@ struct LibraryView: View {
         selectedItems = []; selectedWorks = []
     }
 
+    /// Linha da secao de bundles/compras: rotulo de loja ou item, cada um
+    /// com id proprio (rotulo e 1o item no mesmo elemento viravam uma linha).
+    enum SideRow: Identifiable {
+        case store(String?, Int)
+        case purchase(PurchaseRow)
+        case order(OrderRow)
+        var id: String {
+            switch self {
+            case .store(let s, let i): "s:\(i):\(s ?? "")"
+            case .purchase(let p): "p:\(p.id)"
+            case .order(let o): "o:\(o.id)"
+            }
+        }
+    }
+
+    /// Linhas da aba atual, com o rotulo de cada loja antes do 1o item dela
+    /// quando agrupado por loja.
+    private var sideRows: [SideRow] {
+        let byStore = model.purchaseSort == .store
+        var out: [SideRow] = []
+        var last: String?? = .none
+        func label(_ s: String?) {
+            guard byStore, last != .some(s) else { return }
+            last = .some(s)
+            out.append(.store(s, out.count))
+        }
+        if purchaseTab == "orders" {
+            for o in model.orders { label(o.store); out.append(.order(o)) }
+        } else {
+            for p in model.purchases { label(p.store); out.append(.purchase(p)) }
+        }
+        return out
+    }
+
     /// Baixar livros: secao da area principal (antes, janela propria).
     private func openBooks() {
         model.showBooks(items: selectedItems, works: selectedWorks)
@@ -780,42 +814,32 @@ struct LibraryView: View {
                     .textCase(.uppercase)
             }
             Section {
-              if purchaseTab == "orders" {
-                // COMPRAS: o pedido na loja; na Fanatical um pedido traz
-                // varios bundles (a aba BUNDLES mostra cada um)
-                ForEach(model.orders) { o in
-                    if model.purchaseSort == .store,
-                       o.id == model.orders.first(where: { $0.store == o.store })?.id {
-                        Text(storeLabel(o.store))
+                // cada linha com identidade PROPRIA: o rotulo da loja e o 1o
+                // bundle saiam do mesmo item do ForEach (mesmo id) e a lista
+                // os tratava como uma linha so — a 1a compra de cada loja
+                // ficava com espacamento/realce diferente das outras
+                ForEach(sideRows) { r in
+                    switch r {
+                    case .store(let s, _):
+                        Text(storeLabel(s))
                             .font(rounded(.caption2, weight: .bold))
                             .foregroundStyle(.secondary)
                             .padding(.top, 6)
-                    }
-                    OrderRowView(order: o)
-                        .tag(SidebarSel.order(o.id))
-                }
-              } else {
-                ForEach(model.purchases) { p in
-                    // por loja: titulo da loja antes do 1o bundle dela (linha
-                    // sem tag — nao seleciona)
-                    if model.purchaseSort == .store,
-                       p.id == model.purchases.first(where: { $0.store == p.store })?.id {
-                        Text(storeLabel(p.store))
-                            .font(rounded(.caption2, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 6)
-                    }
-                    PurchaseRowView(purchase: p)
-                        .tag(SidebarSel.purchase(p.id))
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                deleteConfirm = p
-                            } label: {
-                                Label("Apagar compra", systemImage: "trash")
+                    case .order(let o):
+                        OrderRowView(order: o)
+                            .tag(SidebarSel.order(o.id))
+                    case .purchase(let p):
+                        PurchaseRowView(purchase: p)
+                            .tag(SidebarSel.purchase(p.id))
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    deleteConfirm = p
+                                } label: {
+                                    Label("Apagar compra", systemImage: "trash")
+                                }
                             }
-                        }
+                    }
                 }
-              }
             } header: {
                 // separador marcante + ordenação — o bloco de navegação
                 // (Biblioteca) fica separado das compras reais por uma
@@ -845,8 +869,10 @@ struct LibraryView: View {
                         }
                         .buttonStyle(.plain)
                         .help("Compras: cada pedido na loja, com todos os bundles que vieram nele")
-                        // ordenar vale para as duas abas: depois delas, a
-                        // esquerda (o Ocultar do hover nao empurra)
+                        Spacer(minLength: 8)
+                        // ordenar vale para as duas abas: canto direito, com
+                        // reserva fixa para o "Ocultar" do hover — nao muda
+                        // de lugar quando ele aparece
                         Menu {
                             Picker("Agrupar e ordenar", selection: $model.purchaseSort) {
                                 Text("Por loja").tag(LibraryDatabase.PurchaseSort.store)
@@ -873,7 +899,8 @@ struct LibraryView: View {
                         .menuStyle(.borderlessButton).menuIndicator(.hidden)
                         .fixedSize()
                         .help("Agrupar e ordenar os bundles e as compras")
-                        Spacer(minLength: 0)
+                        // reserva do "Ocultar" que o macOS mostra no hover
+                        Color.clear.frame(width: 52, height: 1)
                     }
                 }
                 .padding(.top, 8)
