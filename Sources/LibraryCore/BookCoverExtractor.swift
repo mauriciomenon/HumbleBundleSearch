@@ -359,7 +359,11 @@ extension LibraryDatabase {
                 SELECT c.edition_id AS editionId, c.url, b.data
                 FROM edition_covers c JOIN cover_blobs b ON b.url = c.url
                 WHERE c.source = 'book'
+                  AND NOT EXISTS (SELECT 1 FROM field_sources fs WHERE fs.subject = 'edition'
+                                  AND fs.subject_id = c.edition_id AND fs.field = 'capa'
+                                  AND fs.source LIKE '%manual%')
                 """)
+            // capa escolhida a mao nunca sai, mesmo larga: a escolha e sua
         }
         let bad = rows.filter { !BookCoverExtractor.looksLikeCover($0.data) }
         guard !bad.isEmpty else { return 0 }

@@ -153,3 +153,21 @@ private func onePagePDF(_ url: URL, _ w: CGFloat, _ h: CGFloat) throws {
     let url = try #require(try await lib.extractEditionCover(editionId: eid))
     #expect(try await lib.db.read { try CoverStore.data($0, URL(string: url)!) } == cover)
 }
+
+/// Capa escolhida a mao fica, mesmo sem forma de capa: a limpeza
+/// automatica nao passa por cima da escolha do usuario.
+@Test func manualBookCoverSurvivesCleanup() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    let item = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Livro", machineName: "l"))
+    _ = try await lib.enrichMissing { t, _ in var d = EditionDraft(); d.title = t; return d }
+    let eid = try #require(try await lib.items(purchaseId: p).first { $0.id == item }?.editionId)
+    let wide = "book://cover/wide"
+    try await lib.db.write { try CoverStore.put($0, png(900, 556), URL(string: wide)!) }
+    _ = try await lib.addCoverCandidate(eid, url: wide, source: "book")
+    try await lib.selectEditionCover(eid, url: wide)
+
+    #expect(try await lib.dropBadBookCovers() == 0)
+    #expect(try await lib.editionInfo(itemId: item)?.coverURL?.absoluteString == wide)
+}
