@@ -227,3 +227,29 @@ private func onePagePDF(_ url: URL, _ w: CGFloat, _ h: CGFloat) throws {
     #expect(BookCoverExtractor.mobiCover(dir.path) == nil)
     #expect(Date().timeIntervalSince(start) < 2)
 }
+
+/// Conserto automatico ao abrir o app: troca a capa de arquivo ruim que tem
+/// substituta valida, faz copia antes, e roda uma vez so por versao da regra.
+@Test func repairBookCoversRunsOncePerRuleVersion() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lib = try LibraryDatabase(path: dir.appendingPathComponent("lib.sqlite").path)
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    let item = try await lib.upsertItem(Item(purchaseId: p, remoteName: "Livro", machineName: "l"))
+    _ = try await lib.enrichMissing { t, _ in var d = EditionDraft(); d.title = t; return d }
+    let eid = try #require(try await lib.items(purchaseId: p).first { $0.id == item }?.editionId)
+    let good = "https://example.com/capa.jpg", wide = "book://cover/aberta"
+    try await lib.db.write { d in
+        try CoverStore.put(d, png(400, 600), URL(string: good)!)
+        try CoverStore.put(d, png(900, 556), URL(string: wide)!)
+    }
+    _ = try await lib.addCoverCandidate(eid, url: good, source: "openlibrary")
+    _ = try await lib.addCoverCandidate(eid, url: wide, source: "book", select: true)
+
+    let backups = dir.appendingPathComponent("backups")
+    #expect(try await lib.repairBookCoversIfNeeded(backupDir: backups) == 1)
+    #expect(try await lib.editionInfo(itemId: item)?.coverURL?.absoluteString == good)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: backups.path).contains { $0.hasPrefix("pre-capas-") })
+    #expect(try await lib.repairBookCoversIfNeeded(backupDir: backups) == nil)
+}

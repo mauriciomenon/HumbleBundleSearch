@@ -417,6 +417,32 @@ extension LibraryDatabase {
         }
     }
 
+    /// Versao da regra de capa de arquivo (forma de capa, capa aberta de
+    /// PDF). Subir quando a regra mudar: o app refaz as capas ruins de novo.
+    public static let bookCoverRuleVersion = 2
+
+    /// Conserto automatico, uma vez por versao da regra: capas de arquivo
+    /// gravadas pelas regras antigas (logo, capa aberta) sao extraidas de
+    /// novo e trocadas SO quando ha substituta valida. Sem rede; copia do
+    /// banco antes de mexer. Retorna quantas trocou (nil = ja feito).
+    public func repairBookCoversIfNeeded(backupDir: URL) throws -> Int? {
+        let key = "repair.bookCovers"
+        if (try pref(key, as: Int.self)) ?? 0 >= Self.bookCoverRuleVersion { return nil }
+        let bad = Set(try badBookCovers().map(\.editionId))
+        var n = 0
+        if !bad.isEmpty {
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
+            try snapshot(to: backupDir.appendingPathComponent("pre-capas-\(stamp).sqlite"))
+            for eid in bad { _ = try autoreleasepool { try extractEditionCover(editionId: eid) } }
+            n = try dropBadBookCovers()
+        }
+        // marcada mesmo com sobra: o "Completar dados" segue tentando as que
+        // nao tinham arquivo legivel agora
+        try setPref(key, Self.bookCoverRuleVersion)
+        Log.write("covers", "conserto automatico das capas de arquivo: \(bad.count) ruins, \(n) trocadas")
+        return n
+    }
+
     /// Extrai capa de TODAS as edições com arquivo vinculado que ainda
     /// não têm candidato `book` — fase do enrichAll. Idempotente: a
     /// query exclui edições já cobertas, então re-rodar não re-renderiza

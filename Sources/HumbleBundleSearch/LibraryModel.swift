@@ -625,9 +625,17 @@ final class LibraryModel {
             await loadPrefs(opened)
             // copia do dia (7 guardadas) — em segundo plano, nao trava a UI
             let dir = LibraryDatabase.backupDir(for: path)
-            Task.detached {
+            Task.detached { [weak self] in
                 do { try await opened.dailyBackup(dir: dir) }
-                catch { Log.write("backup", "copia diaria falhou: \(error)") }
+                catch { Log.write("backup", "copia diaria falhou: \(error)"); return }
+                // depois da copia do dia: capas de arquivo das regras antigas
+                // (uma vez por versao da regra, sem rede, sem pedir nada)
+                do {
+                    if let n = try await opened.repairBookCoversIfNeeded(backupDir: dir), n > 0 {
+                        await MainActor.run { self?.dataVersion += 1 }
+                        await self?.load()
+                    }
+                } catch { Log.write("covers", "conserto automatico falhou: \(error)") }
             }
         }
         guard let db else { return }
