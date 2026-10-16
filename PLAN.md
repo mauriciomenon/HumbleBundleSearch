@@ -154,7 +154,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Takeout: testar com exportação real
 - [ ] Revisão externa de 97d7f58..HEAD (`.build/lwcr/run-review4.sh`)
 - [ ] Rodar "Completar dados" no banco real para trocar as capas ruins (logo no lugar da capa)
-- [ ] Seleção pulou para a Home ao ocultar a lista (1 vez, aviso "reentrant NSTableView"); não reproduziu
+- [ ] Seleção pulou para a Home ao ocultar a lista (1 vez, aviso "reentrant NSTableView"); não reproduziu. 16/10: em cópia do banco, 6 alternâncias de "Ocultar lista" sem pular; o aviso reentrante sai ao abrir o app e a cada clique na barra lateral, não ao ocultar. Adiar a limpeza de items/seleções do setter da barra para fora do callback NÃO tirou o aviso (revertido)
 - [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos (capa do Kobo pelo ImageId feita em 16/10, formato do CDN visto no calibre-web)
 - [x] Livro do Takeout + API aparecia duas vezes: junta por ISBN com título igual ou pela chave título+autor (16/10)
 - [x] ISBN do corpo do EPUB: descartado (16/10). Nos 4 EPUBs sem ISBN, o corpo só traz ISBN de OUTROS livros ("Other books you may enjoy" da Packt) ou nenhum; ler o corpo gravaria ISBN errado
