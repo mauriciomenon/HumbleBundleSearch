@@ -204,3 +204,26 @@ private func onePagePDF(_ url: URL, _ w: CGFloat, _ h: CGFloat) throws {
     }
     #expect(try await lib.coverData(url) == png(300, 450))
 }
+
+/// Red team 16/10: MOBI com offsets alternados (0,N,0,N…) fazia cada
+/// registro valer o arquivo inteiro — a busca da capa copiava GBs. Agora
+/// termina rapido e sem capa.
+@Test func mobiWithHostileOffsetsFinishesFast() throws {
+    let n = 4000
+    var raw = [UInt8](repeating: 0, count: 78 + n * 8)
+    raw[76] = UInt8(n >> 8); raw[77] = UInt8(n & 0xFF)
+    let size = 78 + n * 8 + 300
+    for i in 0 ..< n {
+        let o = i % 2 == 0 ? 78 + n * 8 : size - 1
+        raw[78 + i * 8 ..< 78 + i * 8 + 4] = [UInt8(o >> 24 & 0xFF), UInt8(o >> 16 & 0xFF), UInt8(o >> 8 & 0xFF), UInt8(o & 0xFF)][...]
+    }
+    var r0 = [UInt8](repeating: 0, count: 300)
+    r0[16 ..< 20] = Array("MOBI".utf8)[...]
+    raw += r0
+    let start = Date()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mobi-\(UUID().uuidString).mobi")
+    try Data(raw).write(to: dir)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    #expect(BookCoverExtractor.mobiCover(dir.path) == nil)
+    #expect(Date().timeIntervalSince(start) < 2)
+}

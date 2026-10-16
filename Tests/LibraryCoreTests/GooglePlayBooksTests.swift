@@ -114,7 +114,8 @@ private func fakeFetch(shelf1Fails: Bool = false) -> @Sendable (URL) async throw
     #expect(GoogleOAuth.tokenFailure("invalid_client") == .invalidClient)
 }
 
-/// Servidor de verdade em 127.0.0.1: uma requisicao, state conferido.
+/// Servidor de verdade em 127.0.0.1: state conferido. State errado recebe
+/// 404 e o login segue esperando o retorno certo (aqui, ate o tempo limite).
 @Test func loopbackServerReceivesOneRequest() async throws {
     for (state, sent, expect) in [("s1", "s1", "c0de"), ("s2", "outro", nil)] {
         let server = try LoopbackServer(expectedState: state)
@@ -122,13 +123,17 @@ private func fakeFetch(shelf1Fails: Bool = false) -> @Sendable (URL) async throw
         let url = URL(string: "http://127.0.0.1:\(port)/?state=\(sent)&code=c0de")!
         async let page = URLSession.shared.data(from: url)
         do {
-            let code = try await server.receive(timeout: 10)
+            let code = try await server.receive(timeout: expect == nil ? 1 : 10)
             #expect(code == expect)
         } catch {
-            #expect(expect == nil && error as? GoogleOAuth.Failure == .wrongState)
+            #expect(expect == nil && error as? GoogleOAuth.Failure == .timeout)
         }
-        let body = String(decoding: try await page.0, as: UTF8.self)
-        #expect(body.contains(expect == nil ? "Não foi possível" : "Pronto"))
+        let (body, resp) = try await page
+        if expect == nil {
+            #expect((resp as? HTTPURLResponse)?.statusCode == 404)
+        } else {
+            #expect(String(decoding: body, as: UTF8.self).contains("Pronto"))
+        }
     }
 }
 
@@ -337,4 +342,18 @@ private func makeTakeout() throws -> URL {
     other.authors = ["Rui"]; other.isbn = "9781402894626"; other.isbns = ["9781402894626"]
     _ = try await lib.importPlatform(.googleplay, [other])
     #expect(try await titles().filter { $0 == "Mesmo" }.count == 2)
+}
+
+/// Red team 16/10: favicon/sondagem na porta local (sem o state) encerrava
+/// o login. Agora e ignorado e o retorno certo, depois, ainda vale.
+@Test func loopbackIgnoresStrayRequests() async throws {
+    let server = try LoopbackServer(expectedState: "st8")
+    let port = try await server.start()
+    async let code = server.receive(timeout: 10)
+    let stray = URL(string: "http://127.0.0.1:\(port)/favicon.ico")!
+    let (_, r1) = try await URLSession.shared.data(from: stray)
+    #expect((r1 as? HTTPURLResponse)?.statusCode == 404)
+    let good = URL(string: "http://127.0.0.1:\(port)/?state=st8&code=4/abc")!
+    _ = try await URLSession.shared.data(from: good)
+    #expect(try await code == "4/abc")
 }

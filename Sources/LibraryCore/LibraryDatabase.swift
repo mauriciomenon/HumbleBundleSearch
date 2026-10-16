@@ -285,9 +285,14 @@ public actor LibraryDatabase {
                                       currency,remote_payload,synced_at,extras)
                 VALUES(?,?,?,?,?,?,?,datetime('now'),?)
                 ON CONFLICT(store_id,remote_key) DO UPDATE SET
-                    title=excluded.title, purchased_at=excluded.purchased_at,
-                    total_cents=excluded.total_cents, currency=excluded.currency,
-                    remote_payload=excluded.remote_payload, synced_at=excluded.synced_at,
+                    title=excluded.title,
+                    -- importacao sem esses campos (CSV) nao apaga o que o
+                    -- sync guardou: data, valor e o JSON original do pedido
+                    purchased_at=COALESCE(excluded.purchased_at, purchases.purchased_at),
+                    total_cents=COALESCE(excluded.total_cents, purchases.total_cents),
+                    currency=COALESCE(excluded.currency, purchases.currency),
+                    remote_payload=COALESCE(excluded.remote_payload, purchases.remote_payload),
+                    synced_at=excluded.synced_at,
                     extras=COALESCE(excluded.extras, purchases.extras)
                 """, arguments: [p.storeId, p.remoteKey, p.title, p.purchasedAt,
                                p.totalCents, p.currency, p.remotePayload, p.extras])

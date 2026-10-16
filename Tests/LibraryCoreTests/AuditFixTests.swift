@@ -701,3 +701,44 @@ private func tempDir() throws -> URL {
     #expect(rows.first?["url"] == cdn)
     #expect(rows.first?["selected"] == 1)
 }
+
+/// Red team 16/10: CSV nao troca o link de um download que ja tem link (o
+/// download seguinte traria o arquivo de outro servidor); link vazio sim.
+@Test func csvDoesNotReplaceExistingDownloadURL() async throws {
+    let lib = try LibraryDatabase()
+    let first = "store,remote_key,title,remote_name,machine_name,format,url\nhumble,k1,Livro,Livro,livro,pdf,https://cdn.humble.com/a.pdf\nhumble,k1,Livro,Livro,livro,epub,\n"
+    try await lib.importCSV(Data(first.utf8))
+    let evil = "store,remote_key,title,remote_name,machine_name,format,url\nhumble,k1,Livro,Livro,livro,pdf,https://evil.example/x.pdf\nhumble,k1,Livro,Livro,livro,epub,https://cdn.humble.com/a.epub\n"
+    try await lib.importCSV(Data(evil.utf8))
+    let urls = try await lib.db.read {
+        try String.fetchAll($0, sql: "SELECT format || '=' || COALESCE(url,'nil') FROM downloads ORDER BY format")
+    }
+    #expect(urls == ["epub=https://cdn.humble.com/a.epub", "pdf=https://cdn.humble.com/a.pdf"])
+}
+
+/// Red team 16/10: upsert de compra sem data/valor/JSON (CSV) mantinha so o
+/// titulo e apagava o resto que o sync tinha guardado.
+@Test func purchaseUpsertKeepsSyncedFields() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    _ = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B", purchasedAt: "2024-01-02",
+                                              totalCents: 1500, currency: "USD", remotePayload: "{\"x\":1}"))
+    _ = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B novo"))
+    let r = try await lib.db.read {
+        try String.fetchOne($0, sql: "SELECT title||'|'||purchased_at||'|'||total_cents||'|'||currency||'|'||remote_payload FROM purchases")
+    }
+    #expect(r == "B novo|2024-01-02|1500|USD|{\"x\":1}")
+}
+
+/// Red team 16/10: buscas automaticas (pagina da editora, capa) nao vao a
+/// rede local nem ao proprio Mac, nem por redirecionamento.
+@Test func networkOnlyPublicHTTPS() {
+    for ok in ["https://covers.openlibrary.org/b/id/1-L.jpg", "https://www.packtpub.com/x", "https://8.8.8.8/"] {
+        #expect(RateGate.isPublicHTTPS(URL(string: ok)!), "\(ok)")
+    }
+    for bad in ["http://www.packtpub.com/x", "https://localhost/x", "https://127.0.0.1:8080/", "https://10.0.0.5/",
+                "https://192.168.1.1/", "https://172.20.0.1/", "https://169.254.1.1/", "https://[::1]/",
+                "https://printer.local/", "file:///etc/passwd"] {
+        #expect(!RateGate.isPublicHTTPS(URL(string: bad)!), "\(bad)")
+    }
+}

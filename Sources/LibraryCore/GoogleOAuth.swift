@@ -222,6 +222,15 @@ final class LoopbackServer: @unchecked Sendable {
             if !head.contains("\r\n\r\n"), !end, err == nil, buf.count < 16_384 { return self.read(c, buf) }
             let result = Result { try GoogleOAuth.parseCallback(head, expectedState: self.state) }
             let ok = (try? result.get()) != nil
+            // favicon, preconnect ou sondagem local de porta (sem o state
+            // certo) nao encerram o login: responde e segue esperando o
+            // retorno do Google ate o tempo limite
+            if case .failure(let e) = result, let f = e as? GoogleOAuth.Failure,
+               f == .wrongState || (f == .noCode && !head.contains("state=")) {
+                let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                c.send(content: Data(resp.utf8), completion: .contentProcessed { _ in c.cancel() })
+                return
+            }
             let body = ok ? "Pronto: pode fechar esta aba e voltar ao HumbleBundleSearch."
                           : "Não foi possível conectar. Volte ao HumbleBundleSearch para ver o motivo."
             let html = "<!doctype html><meta charset=utf-8><title>HumbleBundleSearch</title><p>\(body)</p>"

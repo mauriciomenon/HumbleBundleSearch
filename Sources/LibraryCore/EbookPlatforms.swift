@@ -162,6 +162,8 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
         }
         var cfg = Configuration()
         cfg.readonly = true
+        // banco de outro app: VIEW/trigger do arquivo nao chama funcoes
+        cfg.prepareDatabase { try $0.execute(sql: "PRAGMA trusted_schema = OFF") }
         let q = try DatabaseQueue(path: copy.path, configuration: cfg)
         defer { try? q.close() }
         return try body(q)

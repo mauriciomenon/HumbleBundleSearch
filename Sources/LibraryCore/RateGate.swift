@@ -127,11 +127,14 @@ public actor RateGate {
     static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         var req = request
         if req.timeoutInterval >= 60 { req.timeoutInterval = 30 }
+        // URL de payload/HTML (pagina da editora, capa) nao alcanca a rede
+        // local nem o proprio Mac
+        guard let u = req.url, isPublicHTTPS(u) else { throw URLError(.badURL) }
         do {
             // teto de corpo: servidor hostil/comprometido mandando GBs nao
             // enche a RAM (nem o arquivo de respostas no banco). Metadado e
             // capa ficam muito abaixo de 32 MB
-            let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+            let (bytes, resp) = try await URLSession.shared.bytes(for: req, delegate: PublicRedirects.shared)
             guard resp.expectedContentLength <= maxBody else { throw URLError(.dataLengthExceedsMaximum) }
             var data = Data()
             data.reserveCapacity(Int(max(0, resp.expectedContentLength)))
@@ -144,6 +147,35 @@ public actor RateGate {
     }
 
     static let maxBody = 32 << 20
+
+    /// https para host publico: recusa localhost, .local e IP literal de
+    /// loopback, rede privada ou link-local. Nome que resolve para IP
+    /// interno passa (ponytail: resolver o DNS se um dia importar).
+    static func isPublicHTTPS(_ u: URL) -> Bool {
+        guard u.scheme?.lowercased() == "https", let h = u.host?.lowercased(), !h.isEmpty else { return false }
+        if h == "localhost" || h.hasSuffix(".localhost") || h.hasSuffix(".local") { return false }
+        let p = h.split(separator: ".").compactMap { Int($0) }
+        if p.count == 4 {
+            return !(p[0] == 10 || p[0] == 127 || p[0] == 0 || (p[0] == 169 && p[1] == 254)
+                     || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 192 && p[1] == 168)
+                     || (p[0] == 100 && (64...127).contains(p[1])))
+        }
+        // IPv6 literal: so fica o que nao e loopback/link-local/ULA
+        if h.contains(":") {
+            return !(h == "::1" || h.hasPrefix("fe80") || h.hasPrefix("fc") || h.hasPrefix("fd") || h == "::")
+        }
+        return true
+    }
+
+    /// Redirecionamento so para https publico (o padrao seguia para http
+    /// e para a rede interna).
+    final class PublicRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        static let shared = PublicRedirects()
+        func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse,
+                        newRequest: URLRequest) async -> URLRequest? {
+            newRequest.url.map(RateGate.isPublicHTTPS) == true ? newRequest : nil
+        }
+    }
 
     /// Esperas antes de repetir um 503 (testes zeram).
     nonisolated(unsafe) static var transientRetryDelays: [TimeInterval] = [2, 5]

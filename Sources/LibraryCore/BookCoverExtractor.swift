@@ -199,7 +199,8 @@ public enum BookCoverExtractor {
         }
         // sem EXTH: varre do fim — a capa costuma ser a ultima imagem
         for i in stride(from: m.offs.count - 1, through: max(m.firstImage, 1), by: -1) {
-            if let d = m.rec(i), isImage(d) { return d }
+            // assinatura pelos 8 primeiros bytes; so a imagem e copiada
+            if let h = m.head(i), isImage(h), let d = m.rec(i), isImage(d) { return d }
         }
         return nil
     }
@@ -255,8 +256,17 @@ public enum BookCoverExtractor {
         func rec(_ i: Int) -> Data? {
             guard i >= 0, i < offs.count else { return nil }
             let end = i + 1 < offs.count ? offs[i + 1] : raw.count
-            guard offs[i] < end, end <= raw.count else { return nil }
+            // registro de imagem tem poucos MB: offsets forjados (0,N,0,N…)
+            // faziam cada registro valer o arquivo inteiro
+            guard offs[i] < end, end <= raw.count, end - offs[i] <= 20 << 20 else { return nil }
             return raw.subdata(in: offs[i] ..< end)
+        }
+
+        /// Primeiros bytes do registro, sem copiar o resto — basta para a
+        /// assinatura de imagem.
+        func head(_ i: Int) -> Data? {
+            guard i >= 0, i < offs.count, offs[i] + 8 <= raw.count else { return nil }
+            return raw.subdata(in: offs[i] ..< offs[i] + 8)
         }
 
         func text(_ d: Data) -> String? {

@@ -114,10 +114,18 @@ extension LibraryDatabase {
             for f in (v(row, "format") ?? "")
                 .split(separator: ";").map({ $0.trimmingCharacters(in: .whitespaces) })
                 .filter({ !$0.isEmpty }) {
+                // link de CSV so preenche download SEM link: trocar o link
+                // do Humble/Fanatical por outro servidor faria o download
+                // seguinte trazer o arquivo que esse servidor quiser
+                let hasURL = try db.read { d in
+                    try Bool.fetchOne(d, sql: """
+                        SELECT url IS NOT NULL FROM downloads WHERE item_id = ? AND format = ?
+                        """, arguments: [itemId, f.lowercased()]) ?? false
+                }
                 _ = try upsertDownload(Download(
                     itemId: itemId, format: f.lowercased(),
                     sizeBytes: v(row, "size").flatMap { Int64($0) },
-                    url: v(row, "url")))
+                    url: hasURL ? nil : v(row, "url")))
                 result.downloadsUpserted += 1
             }
 

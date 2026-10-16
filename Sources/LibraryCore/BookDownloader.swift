@@ -549,7 +549,13 @@ extension LibraryDatabase {
             let etag = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
             if got != want {
                 let size = ((try? fm.attributesOfItem(atPath: part.path))?[.size] as? NSNumber)?.int64Value ?? 0
-                guard let got, let etag, LibraryDatabase.etagMatches(etag, file: part) else {
+                // ETag so prova algo vindo do CDN da loja: um servidor
+                // qualquer (link trocado por CSV) manda o ETag do proprio
+                // arquivo e o md5 dele virava "conhecido bom"
+                let host = url.host?.lowercased() ?? ""
+                let storeCDN = host == "humble.com" || host.hasSuffix(".humble.com")
+                    || f.gamekey.hasPrefix(Fanatical.linkPrefix)
+                guard storeCDN, let got, let etag, LibraryDatabase.etagMatches(etag, file: part) else {
                     try? fm.removeItem(at: part)
                     return .failed("md5 não confere: veio \(got ?? "?") (\(size) bytes), "
                                    + "Humble diz \(want) (\(f.sizeBytes ?? 0) bytes), servidor diz \(etag ?? "nada")")
