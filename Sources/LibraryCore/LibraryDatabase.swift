@@ -170,11 +170,12 @@ public struct PurchaseRow: Decodable, FetchableRecord, Sendable, Identifiable {
 
     /// Pedido (compra) a que este bundle pertence. Fanatical: um pedido
     /// traz varios bundles — chave "fanatical:<pedido>:<item>" → pedido.
-    /// Nas outras lojas a compra e o proprio registro.
+    /// Nas outras lojas a compra e o proprio registro (pelo id: remote_key
+    /// so e unica por loja — "1" de duas lojas de CSV virava um pedido so).
     public var orderKey: String {
         let parts = remoteKey.split(separator: ":", omittingEmptySubsequences: false)
         if store == "fanatical", parts.count >= 3 { return parts[0 ... 1].joined(separator: ":") }
-        return remoteKey.isEmpty ? "id:\(id)" : remoteKey
+        return "id:\(id)"
     }
 }
 

@@ -1290,6 +1290,10 @@ final class LibraryModel {
             try await db?.deletePurchase(id)
             if case .purchase(let sel) = selection, sel == id { selection = .all }
             await load()
+            // compra (pedido) que ficou sem nenhum bundle: sai da selecao
+            if case .order(let k) = selection, !orders.contains(where: { $0.id == k }) {
+                selection = .all
+            }
         } catch {
             alertTitle = "Falha ao apagar"
             alertMessage = error.localizedDescription

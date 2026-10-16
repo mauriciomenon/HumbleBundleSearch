@@ -29,3 +29,13 @@ import Testing
     #expect(Redact.secrets(#"{"access_token":"FAKE-TOKEN","expires_in":3599}"#) == #"{"access_token":"•••","expires_in":3599}"#)
     #expect(Redact.secrets(#"{"refresh_token" : "1//r"}"#).contains("•••"))
 }
+
+
+/// Red team 16/10 (2a rodada): "code" em JSON e diagnostico e fica; JSON
+/// escapado dentro de texto de erro tambem tem o token escondido.
+@Test func redactKeepsDiagnosticsAndHandlesEscapedJSON() {
+    #expect(Redact.secrets(#"{"error":"x","code":"invalid_grant"}"#) == #"{"error":"x","code":"invalid_grant"}"#)
+    let escaped = #"server(\"{\"access_token\":\"FAKE-TOKEN\",\"expires_in\":1}\")"#
+    let r = Redact.secrets(escaped)
+    #expect(!r.contains("FAKE-TOKEN") && r.contains("expires_in"))
+}

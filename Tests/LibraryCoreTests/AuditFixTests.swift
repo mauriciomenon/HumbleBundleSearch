@@ -766,8 +766,14 @@ private func tempDir() throws -> URL {
     let o1 = try #require(orders.first { $0.id == "fanatical:o1" })
     #expect(o1.purchaseIds.count == 2 && o1.title == "Pedido de 2024-11-25")
     #expect(orders.first { $0.id == "fanatical:o2" }?.title == "Solo")
-    #expect(orders.first { $0.id == "gk1" }?.title == "Humble X")
+    #expect(orders.contains { $0.title == "Humble X" && $0.purchaseIds.count == 1 })
+    // mesma chave em duas lojas (CSV) continua sendo duas compras
+    let c1 = try await lib.upsertStore(name: "lojaA"), c2 = try await lib.upsertStore(name: "lojaB")
+    _ = try await lib.upsertPurchase(Purchase(storeId: c1, remoteKey: "1", title: "A1"))
+    _ = try await lib.upsertPurchase(Purchase(storeId: c2, remoteKey: "1", title: "B1"))
+    #expect(OrderRow.group(try await lib.purchaseRows()).filter { $0.title == "A1" || $0.title == "B1" }.count == 2)
 
     #expect(try await lib.purchaseRows(sort: .store).first?.store == "fanatical")
-    #expect(try await lib.purchaseRows(sort: .store, storesReversed: true).first?.store == "humble")
+    // lojas: fanatical, humble, lojaA, lojaB → Z→A comeca pela lojaB
+    #expect(try await lib.purchaseRows(sort: .store, storesReversed: true).first?.store == "lojaB")
 }

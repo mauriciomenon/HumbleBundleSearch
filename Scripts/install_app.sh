@@ -20,10 +20,16 @@ if pgrep -f "^$DEST/Contents/MacOS/HumbleBundleSearch" >/dev/null; then
   fi
 fi
 
+# copia e confere ao lado ANTES de mexer no instalado: ditto ou assinatura
+# que falhe nao deixa /Applications sem o app (e o agente das 09:00 sem binario)
+STAGE="$DEST.new"
+rm -rf "$STAGE"
+ditto "$NEW" "$STAGE"
+codesign --verify --deep --strict "$STAGE" || { rm -rf "$STAGE"; echo "assinatura não confere — nada foi trocado"; exit 4; }
 if [[ -e "$DEST" ]]; then
   stamp=$(date +%Y%m%d-%H%M%S)
   mv "$DEST" "$HOME/.Trash/HumbleBundleSearch-$stamp.app"
 fi
-ditto "$NEW" "$DEST"
-codesign --verify --deep --strict "$DEST" && echo "instalado: $DEST"
+mv "$STAGE" "$DEST"
+echo "instalado: $DEST"
 open "$DEST"
