@@ -21,7 +21,8 @@ struct FilesGrid: View {
                     // usa o leitor interno), colado no tamanho
                     HStack {
                         Spacer(minLength: 24)
-                        if let path = dl.localPath, LocalFileStatus.of(path) == .present {
+                        if let path = dl.localPath, LocalFileStatus.of(path) == .present,
+                           Self.openable(path) {
                             Button("Abrir no app padrão") {
                                 NSWorkspace.shared.open(URL(fileURLWithPath: path))
                             }
@@ -68,7 +69,7 @@ struct FilesGrid: View {
             // macOS fica no botao proprio, a direita (pedido do usuario, 15/10)
             Button("Abrir") {
                 if let onOpenFormat { onOpenFormat(dl.format) }
-                else { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                else if Self.openable(path) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
             }
             .controlSize(.small).buttonStyle(.borderless)
             .help(onOpenFormat == nil ? "Abre no aplicativo padrão do macOS" : "Abre no leitor do app")
@@ -84,5 +85,16 @@ struct FilesGrid: View {
         } else {
             Color.clear.frame(width: 1, height: 1).gridCellColumns(3)
         }
+    }
+}
+
+extension FilesGrid {
+    /// So abre fora do app arquivo com extensao de livro: um caminho que
+    /// apontasse para .app, .command ou executavel sem extensao seria
+    /// EXECUTADO pelo NSWorkspace.open (defesa barata; hoje os caminhos ja
+    /// vem filtrados por formato na importacao).
+    static func openable(_ path: String) -> Bool {
+        FolderImport.formats.union(["azw", "prc", "zip", "djvu", "txt"])
+            .contains((path as NSString).pathExtension.lowercased())
     }
 }

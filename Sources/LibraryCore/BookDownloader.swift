@@ -620,9 +620,17 @@ extension LibraryDatabase {
         var last = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
         // Fanatical: "cbd8…6685e.Hands-On Data….pdf" — md5 na frente do nome
         last = last.replacingOccurrences(of: #"^[0-9a-f]{32}\."#, with: "", options: .regularExpression)
-        let name = last.contains(".") ? last : "\(f.title).\(f.format.lowercased())"
+        // extensao executavel vinda do servidor (comprometido) nao chega a
+        // pasta de livros: um duplo clique no Finder rodaria o "livro"
+        let ext = (last as NSString).pathExtension.lowercased()
+        let name = last.contains(".") && !Self.executableExts.contains(ext)
+            ? last : "\(f.title).\(f.format.lowercased())"
         return sanitize(name)
     }
+
+    static let executableExts: Set<String> = [
+        "app", "command", "sh", "zsh", "bash", "tool", "pkg", "mpkg", "scpt", "scptd",
+        "applescript", "terminal", "workflow", "jar", "exe", "bat", "msi", "dylib", "kext", "plugin"]
 
     /// Nome valido em qualquer volume: sem barra/dois-pontos/controle,
     /// sem ponto inicial (arquivo oculto), ate 200 caracteres.

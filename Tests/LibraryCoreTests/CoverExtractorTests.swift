@@ -192,3 +192,15 @@ private func onePagePDF(_ url: URL, _ w: CGFloat, _ h: CGFloat) throws {
     #expect(try await lib.dropBadBookCovers() == 0)
     #expect(try await lib.editionInfo(itemId: item)?.coverURL?.absoluteString == wide)
 }
+
+/// Seguranca 16/10: toda gravacao de capa valida os bytes — pagina HTML de
+/// erro ou lixo vindo da rede nunca vira capa nem sobrescreve uma boa.
+@Test func coverStoreRejectsNonImages() async throws {
+    let lib = try LibraryDatabase()
+    let url = URL(string: "https://example.com/c.jpg")!
+    try await lib.db.write { try CoverStore.put($0, png(300, 450), url) }
+    await #expect(throws: (any Error).self) {
+        try await lib.db.write { try CoverStore.put($0, Data("<html>erro</html>".utf8) + Data(count: 600), url) }
+    }
+    #expect(try await lib.coverData(url) == png(300, 450))
+}

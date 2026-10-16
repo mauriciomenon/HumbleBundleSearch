@@ -45,7 +45,27 @@ public enum CoverStore {
         return size.map { isReal(url, size: $0) } ?? false
     }
 
+    /// Bytes que decodificam como imagem e cabem no teto (20 MB). Toda
+    /// gravacao de capa passa por aqui: pagina HTML de erro, arquivo
+    /// corrompido ou resposta enorme nunca viram capa nem sobrescrevem uma.
+    static func isImage(_ blob: Data) -> Bool {
+        guard blob.count <= 20 << 20,
+              let src = CGImageSourceCreateWithData(blob as CFData, nil),
+              CGImageSourceGetCount(src) > 0 else { return false }
+        return CGImageSourceCopyPropertiesAtIndex(src, 0, nil) != nil
+    }
+
+    /// Decodifica a imagem inteira — escolha do usuario (uma por vez).
+    static func isImageFully(_ blob: Data) -> Bool {
+        guard isImage(blob), let src = CGImageSourceCreateWithData(blob as CFData, nil) else { return false }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil) != nil
+    }
+
     static func put(_ d: Database, _ blob: Data, _ url: URL) throws {
+        guard isImage(blob) else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
+                "A imagem não pôde ser lida (ou passa de 20 MB); a capa não foi gravada."])
+        }
         try d.execute(sql: """
             INSERT INTO cover_blobs(key,url,data) VALUES(?,?,?)
             ON CONFLICT(key) DO UPDATE SET url=excluded.url,
@@ -295,7 +315,10 @@ extension LibraryDatabase {
                 try await db.write { try CoverStore.put($0, data, url) }
                 fetched += 1
             } catch {
+                // nao e imagem (pagina HTML de erro, lixo): espera como as
+                // outras falhas, sem rebaixar a cada rodada
                 Log.write("covers", "falha ao guardar \(url.host ?? "?"): \(error)")
+                try? await db.write { try LibraryDatabase.noteMiss($0, subject: "edition", id: eid, step: .cover) }
             }
         }
         return fetched
@@ -307,10 +330,7 @@ extension LibraryDatabase {
     public func setEditionCover(_ editionId: Int64, imageData: Data) throws {
         // valida ANTES de trocar: arquivo que nao decodifica (SVG, corrompido)
         // ou enorme virava a capa selecionada no lugar da boa
-        guard imageData.count <= 20 << 20,
-              let src = CGImageSourceCreateWithData(imageData as CFData, nil),
-              CGImageSourceGetCount(src) > 0,
-              CGImageSourceCreateImageAtIndex(src, 0, nil) != nil else {
+        guard CoverStore.isImageFully(imageData) else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
                 "A imagem escolhida não pôde ser lida (ou passa de 20 MB); a capa não foi trocada."])
         }

@@ -105,3 +105,14 @@ let fanaticalOrderJSON = """
     #expect(Fanatical.parseLink(l)! == ("o1", "f9"))
     #expect(Fanatical.parseLink("https://x/y") == nil)
 }
+
+/// Seguranca 16/10: nome vindo do link com extensao executavel nao chega a
+/// pasta de livros (duplo clique no Finder rodaria o "livro").
+@Test func downloadNameRejectsExecutableExtensions() {
+    let f = PlannedFile(downloadId: 1, gamekey: "k", title: "Livro", format: "PDF",
+                        url: nil, md5: nil, sizeBytes: nil, localPath: nil)
+    #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/livro.pdf")!) == "livro.pdf")
+    #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/livro.command")!) == "Livro.pdf")
+    #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/Setup.APP")!) == "Livro.pdf")
+    #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/..%2F..%2Fx.pdf")!) == "-..-x.pdf")
+}

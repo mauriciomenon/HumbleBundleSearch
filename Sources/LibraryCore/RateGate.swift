@@ -127,9 +127,23 @@ public actor RateGate {
     static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         var req = request
         if req.timeoutInterval >= 60 { req.timeoutInterval = 30 }
-        do { return try await URLSession.shared.data(for: req) }
-        catch { throw Redact.networkError(error) }
+        do {
+            // teto de corpo: servidor hostil/comprometido mandando GBs nao
+            // enche a RAM (nem o arquivo de respostas no banco). Metadado e
+            // capa ficam muito abaixo de 32 MB
+            let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+            guard resp.expectedContentLength <= maxBody else { throw URLError(.dataLengthExceedsMaximum) }
+            var data = Data()
+            data.reserveCapacity(Int(max(0, resp.expectedContentLength)))
+            for try await b in bytes {
+                data.append(b)
+                if data.count > maxBody { throw URLError(.dataLengthExceedsMaximum) }
+            }
+            return (data, resp)
+        } catch { throw Redact.networkError(error) }
     }
+
+    static let maxBody = 32 << 20
 
     /// Esperas antes de repetir um 503 (testes zeram).
     nonisolated(unsafe) static var transientRetryDelays: [TimeInterval] = [2, 5]
