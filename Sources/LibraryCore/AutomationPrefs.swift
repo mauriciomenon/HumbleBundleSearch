@@ -12,8 +12,10 @@ public enum AutomationPrefs {
     public static let survivesKey = "auto.enrichSurvivesQuit"
 
     /// Ler o cookie de sessao do Humble no arquivo de cookies do Safari
-    /// (sync e vinculo de arquivos). Desligado: so a sessao colada em Ajustes.
-    public static var readSafariSession: Bool { flag(readSafariKey) }
+    /// (sync e vinculo de arquivos). DESLIGADO por padrao e desencorajado:
+    /// copia uma sessao protegida pelo macOS (TCC) para um arquivo que
+    /// qualquer programa do usuario le. So ligado a mao em Ajustes.
+    public static var readSafariSession: Bool { flag(readSafariKey, default: false) }
 
     /// Baixar da internet a capa que falta quando ela aparece na tela.
     /// Desligado: so capas ja guardadas; o Enriquecer continua baixando.
@@ -23,8 +25,9 @@ public enum AutomationPrefs {
     /// Desligado: fechar o app encerra o processo de enriquecimento.
     public static var enrichSurvivesQuit: Bool { flag(survivesKey) }
 
-    /// Padrao `true` (comportamento historico) quando nunca foi gravada.
-    static func flag(_ key: String) -> Bool {
-        PrefStore.shared.get(key, as: Bool.self) ?? true
+    /// Padrao `true` (comportamento historico) quando nunca foi gravada,
+    /// salvo quando o item pede outro.
+    static func flag(_ key: String, default d: Bool = true) -> Bool {
+        PrefStore.shared.get(key, as: Bool.self) ?? d
     }
 }

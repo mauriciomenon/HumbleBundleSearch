@@ -835,6 +835,18 @@ struct LibraryView: View {
                         }
                         .buttonStyle(.plain)
                         .help("Bundles: coleções de livros (uma compra da Fanatical pode ter vários)")
+                        // espaco de reserva entre as duas abas
+                        Spacer().frame(width: 18)
+                        Button { purchaseTab = "orders" } label: {
+                            Label("Compras", systemImage: "cart.fill")
+                                .font(rounded(.caption, weight: .bold))
+                                .textCase(.uppercase)
+                                .foregroundStyle(purchaseTab == "orders" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Compras: cada pedido na loja, com todos os bundles que vieram nele")
+                        // ordenar vale para as duas abas: depois delas, a
+                        // esquerda (o Ocultar do hover nao empurra)
                         Menu {
                             Picker("Agrupar e ordenar", selection: $model.purchaseSort) {
                                 Text("Por loja").tag(LibraryDatabase.PurchaseSort.store)
@@ -861,16 +873,6 @@ struct LibraryView: View {
                         .menuStyle(.borderlessButton).menuIndicator(.hidden)
                         .fixedSize()
                         .help("Agrupar e ordenar os bundles e as compras")
-                        // espaco de reserva entre as duas abas
-                        Spacer().frame(width: 18)
-                        Button { purchaseTab = "orders" } label: {
-                            Label("Compras", systemImage: "cart.fill")
-                                .font(rounded(.caption, weight: .bold))
-                                .textCase(.uppercase)
-                                .foregroundStyle(purchaseTab == "orders" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Compras: cada pedido na loja, com todos os bundles que vieram nele")
                         Spacer(minLength: 0)
                     }
                 }

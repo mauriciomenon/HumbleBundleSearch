@@ -10,7 +10,7 @@ struct HumbleAccountSettings: View {
     @SwiftUI.State private var state = State.checking
     @SwiftUI.State private var login = false
     @SwiftUI.State private var confirmLogout = false
-    @Pref("auto.readSafariSession") private var readSafari = true
+    @Pref("auto.readSafariSession") private var readSafari = false
     @SwiftUI.State private var fanaticalOn = Fanatical.token != nil
     @SwiftUI.State private var fanaticalLogin = false
     @SwiftUI.State private var confirmFanaticalLogout = false
@@ -56,8 +56,12 @@ struct HumbleAccountSettings: View {
                 Hint("Abre a página de login do próprio Humble numa janela do app. Você entra como sempre (senha, Google, Apple, código por e-mail) e o app guarda só a sessão, no Keychain. Nada é salvo no navegador.")
             }
             Section("Avançado") {
-                Toggle("Se a sessão expirar, reaproveitar o login do Safari", isOn: $readSafari)
-                Hint("Lê só o cookie de sessão do Humble no arquivo de cookies do Safari, para o sync diário seguir sem pedir login. Desligado: quando expirar, o app pede para entrar de novo.")
+                Toggle("Se a sessão expirar, reaproveitar o login do Safari (não recomendado)", isOn: $readSafari)
+                Label("Não recomendado: copia a sessão do Humble, que o macOS protege dentro do Safari, para um arquivo do app que qualquer programa da sua conta consegue ler. Quem pegar esse arquivo entra na sua conta do Humble. Prefira \"Entrar no Humble…\" quando a sessão expirar.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(uiStyle(.caption))
+                    .foregroundStyle(.orange)
+                Hint("Lê só o cookie de sessão do Humble no arquivo de cookies do Safari, para o sync diário seguir sem pedir login. Desligado (padrão): quando expirar, o app pede para entrar de novo.")
             }
             Section("Fanatical") {
                 if fanaticalOn {

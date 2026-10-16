@@ -1709,12 +1709,14 @@ import GRDB
 }
 
 /// Automacao visivel: chave nunca gravada = comportamento historico
-/// (ligado); desligada, o Safari nao e lido por NENHUM caminho.
-@Test func automationPrefsDefaultOnAndSafariGate() {
+/// (ligado), menos o cookie do Safari, que nasce DESLIGADO (desencorajado);
+/// desligada, o Safari nao e lido por NENHUM caminho.
+@Test func automationPrefsDefaultsAndSafariGate() {
     // PrefStore.shared sem banco nos testes: so memoria
-    defer { PrefStore.shared.set(AutomationPrefs.readSafariKey, true) }
-    #expect(AutomationPrefs.readSafariSession)
+    #expect(AutomationPrefs.flag("teste.nunca.gravada"))
+    #expect(!AutomationPrefs.flag("teste.nunca.gravada.2", default: false))
     PrefStore.shared.set(AutomationPrefs.readSafariKey, false)
+    #expect(!AutomationPrefs.readSafariSession)
     #expect(SafariCookies.humbleSession() == nil)
 }
 
