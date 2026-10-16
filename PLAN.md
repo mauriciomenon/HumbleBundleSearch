@@ -165,6 +165,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [x] Livro do Takeout + API aparecia duas vezes: junta por ISBN com título igual ou pela chave título+autor (16/10)
 - [x] ISBN do corpo do EPUB: descartado (16/10). Nos 4 EPUBs sem ISBN, o corpo só traz ISBN de OUTROS livros ("Other books you may enjoy" da Packt) ou nenhum; ler o corpo gravaria ISBN errado
 - [ ] Inventário visual de Estatísticas, Pesquisa, Ajustes, Extras, Baixar livros
+- [ ] Da validação multi-modelo de 16/10 (rev6), em aberto (médio/baixo): Takeout (metadados + arquivos do mesmo livro) vira duas compras; dedup Google Play com Takeout sem ISBN e dois volumes de mesmo título; importar pasta reaproveita item quando o EPUB novo tem ISBN conflitante; COMPRAS ignora os filtros da lista; Fanatical confiável pelo prefixo do gamekey e não pelo host; `load()` do reparo de capas concorrente com o `load()` inicial; leitura da rede byte a byte (CPU em corpo grande) e sem prazo total
 
 ## Releases
 
