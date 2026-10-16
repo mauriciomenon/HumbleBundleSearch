@@ -33,11 +33,15 @@ public enum BookCoverExtractor {
 
     /// Tem forma de capa: retrato ou quase quadrada, e nao minuscula.
     /// Faixa larga (logo, banner) ou icone nao e capa.
-    public static func looksLikeCover(_ d: Data) -> Bool {
+    public static func looksLikeCover(_ d: Data) -> Bool { coverShape(d) ?? false }
+
+    /// true/false pela forma; nil quando os bytes (ex.: so o cabecalho) nao
+    /// bastam para ler as dimensoes.
+    static func coverShape(_ d: Data) -> Bool? {
         guard let src = CGImageSourceCreateWithData(d as CFData, nil),
               let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let w = p[kCGImagePropertyPixelWidth] as? Int,
-              let h = p[kCGImagePropertyPixelHeight] as? Int else { return false }
+              let h = p[kCGImagePropertyPixelHeight] as? Int else { return nil }
         return min(w, h) >= 100 && Double(h) >= Double(w) * 0.9
     }
 
@@ -357,13 +361,16 @@ extension LibraryDatabase {
         return nil
     }
 
-    /// Capas `book` sem forma de capa (fora as escolhidas a mao). Cursor:
-    /// uma capa por vez na memoria (fetchAll carregava ~540 MB de blobs).
+    /// Capas `book` sem forma de capa (fora as escolhidas a mao). Le so os
+    /// primeiros 64 KB de cada blob (as dimensoes ficam no cabecalho): ler
+    /// os ~540 MB inteiros segurava a fila do banco e travava as capas da
+    /// tela. Cabecalho que nao basta para decidir → confere o blob inteiro,
+    /// para nunca marcar uma capa boa como ruim.
     func badBookCovers() throws -> [(editionId: Int64, url: String)] {
         try db.read { d in
             var out: [(editionId: Int64, url: String)] = []
             let rows = try Row.fetchCursor(d, sql: """
-                SELECT c.edition_id AS editionId, c.url, b.data
+                SELECT c.edition_id AS editionId, c.url, substr(b.data, 1, 65536) AS head
                 FROM edition_covers c JOIN cover_blobs b ON b.url = c.url
                 WHERE c.source = 'book'
                   AND NOT EXISTS (SELECT 1 FROM field_sources fs WHERE fs.subject = 'edition'
@@ -372,8 +379,15 @@ extension LibraryDatabase {
                 """)
             // capa escolhida a mao nunca sai, mesmo larga: a escolha e sua
             while let r = try rows.next() {
-                let data: Data = r["data"]
-                if !BookCoverExtractor.looksLikeCover(data) { out.append((r["editionId"], r["url"])) }
+                let head: Data = r["head"]
+                let url: String = r["url"]
+                switch BookCoverExtractor.coverShape(head) {
+                case .some(true): continue
+                case .some(false): out.append((r["editionId"], url))
+                case .none:
+                    let full = try Data.fetchOne(d, sql: "SELECT data FROM cover_blobs WHERE url = ?", arguments: [url])
+                    if !(full.map(BookCoverExtractor.looksLikeCover) ?? true) { out.append((r["editionId"], url)) }
+                }
             }
             return out
         }
@@ -385,8 +399,8 @@ extension LibraryDatabase {
     /// antes saia e a edicao caia num icone 70x70 da loja quando o arquivo
     /// estava ilegivel naquela rodada. Retorna quantas sairam.
     @discardableResult
-    public func dropBadBookCovers() throws -> Int {
-        let bad = try badBookCovers()
+    public func dropBadBookCovers(_ known: [(editionId: Int64, url: String)]? = nil) throws -> Int {
+        let bad = try known ?? badBookCovers()
         guard !bad.isEmpty else { return 0 }
         return try db.write { d in
             var n = 0
@@ -428,13 +442,15 @@ extension LibraryDatabase {
     public func repairBookCoversIfNeeded(backupDir: URL) throws -> Int? {
         let key = "repair.bookCovers"
         if (try pref(key, as: Int.self)) ?? 0 >= Self.bookCoverRuleVersion { return nil }
-        let bad = Set(try badBookCovers().map(\.editionId))
+        // uma varredura so: a lista vai pronta para a limpeza
+        let badRows = try badBookCovers()
+        let bad = Set(badRows.map(\.editionId))
         var n = 0
         if !bad.isEmpty {
             let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
             try snapshot(to: backupDir.appendingPathComponent("pre-capas-\(stamp).sqlite"))
             for eid in bad { _ = try autoreleasepool { try extractEditionCover(editionId: eid) } }
-            n = try dropBadBookCovers()
+            n = try dropBadBookCovers(badRows)
         }
         // marcada mesmo com sobra: o "Completar dados" segue tentando as que
         // nao tinham arquivo legivel agora
@@ -451,10 +467,12 @@ extension LibraryDatabase {
     public func extractLocalCovers() async throws -> Int {
         // capas de arquivo ruins gravadas antes (logo, capa aberta): extrai
         // de novo PRIMEIRO e so entao troca — a ruim so sai com substituta
-        for eid in Set(try badBookCovers().map(\.editionId)) {
+        let badRows = try badBookCovers()
+        for eid in Set(badRows.map(\.editionId)) {
             _ = try autoreleasepool { try extractEditionCover(editionId: eid) }
+            await Task.yield() // nao segura o actor do banco a passada inteira
         }
-        let dropped = try dropBadBookCovers()
+        let dropped = badRows.isEmpty ? 0 : try dropBadBookCovers(badRows)
         if dropped > 0 { Log.write("enrich", "capas de arquivo sem forma de capa removidas: \(dropped)") }
         let ids: [Int64] = try await db.read { d in
             try Int64.fetchAll(d, sql: """

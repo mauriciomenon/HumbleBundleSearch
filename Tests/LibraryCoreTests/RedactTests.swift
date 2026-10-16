@@ -39,3 +39,9 @@ import Testing
     let r = Redact.secrets(escaped)
     #expect(!r.contains("FAKE-TOKEN") && r.contains("expires_in"))
 }
+
+
+/// Red team 16/10 (3a): credencial no inicio do texto (corpo de formulario).
+@Test func redactAtStartOfText() {
+    #expect(Redact.secrets("refresh_token=SEGREDO&grant_type=refresh_token") == "refresh_token=•••&grant_type=refresh_token")
+}

@@ -225,8 +225,10 @@ final class LoopbackServer: @unchecked Sendable {
             // favicon, preconnect ou sondagem local de porta (sem o state
             // certo) nao encerram o login: responde e segue esperando o
             // retorno do Google ate o tempo limite
+            // so encerra com o retorno de verdade (GET com o state certo):
+            // OPTIONS/preflight ou linha ilegivel tambem sao ignorados
             if case .failure(let e) = result, let f = e as? GoogleOAuth.Failure,
-               f == .wrongState || (f == .noCode && !head.contains("state=")) {
+               f == .wrongState || f == .noCode {
                 let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 c.send(content: Data(resp.utf8), completion: .contentProcessed { _ in c.cancel() })
                 return

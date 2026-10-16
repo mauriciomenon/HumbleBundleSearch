@@ -788,3 +788,11 @@ private func tempDir() throws -> URL {
     #expect(LibraryDatabase.numbered("Livro Original.pdf", 2) == "Livro Original2.pdf")
     #expect(LibraryDatabase.numbered("semext", 3) == "semext3")
 }
+
+
+/// Red team 16/10 (3a): FQDN com ponto final nao escapa do filtro.
+@Test func networkFilterTrailingDot() {
+    #expect(!RateGate.isPublicHTTPS(URL(string: "https://localhost./x")!))
+    #expect(!RateGate.isPublicHTTPS(URL(string: "https://printer.local./")!))
+    #expect(RateGate.isPublicHTTPS(URL(string: "https://openlibrary.org./b")!))
+}

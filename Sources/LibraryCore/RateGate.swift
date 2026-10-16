@@ -159,6 +159,9 @@ public actor RateGate {
     static func isPublicHTTPS(_ u: URL) -> Bool {
         guard u.scheme?.lowercased() == "https", var h = u.host?.lowercased(), !h.isEmpty else { return false }
         if h.hasPrefix("[") && h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
+        // "localhost." (FQDN com ponto final) e o mesmo host
+        while h.hasSuffix(".") { h.removeLast() }
+        guard !h.isEmpty else { return false }
         if h == "localhost" || h.hasSuffix(".localhost") || h.hasSuffix(".local") { return false }
         if let v4 = IPv4Address(h) {
             // forma canonica apenas (IPv4Address aceita so a classica a.b.c.d)
@@ -192,9 +195,9 @@ public actor RateGate {
 
     /// Redirecionamento so para https publico (o padrao seguia para http
     /// e para a rede interna).
-    final class PublicRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        static let shared = PublicRedirects()
-        func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse,
+    public final class PublicRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        public static let shared = PublicRedirects()
+        public func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse,
                         newRequest: URLRequest) async -> URLRequest? {
             newRequest.url.map(RateGate.isPublicHTTPS) == true ? newRequest : nil
         }

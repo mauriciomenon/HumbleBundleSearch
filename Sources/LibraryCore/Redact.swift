@@ -21,7 +21,7 @@ public enum Redact {
         for p in params + urlOnly {
             let e = NSRegularExpression.escapedPattern(for: p)
             out = out.replacingOccurrences(
-                of: "([?&;~]\(e)=)[^&\\s,;\"'}\\\\]+", with: "$1•••",
+                of: "((?:^|[?&;~\\s])\(e)=)[^&\\s,;\"'}\\\\]+", with: "$1•••",
                 options: [.regularExpression, .caseInsensitive])
         }
         guard out.contains("\"") else { return out }

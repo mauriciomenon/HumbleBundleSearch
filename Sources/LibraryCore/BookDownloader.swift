@@ -224,7 +224,11 @@ extension LibraryDatabase {
     /// usa URLSession e rebusca o pedido no Humble quando o link expirou.
     public func downloadBooks(
         _ settings: DownloadSettings,
-        fetch: @escaping FileFetch = { try await URLSession.shared.download(from: $0) },
+        // redirecionamento so para https publico (o CDN podia mandar para a
+        // rede local ou http, e o esquema so era conferido na 1a URL)
+        fetch: @escaping FileFetch = {
+            try await URLSession.shared.download(for: URLRequest(url: $0), delegate: RateGate.PublicRedirects.shared)
+        },
         refresh: OrderRefresh? = nil,
         sign: (@Sendable (String, String) async throws -> URL)? = nil,
         progress: (@Sendable (DownloadProgress) -> Void)? = nil
@@ -446,7 +450,7 @@ extension LibraryDatabase {
         strict: Bool = false,
         etagOf: @escaping @Sendable (URL) async -> String? = { url in
             var req = URLRequest(url: url); req.httpMethod = "HEAD"
-            let resp = try? await URLSession.shared.data(for: req).1 as? HTTPURLResponse
+            let resp = try? await URLSession.shared.data(for: req, delegate: RateGate.PublicRedirects.shared).1 as? HTTPURLResponse
             return resp?.statusCode == 200 ? resp?.value(forHTTPHeaderField: "ETag") : nil
         }
     ) async throws -> (verified: Int, quarantined: [String], unchecked: [String]) {

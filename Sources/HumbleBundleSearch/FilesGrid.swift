@@ -94,7 +94,9 @@ extension FilesGrid {
     /// EXECUTADO pelo NSWorkspace.open (defesa barata; hoje os caminhos ja
     /// vem filtrados por formato na importacao).
     static func openable(_ path: String) -> Bool {
-        FolderImport.formats.union(["azw", "prc", "zip", "djvu", "txt"])
+        // sem zip: o Utilitario de Arquivo extrairia um .app sem aviso do
+        // Gatekeeper (download nao leva o atributo de quarentena)
+        FolderImport.formats.union(["azw", "prc", "djvu", "txt"])
             .contains((path as NSString).pathExtension.lowercased())
     }
 }
