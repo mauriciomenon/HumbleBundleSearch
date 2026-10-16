@@ -52,8 +52,12 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 - **Extras**: jogos, cupons, assinaturas, prévias "Early
   Access" e revistas ficam numa seção própria, com download, fora de toda
   contagem de livros e de pendentes
-- **Download por loja**: a janela Baixar livros filtra por loja e mostra o
+- **Download por loja**: a seção Baixar livros filtra por loja e mostra o
   status de cada uma (quantos na pasta, quantos faltam, tamanho)
+- **Bundles e Compras**: duas abas na barra lateral. BUNDLES (padrão) lista
+  cada coleção de livros; COMPRAS junta os bundles de um mesmo pedido (na
+  Fanatical um pedido traz vários) e mostra os livros do pedido inteiro.
+  Ordenar por loja, data ou nome, com lojas A → Z ou Z → A
 - **Arquivos de cada livro** (no detalhe do livro e em cada cópia da obra):
   Revelar, Abrir (leitor do app), Baixar quando falta e, à direita, "Abrir no
   app padrão" do macOS junto do tamanho
@@ -139,9 +143,10 @@ de ebooks comprados no Humble Bundle — e outras lojas.
   que valem. Maiúsculas/acentos por condição. A consulta fica salva entre aberturas; menu **Salvas** guarda
   pesquisas com nome. As mesmas condições valem no **Filtrar** da lista de
   livros ("Condições avançadas…", chip removível)
-- **Baixar livros** (janela própria: item na barra lateral, botão na barra
-  de ferramentas ou Arquivo > Baixar livros…, ⌘⇧D; seções Situação, O que
-  baixar e Organizar): baixa os formatos escolhidos para
+- **Baixar livros** (seção da janela principal, como Comparar bundle: item
+  na barra lateral, botão na barra de ferramentas ou Arquivo > Baixar
+  livros…, ⌘⇧D; o download continua ao trocar de seção; seções Situação, O
+  que baixar e Organizar): baixa os formatos escolhidos para
   `~/Downloads/LivrosComprados` (ou outra pasta). Cada arquivo passa pela
   pasta interna `.baixando/` e só aparece conferido: md5 do Humble, ou —
   quando a editora trocou o arquivo e o Humble ainda informa o md5 antigo —
@@ -204,7 +209,8 @@ swift run HumbleBundleSearch --import ~/Downloads/humble-export.json
 swift run HumbleBundleSearch --enrich
 swift run HumbleBundleSearch --sync
 swift run HumbleBundleSearch --compare "https://www.humblebundle.com/books/…"
-swift run HumbleBundleSearch --download                     # opções da janela Baixar livros
+swift run HumbleBundleSearch --download                     # opções da seção Baixar livros
+swift run HumbleBundleSearch --covers                       # refaz só as capas tiradas dos arquivos (cópia antes)
 swift run HumbleBundleSearch --download --store fanatical   # todos os arquivos de uma loja
 swift run HumbleBundleSearch --probe-isbn 9781098145569     # o que cada fonte diz (sem gravar)
 swift run HumbleBundleSearch --daily   # o que o agente das 09:00 roda
@@ -259,7 +265,9 @@ de novo.
    site numa janela do app (armazenamento descartável). O app guarda só a
    sessão `_simpleauth_sess` — e só depois que a API da conta responde 200
    com ela (o Humble dá esse cookie até a visitante anônimo) — no Keychain.
-   Opcional (Avançado): reaproveitar o login do Safari quando a sessão expirar
+   Opcional e **não recomendado** (Avançado, desligado por padrão):
+   reaproveitar o login do Safari quando a sessão expirar — copia a sessão
+   que o macOS protege dentro do Safari para um arquivo do app
 2. Botão **Sincronizar** na toolbar (ou `--sync` no CLI)
 
 **Sync agendado** (M3 completo — diário às 09:00 via launchd, roda
@@ -364,8 +372,9 @@ vazia.
 
 **Instalar**: `swift test`, `bash Scripts/package_app.sh`,
 `bash Scripts/smoke.sh` (o app percorre todas as telas sozinho e sai 0;
-crash = falha), depois copiar `HumbleBundleSearch.app` para `/Applications`
-(`ditto`). O agente diário (`Scripts/install_sync_agent.sh`) roda o binário
+crash = falha), depois `bash Scripts/install_app.sh` (fecha o app aberto,
+copia e confere a assinatura ao lado, manda o antigo para o Lixo e só então
+troca). O agente diário (`Scripts/install_sync_agent.sh`) roda o binário
 de `/Applications` — sem o app lá, o sync/enriquecimento diário não roda.
 Testar a interface numa cópia: `HBS_DB=<copia>.sqlite` (banco e opções ficam
 na cópia).
@@ -374,7 +383,12 @@ na cópia).
 extraída do arquivo, escolha manual) fica registrada em `edition_covers`
 como alternativa. O sheet de edição mostra todas e troca com um clique,
 sem perder a anterior. "Do arquivo…" extrai a capa embutida de EPUB/CBZ
-(via unzip+OPF) ou a primeira página de PDF (PDFKit).
+(via unzip+OPF) ou a primeira página de PDF (PDFKit); PDF em paisagem (capa
+aberta da gráfica) fica só com a capa, à direita. EPUB/MOBI/CBZ vêm antes do
+PDF. Capa de arquivo ruim (logo, capa aberta) só é trocada quando há outra
+versão válida; ao abrir, o app refaz uma vez as capas gravadas por regras
+antigas, com cópia do banco antes (`backups/pre-capas-*`). Toda capa
+gravada precisa decodificar como imagem e ter até 20 MB.
 
 ## Segurança e privacidade
 

@@ -149,13 +149,15 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 ## Pendências (15/10)
 
 - [x] Livros sem capa com arquivo presente: era a capa aberta da gráfica (PDF em paisagem) recusada pela tela; EPUB/MOBI/CBZ agora vêm antes do PDF e o PDF em paisagem fica só com a capa (16/10). Limpeza de capas não remove mais a escolhida à mão
-- [ ] Usuário aprovar a v1.5.0 no app → `git tag v1.5.0`, `gh release create`, `glab release create`
+- [x] v1.5.0 publicada (16/10, aprovada pelo usuário) — tag, GitHub e GitLab
 - [ ] Google Play: criar cliente OAuth "App para computador", conectar e ajustar o mapeamento com a resposta real
 - [ ] Takeout: testar com exportação real
 - [x] Revisão externa de 97d7f58..HEAD (16/10, `.build/lwcr/run-review5.sh`: codex, codewhale, hermes, omp, CodeRabbit, Bito; cursor/gemini/pi sem cota). Corrigidos: crash "ISBN X (Y)", apagar fora da tela, filtro de estrelas das Obras, dedup Google Play, Takeout (RAM, reimport destrutivo, zumbi), capas na RAM, Home (formato no disco, homônimos), desfazer edition_isbns, v22 UNIQUE, reimport de pasta duplicando, OAuth (Keychain, cliente antes do login, desconectar durante login), teto de páginas sem log
 - [ ] Da revisão, em aberto (baixo): capa larga escolhida à mão aparece como selo na lista; filtros sem efeito em Extras; Kindle sem ZBOOK dá erro técnico; `defaultFile()` na main; capa de arquivo recusada é re-extraída a cada "Completar dados"
 - Rejeitados: `availableData` truncar (em pipe ele bloqueia até EOF); `NSImage(size: .zero)` (zero = tamanho em pixels); ".." no ContentID do Kobo (bloqueio proposital); ISBN do nome do arquivo (só preenche edição sem ISBN, origem "arquivo"); SQLite fora do actor (GRDB serializa); achados do Bito só em testes
-- [ ] Capas ruins no banco real (6 livros com capa aberta de PDF): instalar o pacote novo e rodar `--covers` (só capas, cópia antes) ou "Completar dados". Validado em cópia (16/10): só as 6 edições mudam, nada mais; capa ruim só sai com substituta válida. Pelo terminal 3 PDFs/EPUBs ficam como estão (sem permissão de Downloads); pelo app são extraídos
+- [x] Capas ruins no banco real: o app refaz sozinho ao abrir (uma vez por versão da regra, cópia `pre-capas-*` antes). Rodou em 16/10: 6 de 6 trocadas pela capa do próprio arquivo
+- [x] Interface (16/10): Baixar livros embutido; abas BUNDLES/COMPRAS; lojas A→Z/Z→A; barra superior na ordem pedida; Livros por loja em meia largura acima da Saúde; "pdf 2" exibido como PDF e arquivo repetido como nome2.pdf; Filtrar sem a cor do tema na setinha
+- [ ] Sessão do Humble em arquivo 0600 (para o agente das 09:00): decisão do usuário — Keychain trava o agente com o chaveiro bloqueado; Keychain de proteção de dados exige certificado de desenvolvedor Apple. Cookie do Safari desligado por padrão e desencorajado em Ajustes
 - [x] Auditoria de segurança (16/10): semgrep/gitleaks/trivy + enumerador (316 candidatos, 0 confirmados, ledger em `.clawness/security/`) e red team de lógica (6 achados, todos corrigidos em cfb29ac: CSV trocando link + ETag de qualquer host, compra reimportada apagando dados, MOBI forjado, schema de banco alheio, login Google derrubado por favicon, rede local/redirecionamento). Não revisados pelo red team: SessionStore, SafariCookies, plist do SyncAgent; CVEs do mês de GRDB/SQLite/WebKit
 - [x] Auditoria de dados e recursos (16/10): só substituir após validar (capas, restauração com quick_check, capa manual decodificável), rede com teto de 32 MB, capa gravada só se for imagem, download sem extensão executável, abrir no app padrão só livro, SyncAgent sem deadlock de stderr
 - [ ] Seleção pulou para a Home ao ocultar a lista (1 vez, aviso "reentrant NSTableView"); não reproduziu. 16/10: em cópia do banco, 6 alternâncias de "Ocultar lista" sem pular; o aviso reentrante sai ao abrir o app e a cada clique na barra lateral, não ao ocultar. Adiar a limpeza de items/seleções do setter da barra para fora do callback NÃO tirou o aviso (revertido)
@@ -166,6 +168,14 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 
 ## Releases
 
+- **v1.5.0** — Home com capas e estrelas; avaliações; Fanatical e Google
+  Play (API e Takeout), Kobo/Kindle/Apple Books; Baixar livros embutido na
+  janela; abas Bundles/Compras; capas tiradas do arquivo mais confiáveis
+  (capa aberta de PDF recortada, conserto automático com cópia antes);
+  auditoria de segurança (CodeQL, semgrep, gitleaks, trivy e red team):
+  rede só https público com teto de 32 MB, capas validadas, downloads sem
+  extensão executável, segredos fora do log, cookie do Safari desligado
+  por padrão; dados só substituídos depois de validar.
 - **v1.4.1** — a versão aparece com um número só ("Versão 1.4.1"), sem
   número de build (o `version.env` passou a ter só `MARKETING_VERSION`).
 - **v1.4.0** — leitor interno (PDFKit + foliate-js) aberto pelos chips de
