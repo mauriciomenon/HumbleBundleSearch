@@ -87,10 +87,12 @@ enum SyncAgent {
         p.standardError = err
         p.standardOutput = FileHandle.nullDevice
         try p.run()
+        // le ANTES de esperar: stderr maior que o buffer do pipe (64 KB)
+        // travava o launchctl no write e o waitUntilExit nunca voltava
+        let errData = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         if p.terminationStatus != 0 && !ignoreFailure {
-            let msg = String(data: err.fileHandleForReading.readDataToEndOfFile(),
-                             encoding: .utf8) ?? ""
+            let msg = String(data: errData, encoding: .utf8) ?? ""
             throw NSError(domain: label, code: Int(p.terminationStatus), userInfo: [
                 NSLocalizedDescriptionKey: msg.isEmpty
                     ? "launchctl falhou (\(p.terminationStatus))" : msg])

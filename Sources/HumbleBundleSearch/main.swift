@@ -228,6 +228,7 @@ struct HumbleBundleSearchApp: App {
                                   importa livros soltos (PDF/EPUB/MOBI/AZW3/CBZ) comprados fora
               --enrich            enriquece metadados (Google Books + OpenLibrary + capas)
               --sync              sincroniza Humble via API (cookie no Keychain, Ajustes)
+              --covers            refaz só as capas tiradas dos arquivos (sem rede; cópia antes)
               --repair            devolve pra fila itens com metadados de outro livro
               --compare <url>     compara um bundle com a biblioteca (tenho/parecido/novo)
               --download          baixa o que falta (opções da janela Baixar livros)
@@ -478,6 +479,15 @@ struct HumbleBundleSearchApp: App {
                 let r = try await db.enrichFromLocalFiles()
                 print("enrich-local: \(r.editions) livros lidos, \(r.changed) com dados corrigidos, "
                       + "\(r.isbns) ISBNs preenchidos, \(r.covers) capas do arquivo escolhidas")
+            }
+        }
+        if CommandLine.arguments.contains("--covers") {
+            // so capas dos arquivos no disco: tira as sem forma de capa e
+            // extrai de novo (sem rede, sem tocar outros dados; escolha
+            // manual preservada), com lock e copia antes, como os lotes
+            runCLI("covers") { db, _ in
+                guard let n = try await lockedWithBackup(db, { try await db.preferFileCovers() }) else { return }
+                print("covers: \(n) capas do arquivo escolhidas")
             }
         }
         if CommandLine.arguments.contains("--verify-downloads") {

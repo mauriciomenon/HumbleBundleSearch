@@ -54,6 +54,10 @@ extension LibraryDatabase {
             try d.tableExists("items") ? Int.fetchOne(d, sql: "SELECT count(*) FROM items") ?? 0 : 0
         }
         guard items > 0 else { throw RestoreError.emptyCopy(url.lastPathComponent) }
+        // copia corrompida que ainda abre seria gravada por cima da
+        // biblioteca: confere a integridade ANTES de sobrescrever
+        let check = try src.read { try String.fetchOne($0, sql: "PRAGMA quick_check") }
+        guard check == "ok" else { throw RestoreError.emptyCopy(url.lastPathComponent + " (cópia corrompida)") }
         // triggers temp de proveniencia gravam em main.field_sources: numa
         // copia de esquema antigo essa tabela nao existe e a migracao
         // falhava DEPOIS de a biblioteca ja ter sido sobrescrita

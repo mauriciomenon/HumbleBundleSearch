@@ -1326,7 +1326,15 @@ import GRDB
     try await lib.apply(d, to: item)
     let eid = try await lib.editionInfo(itemId: try #require(item.id))!.id!
 
-    let img = Data(repeating: 0xAB, count: 2000)
+    // bytes que nao sao imagem: recusados, nada muda (validar antes de trocar)
+    await #expect(throws: (any Error).self) {
+        try await lib.setEditionCover(eid, imageData: Data(repeating: 0xAB, count: 2000))
+    }
+    #expect(try await lib.editionInfo(itemId: try #require(item.id))?.coverURL == nil)
+
+    // PNG 1x1 real
+    let img = Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
     try await lib.setEditionCover(eid, imageData: img)
 
     let ed = try await lib.editionInfo(itemId: try #require(item.id))!

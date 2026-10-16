@@ -347,17 +347,11 @@ extension LibraryDatabase {
         return nil
     }
 
-    /// Remove capas `book` (tiradas do arquivo) que nao tem forma de capa
-    /// — ex.: logo 400x79 marcado como capa no EPUB. Se era a capa da
-    /// edicao, passa para outra versao registrada (ou fica sem capa ate a
-    /// proxima extracao). Retorna quantas saíram.
-    @discardableResult
-    public func dropBadBookCovers() throws -> Int {
-        struct Bad { var editionId: Int64; var url: String }
-        // cursor: uma capa por vez na memoria (fetchAll carregava ~540 MB
-        // de blobs no banco real so para ler as dimensoes)
-        let bad: [Bad] = try db.read { d in
-            var out: [Bad] = []
+    /// Capas `book` sem forma de capa (fora as escolhidas a mao). Cursor:
+    /// uma capa por vez na memoria (fetchAll carregava ~540 MB de blobs).
+    func badBookCovers() throws -> [(editionId: Int64, url: String)] {
+        try db.read { d in
+            var out: [(editionId: Int64, url: String)] = []
             let rows = try Row.fetchCursor(d, sql: """
                 SELECT c.edition_id AS editionId, c.url, b.data
                 FROM edition_covers c JOIN cover_blobs b ON b.url = c.url
@@ -369,39 +363,48 @@ extension LibraryDatabase {
             // capa escolhida a mao nunca sai, mesmo larga: a escolha e sua
             while let r = try rows.next() {
                 let data: Data = r["data"]
-                if !BookCoverExtractor.looksLikeCover(data) {
-                    out.append(Bad(editionId: r["editionId"], url: r["url"]))
-                }
+                if !BookCoverExtractor.looksLikeCover(data) { out.append((r["editionId"], r["url"])) }
             }
             return out
         }
+    }
+
+    /// Remove capas `book` sem forma de capa (logo 400x79, capa aberta)
+    /// SO quando a edicao tem outra versao que passa na mesma checagem
+    /// (capa do arquivo primeiro). Sem substituta valida a atual fica:
+    /// antes saia e a edicao caia num icone 70x70 da loja quando o arquivo
+    /// estava ilegivel naquela rodada. Retorna quantas sairam.
+    @discardableResult
+    public func dropBadBookCovers() throws -> Int {
+        let bad = try badBookCovers()
         guard !bad.isEmpty else { return 0 }
-        try db.write { d in
+        return try db.write { d in
+            var n = 0
             for b in bad {
+                let others = try String.fetchAll(d, sql: """
+                    SELECT url FROM edition_covers WHERE edition_id=? AND url<>?
+                    ORDER BY source = 'book' DESC, selected DESC, rowid
+                    """, arguments: [b.editionId, b.url])
+                guard let other = try others.first(where: { u in
+                    guard let url = URL(string: u), let data = try CoverStore.data(d, url) else { return false }
+                    return BookCoverExtractor.looksLikeCover(data)
+                }) else { continue }
                 try d.execute(sql: "DELETE FROM edition_covers WHERE edition_id=? AND url=?",
                               arguments: [b.editionId, b.url])
                 try d.execute(sql: "DELETE FROM cover_blobs WHERE url=? AND NOT EXISTS (SELECT 1 FROM edition_covers WHERE url=?)",
                               arguments: [b.url, b.url])
+                n += 1
                 let current = try String.fetchOne(d, sql:
                     "SELECT json_extract(extras,'$.cover') FROM editions WHERE id=?",
                     arguments: [b.editionId])
                 guard current == b.url else { continue }
-                let other = try String.fetchOne(d, sql: """
-                    SELECT url FROM edition_covers WHERE edition_id=?
-                    ORDER BY selected DESC, rowid LIMIT 1
-                    """, arguments: [b.editionId])
-                if let other {
-                    try d.execute(sql: "UPDATE edition_covers SET selected = (url = ?) WHERE edition_id=?",
-                                  arguments: [other, b.editionId])
-                    try d.execute(sql: "UPDATE editions SET extras = json_set(COALESCE(extras,'{}'),'$.cover',?) WHERE id=?",
-                                  arguments: [other, b.editionId])
-                } else {
-                    try d.execute(sql: "UPDATE editions SET extras = json_remove(extras,'$.cover') WHERE id=?",
-                                  arguments: [b.editionId])
-                }
+                try d.execute(sql: "UPDATE edition_covers SET selected = (url = ?) WHERE edition_id=?",
+                              arguments: [other, b.editionId])
+                try d.execute(sql: "UPDATE editions SET extras = json_set(COALESCE(extras,'{}'),'$.cover',?) WHERE id=?",
+                              arguments: [other, b.editionId])
             }
+            return n
         }
-        return bad.count
     }
 
     /// Extrai capa de TODAS as edições com arquivo vinculado que ainda
@@ -410,8 +413,11 @@ extension LibraryDatabase {
     /// PDFs nem duplica candidatos. Commit por edição, como o resto do
     /// enrich — um kill no meio não perde o que já saiu.
     public func extractLocalCovers() async throws -> Int {
-        // capas de arquivo ruins gravadas antes (logo no lugar da capa)
-        // saem primeiro: a edicao volta para a fila e extrai de novo
+        // capas de arquivo ruins gravadas antes (logo, capa aberta): extrai
+        // de novo PRIMEIRO e so entao troca — a ruim so sai com substituta
+        for eid in Set(try badBookCovers().map(\.editionId)) {
+            _ = try autoreleasepool { try extractEditionCover(editionId: eid) }
+        }
         let dropped = try dropBadBookCovers()
         if dropped > 0 { Log.write("enrich", "capas de arquivo sem forma de capa removidas: \(dropped)") }
         let ids: [Int64] = try await db.read { d in

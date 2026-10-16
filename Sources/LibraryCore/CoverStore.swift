@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import GRDB
+import ImageIO
 
 /// Capas guardadas DENTRO do banco (tabela `cover_blobs`). Historico:
 /// ~/Library/Caches (o macOS purgava ~700 capas) → arquivos soltos em
@@ -304,6 +305,15 @@ extension LibraryDatabase {
     /// `custom://cover/<md5>` — exibe offline e o prefetch ignora (não é
     /// http). Bytes e selecao na MESMA transacao: tudo ou nada.
     public func setEditionCover(_ editionId: Int64, imageData: Data) throws {
+        // valida ANTES de trocar: arquivo que nao decodifica (SVG, corrompido)
+        // ou enorme virava a capa selecionada no lugar da boa
+        guard imageData.count <= 20 << 20,
+              let src = CGImageSourceCreateWithData(imageData as CFData, nil),
+              CGImageSourceGetCount(src) > 0,
+              CGImageSourceCreateImageAtIndex(src, 0, nil) != nil else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
+                "A imagem escolhida não pôde ser lida (ou passa de 20 MB); a capa não foi trocada."])
+        }
         let hash = Insecure.MD5.hash(data: imageData)
             .map { String(format: "%02x", $0) }.joined()
         let url = URL(string: "custom://cover/\(hash)")! // md5 hex = path sempre valido
