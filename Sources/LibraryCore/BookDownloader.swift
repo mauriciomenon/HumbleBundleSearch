@@ -620,17 +620,21 @@ extension LibraryDatabase {
         var last = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
         // Fanatical: "cbd8…6685e.Hands-On Data….pdf" — md5 na frente do nome
         last = last.replacingOccurrences(of: #"^[0-9a-f]{32}\."#, with: "", options: .regularExpression)
-        // extensao executavel vinda do servidor (comprometido) nao chega a
-        // pasta de livros: um duplo clique no Finder rodaria o "livro"
-        let ext = (last as NSString).pathExtension.lowercased()
-        let name = last.contains(".") && !Self.executableExts.contains(ext)
-            ? last : "\(f.title).\(f.format.lowercased())"
-        return sanitize(name)
+        // so extensao PERMITIDA chega a pasta de livros (lista de bloqueio
+        // sempre esquece uma: .webloc, .py...). Conferida no nome JA limpo:
+        // o sanitize apara/corta e "x.command " passava antes da checagem
+        let fromURL = sanitize(last)
+        if Self.allowedExts.contains((fromURL as NSString).pathExtension.lowercased()) { return fromURL }
+        // formato vem do servidor tambem: "pdf 2" → pdf; fora da lista → .bin
+        let fmt = f.format.lowercased().split(separator: " ").first.map(String.init) ?? ""
+        return sanitize("\(f.title).\(Self.allowedExts.contains(fmt) ? fmt : "bin")")
     }
 
-    static let executableExts: Set<String> = [
-        "app", "command", "sh", "zsh", "bash", "tool", "pkg", "mpkg", "scpt", "scptd",
-        "applescript", "terminal", "workflow", "jar", "exe", "bat", "msi", "dylib", "kext", "plugin"]
+    /// Extensoes que um download pode ter na pasta de livros.
+    static let allowedExts: Set<String> = [
+        "pdf", "epub", "mobi", "azw", "azw3", "prc", "cbz", "cbr", "djvu", "txt",
+        "zip", "rar", "7z", "mp3", "m4a", "m4b", "flac", "ogg", "wav", "mp4", "m4v", "mkv",
+        "jpg", "jpeg", "png", "bin"]
 
     /// Nome valido em qualquer volume: sem barra/dois-pontos/controle,
     /// sem ponto inicial (arquivo oculto), ate 200 caracteres.

@@ -115,4 +115,12 @@ let fanaticalOrderJSON = """
     #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/livro.command")!) == "Livro.pdf")
     #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/Setup.APP")!) == "Livro.pdf")
     #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/..%2F..%2Fx.pdf")!) == "-..-x.pdf")
+    // fora da lista permitida (lista de bloqueio esquecia .webloc), espaco
+    // final que o sanitize apara, e formato do servidor nao permitido
+    #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/x.webloc")!) == "Livro.pdf")
+    #expect(LibraryDatabase.fileName(for: f, url: URL(string: "https://cdn.x/a/x.command%20")!) == "Livro.pdf")
+    var bad = f; bad.format = "command"
+    #expect(LibraryDatabase.fileName(for: bad, url: URL(string: "https://cdn.x/a/x.sh")!) == "Livro.bin")
+    var two = f; two.format = "PDF 2"
+    #expect(LibraryDatabase.fileName(for: two, url: URL(string: "https://cdn.x/a/semext")!) == "Livro.pdf")
 }
