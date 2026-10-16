@@ -108,11 +108,15 @@ struct HomeView: View {
         }
     }
 
-    /// Primeira copia de cada titulo (as copias da mesma obra tem o
-    /// mesmo titulo e a mesma nota).
+    /// Primeira copia de cada titulo+autores (as copias da mesma obra tem
+    /// os dois iguais e a mesma nota). So o titulo escondia homonimos de
+    /// autores diferentes ("Democracy" de dois autores virava uma capa).
     static func unique(_ rows: [ItemRow]) -> [ItemRow] {
         var seen = Set<String>()
-        return rows.filter { seen.insert(($0.displayTitle ?? $0.remoteName).lowercased()).inserted }
+        return rows.filter {
+            seen.insert(($0.displayTitle ?? $0.remoteName).lowercased()
+                        + "\u{1F}" + ($0.authors ?? "").lowercased()).inserted
+        }
     }
 }
 

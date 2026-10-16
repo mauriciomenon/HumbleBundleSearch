@@ -435,7 +435,9 @@ extension LibraryDatabase {
             case "editions": return s.editions.contains(rid)
             case "works": return s.works.contains(rid)
             case "work_authors", "work_series": return n("work_id").map(s.works.contains) ?? false
-            case "edition_covers": return n("edition_id").map(s.editions.contains) ?? false
+            // edition_isbns estava no undo log mas caia no default: o
+            // desfazer por escopo deixava os ISBNs extras da edicao
+            case "edition_covers", "edition_isbns": return n("edition_id").map(s.editions.contains) ?? false
             case "field_sources":
                 guard let id = n("subject_id") else { return false }
                 return (row?["subject"] as? String) == "work" ? s.works.contains(id) : s.editions.contains(id)

@@ -183,9 +183,10 @@ struct LibraryView: View {
         model.selection = .all
         selectedItems = [row.id]
         showDetailCol = true
-        let readable = formatList(row.formats).first { ["pdf", "epub"].contains($0) }
-        if let f = readable {
-            Task { await model.openReader(itemId: row.id, format: f,
+        // format nil: o leitor escolhe o que ESTA no disco — o 1o formato do
+        // catalogo (PDF) falhava quando so o EPUB tinha sido baixado
+        if formatList(row.formats).contains(where: { ["pdf", "epub"].contains($0) }) {
+            Task { await model.openReader(itemId: row.id, format: nil,
                                           title: row.displayTitle ?? row.remoteName) }
         }
     }

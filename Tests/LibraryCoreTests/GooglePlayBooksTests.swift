@@ -227,6 +227,14 @@ private func makeTakeout() throws -> URL {
     _ = try await lib2.importGooglePlayTakeout(zip, extractRoot: extract)
     let n = try await lib2.db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM downloads")! }
     #expect(n == 1)
+    // reimportar com o zip corrompido: falha, mas a pasta ja extraida (com
+    // os livros vinculados) fica intacta e nao sobra pasta de preparo
+    try Data("nao e zip".utf8).write(to: zip)
+    #expect(throws: (any Error).self) {
+        _ = try GooglePlayTakeout.prepare(zip, extractRoot: extract)
+    }
+    #expect(FileManager.default.fileExists(atPath: extract.appendingPathComponent("takeout-2026/Takeout/Play Livros/library.csv").path))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: extract.path).filter { $0.hasPrefix(".staging") }.isEmpty)
 }
 
 @Test func takeoutWithNothingUsefulIsRejected() async throws {

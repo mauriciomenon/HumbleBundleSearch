@@ -64,11 +64,50 @@ public enum GooglePlayTakeout {
             let chunk = h.availableData
             if chunk.isEmpty { break }
             data.append(chunk)
-            if data.count > limit { p.terminate(); throw CocoaError(.fileReadTooLarge) }
+            // espera o filho sair: sem waitUntilExit ficava zumbi
+            if data.count > limit { p.terminate(); p.waitUntilExit(); throw CocoaError(.fileReadTooLarge) }
         }
         p.waitUntilExit()
         guard p.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
         return data
+    }
+
+    /// `unzip -p` direto para `target`, em pedacos: a entrada nunca fica
+    /// inteira na RAM (antes ate 2 GB por entrada). Passou de `limit`:
+    /// apaga o parcial e lanca fileReadTooLarge. Entrada corrompida
+    /// (unzip != 0) apaga o parcial e lanca fileReadCorruptFile.
+    static func unzipEntry(_ zip: URL, _ name: String, to target: URL, limit: Int) throws -> Int {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        p.arguments = ["-p", zip.path, unzipPattern(name)]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        let tmp = target.deletingLastPathComponent()
+            .appendingPathComponent(".part-" + UUID().uuidString)
+        guard FileManager.default.createFile(atPath: tmp.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        var ok = false
+        defer { if !ok { try? FileManager.default.removeItem(at: tmp) } }
+        let w = try FileHandle(forWritingTo: tmp)
+        defer { try? w.close() }
+        try p.run()
+        let h = out.fileHandleForReading
+        var n = 0
+        while true {
+            let chunk = h.availableData
+            if chunk.isEmpty { break }
+            n += chunk.count
+            if n > limit { p.terminate(); p.waitUntilExit(); throw CocoaError(.fileReadTooLarge) }
+            try w.write(contentsOf: chunk)
+        }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0, n > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.moveItem(at: tmp, to: target)
+        ok = true
+        return n
     }
 
     /// Extrai SEM deixar ferramenta externa escrever no disco: `unzip -Z1`
@@ -86,12 +125,14 @@ public enum GooglePlayTakeout {
                   extractable.contains((comps.last! as NSString).pathExtension.lowercased()) else { continue }
             let target = comps.reduce(dest) { $0.appendingPathComponent($1) }.standardizedFileURL
             guard target.path.hasPrefix(base) else { continue }
-            guard let data = try? run("/usr/bin/unzip", ["-p", zip.path, unzipPattern(name)],
-                                      limit: maxEntryBytes), !data.isEmpty else { continue }
-            total += data.count
-            if total > maxTotalBytes { throw CocoaError(.fileReadTooLarge) }
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: target, options: .atomic)
+            // teto contado durante a leitura: entrada grande demais ou o
+            // total estourado abortam tudo (antes o try? pulava a entrada
+            // de 2 GB e a proxima comecava do zero, sem gastar o teto)
+            do {
+                total += try unzipEntry(zip, name, to: target,
+                                        limit: min(maxEntryBytes, maxTotalBytes - total))
+            } catch CocoaError.fileReadCorruptFile { continue }
         }
     }
 
@@ -108,11 +149,20 @@ public enum GooglePlayTakeout {
         guard dest.standardizedFileURL.deletingLastPathComponent().path == root else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        try? fm.removeItem(at: dest) // reimportar o mesmo zip substitui, nao duplica
-        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-        do { try extractSafely(url, into: dest) } catch {
+        // extrai numa pasta ao lado e so troca no fim: zip corrompido na
+        // reimportacao apagava antes a pasta com os livros ja vinculados
+        let staging = extractRoot.appendingPathComponent(".staging-" + UUID().uuidString)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        do { try extractSafely(url, into: staging) } catch {
+            try? fm.removeItem(at: staging)
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey:
                 "Não foi possível extrair \(url.lastPathComponent)."])
+        }
+        // reimportar o mesmo zip substitui, nao duplica
+        if fm.fileExists(atPath: dest.path) {
+            _ = try fm.replaceItemAt(dest, withItemAt: staging)
+        } else {
+            try fm.moveItem(at: staging, to: dest)
         }
         return dest
     }

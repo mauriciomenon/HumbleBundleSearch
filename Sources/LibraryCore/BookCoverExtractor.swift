@@ -353,9 +353,12 @@ extension LibraryDatabase {
     /// proxima extracao). Retorna quantas saíram.
     @discardableResult
     public func dropBadBookCovers() throws -> Int {
-        struct Bad: FetchableRecord, Decodable { var editionId: Int64; var url: String; var data: Data }
-        let rows: [Bad] = try db.read { d in
-            try Bad.fetchAll(d, sql: """
+        struct Bad { var editionId: Int64; var url: String }
+        // cursor: uma capa por vez na memoria (fetchAll carregava ~540 MB
+        // de blobs no banco real so para ler as dimensoes)
+        let bad: [Bad] = try db.read { d in
+            var out: [Bad] = []
+            let rows = try Row.fetchCursor(d, sql: """
                 SELECT c.edition_id AS editionId, c.url, b.data
                 FROM edition_covers c JOIN cover_blobs b ON b.url = c.url
                 WHERE c.source = 'book'
@@ -364,8 +367,14 @@ extension LibraryDatabase {
                                   AND fs.source LIKE '%manual%')
                 """)
             // capa escolhida a mao nunca sai, mesmo larga: a escolha e sua
+            while let r = try rows.next() {
+                let data: Data = r["data"]
+                if !BookCoverExtractor.looksLikeCover(data) {
+                    out.append(Bad(editionId: r["editionId"], url: r["url"]))
+                }
+            }
+            return out
         }
-        let bad = rows.filter { !BookCoverExtractor.looksLikeCover($0.data) }
         guard !bad.isEmpty else { return 0 }
         try db.write { d in
             for b in bad {

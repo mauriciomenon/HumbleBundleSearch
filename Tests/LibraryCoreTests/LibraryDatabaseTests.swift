@@ -2421,3 +2421,35 @@ import GRDB
     #expect(b.pages == 321, "melhoria no livro B fica")
     #expect(b.place == "Recife")
 }
+
+/// Revisao 16/10: edition_isbns estava no undo log mas fora do escopo do
+/// desfazer por dano — o ISBN principal voltava e os extras sumiam.
+@Test func guardedRevertRestoresEditionISBNs() async throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hbs-guard-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lib = try LibraryDatabase(path: dir.appendingPathComponent("lib.sqlite").path)
+    let s = try await lib.upsertStore(name: "humble")
+    let p = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "k", title: "B"))
+    var item = Item(purchaseId: p, remoteName: "Some Book", machineName: "m")
+    item.id = try await lib.upsertItem(item)
+    var d = EditionDraft(); d.title = "Some Book"; d.isbn13 = "9781593278557"
+    d.isbns = [(isbn: "9780306406157", kind: .print)]
+    try await lib.apply(d, to: item)
+    func extra() async throws -> [String] {
+        try await lib.db.read { try String.fetchAll($0, sql: "SELECT isbn13 FROM edition_isbns ORDER BY 1") }
+    }
+    let before = try await extra()
+    #expect(!before.isEmpty)
+
+    let bad = try await lib.guarded(snapshotDir: dir) {
+        try await lib.db.write {
+            try $0.execute(sql: "UPDATE editions SET isbn13=NULL, isbn10=NULL")
+            try $0.execute(sql: "DELETE FROM edition_isbns")
+        }
+        return 1
+    }
+    #expect(bad.result == nil)
+    #expect(try await extra() == before)
+}
