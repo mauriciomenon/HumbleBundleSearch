@@ -524,8 +524,16 @@ enum Schema {
                 WHERE json_extract(extras, '$.cover') IS NOT NULL
                   AND instr(json_extract(extras, '$.cover'), '://') = 0
                   AND id IN (SELECT edition_id FROM items WHERE machine_name LIKE 'fanatical:%');
-                UPDATE edition_covers SET url = '\(Fanatical.coverCDN)' || url
+                UPDATE OR IGNORE edition_covers SET url = '\(Fanatical.coverCDN)' || url
                 WHERE instr(url, '://') = 0
+                  AND edition_id IN (SELECT edition_id FROM items WHERE machine_name LIKE 'fanatical:%');
+                -- a edicao ja tinha a versao com CDN: a crua colidia no
+                -- UNIQUE(edition_id,url) e o banco nao abria; sai a crua e a
+                -- selecao segue extras.cover
+                DELETE FROM edition_covers WHERE instr(url, '://') = 0
+                  AND edition_id IN (SELECT edition_id FROM items WHERE machine_name LIKE 'fanatical:%');
+                UPDATE edition_covers SET selected = 1
+                WHERE url = (SELECT json_extract(e.extras,'$.cover') FROM editions e WHERE e.id = edition_covers.edition_id)
                   AND edition_id IN (SELECT edition_id FROM items WHERE machine_name LIKE 'fanatical:%');
                 """)
         }

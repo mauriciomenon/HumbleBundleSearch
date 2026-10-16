@@ -88,13 +88,16 @@ public enum GooglePlayBooks {
             var start = 0
             do {
                 // teto de paginas: API que nunca esvazia nao vira laco infinito
+                var done = false
                 for _ in 0..<250 {
                     let url = URL(string: "\(base)\(shelf)/volumes?maxResults=\(pageSize)&startIndex=\(start)")!
                     let page = try parsePage(try await fetch(url))
                     for b in page.books where seen[b.key] == nil { seen[b.key] = b; order.append(b.key) }
                     start += page.count
-                    if page.count == 0 || start >= (page.total ?? .max) { break }
+                    if page.count == 0 || start >= (page.total ?? .max) { done = true; break }
                 }
+                // biblioteca maior que o teto ficava truncada sem aviso
+                if !done { Log.write("googleplay", "estante \(shelf): parou no teto de 250 páginas (\(start) livros)") }
             } catch let e as RateGate.HTTPStatus where shelf != shelves[0] && e.code != 401 {
                 Log.write("googleplay", "estante \(shelf) indisponível (HTTP \(e.code))")
             }

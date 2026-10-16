@@ -102,7 +102,11 @@ public enum GoogleOAuth {
             "redirect_uri": redirect, "grant_type": "authorization_code", "code_verifier": verifier,
         ])
         guard let refresh = json["refresh_token"] as? String else { throw Failure.server("sem refresh token") }
-        Keychain.set(refresh, account: refreshTokenAccount)
+        // Keychain trancado/negado: antes dizia "conectada" e o 1o sync
+        // falhava com "nao conectada"
+        guard Keychain.set(refresh, account: refreshTokenAccount) else {
+            throw Failure.server("o Keychain não guardou o acesso (cadeado trancado ou acesso negado)")
+        }
         Log.write("googleplay", "conta Google conectada")
     }
 

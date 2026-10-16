@@ -797,13 +797,18 @@ final class LibraryModel {
     func connectGooglePlay(clientId: String, clientSecret: String) async {
         let ok = await withBusy("sync") { () async -> Bool in
             do {
-                // Keychain fora da main: pedido de acesso nao congela a janela
-                await Task.detached(priority: .userInitiated) {
-                    Keychain.set(clientId, account: GoogleOAuth.clientIdAccount)
-                    Keychain.set(clientSecret, account: GoogleOAuth.clientSecretAccount)
-                }.value
                 try await GoogleOAuth.connect(clientId: clientId, clientSecret: clientSecret) { url in
                     Task { @MainActor in NSWorkspace.shared.open(url) }
+                }
+                // cliente gravado so DEPOIS do login: cancelar a tentativa com
+                // outro cliente deixava cliente novo + refresh token antigo
+                // (Keychain fora da main: pedido de acesso nao congela a janela)
+                let saved = await Task.detached(priority: .userInitiated) {
+                    Keychain.set(clientId, account: GoogleOAuth.clientIdAccount)
+                        && Keychain.set(clientSecret, account: GoogleOAuth.clientSecretAccount)
+                }.value
+                guard saved else {
+                    throw GoogleOAuth.Failure.server("o Keychain não guardou o cliente OAuth")
                 }
                 return true
             } catch {

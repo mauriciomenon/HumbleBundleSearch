@@ -677,3 +677,27 @@ private func tempDir() throws -> URL {
     #expect(signs.count >= 5)
     #expect(signs[3] > firstDone) // 4o assinado so depois de uma transferencia acabar
 }
+
+/// Revisao 16/10: edicao com a capa crua E a versao com CDN — a v22 colidia
+/// no UNIQUE(edition_id,url) e o banco nao abria.
+@Test func v22SurvivesCoverAlreadyOnCDN() throws {
+    let q = try DatabaseQueue()
+    try Schema.migrator.migrate(q, upTo: "v21-fanatical-like-humble")
+    let cdn = "https://fanatical.imgix.net/product/original/a.jpeg"
+    try q.write { d in
+        try d.execute(sql: """
+            INSERT INTO stores(id, name) VALUES (1, 'fanatical');
+            INSERT INTO works(id, title) VALUES (1, 'W');
+            INSERT INTO editions(id, work_id, extras) VALUES (5, 1, '{"cover":"a.jpeg"}');
+            INSERT INTO edition_covers(edition_id, source, url, selected) VALUES (5, 'store', 'a.jpeg', 1);
+            INSERT INTO edition_covers(edition_id, source, url, selected) VALUES (5, 'store', '\(cdn)', 0);
+            INSERT INTO purchases(id, store_id, remote_key, title) VALUES (2, 1, 'fanatical:o1:i1', 'Livro');
+            INSERT INTO items(id, purchase_id, edition_id, remote_name, machine_name) VALUES (11, 2, 5, 'Livro', 'fanatical:i1');
+            """)
+    }
+    try Schema.migrator.migrate(q)
+    let rows = try q.read { try Row.fetchAll($0, sql: "SELECT url, selected FROM edition_covers WHERE edition_id = 5") }
+    #expect(rows.count == 1)
+    #expect(rows.first?["url"] == cdn)
+    #expect(rows.first?["selected"] == 1)
+}

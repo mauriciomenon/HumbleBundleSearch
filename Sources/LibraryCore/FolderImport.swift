@@ -129,8 +129,23 @@ extension LibraryDatabase {
             }.min()
             // livro ja importado (outro nome de arquivo com o mesmo ISBN): so
             // ganha os arquivos — upsert trocaria o titulo pelo deste nome
+            // o grupo ja tem arquivo importado (Learning Go.pdf sem ISBN, agora
+            // chega o .epub com ISBN): os novos vao para o MESMO item — a
+            // chave dos novos sozinhos (ISBN x titulo) criava outra compra
+            let knownInGroup = group.map(\.path).filter(knownPaths.contains)
+            let sibling: Int64? = knownInGroup.isEmpty ? nil : try await db.read { d in
+                try Int64.fetchOne(d, sql: """
+                    SELECT dl.item_id FROM downloads dl
+                    JOIN items i ON i.id = dl.item_id JOIN purchases p ON p.id = i.purchase_id
+                    WHERE p.store_id = ? AND dl.local_path IN (\(knownInGroup.map { _ in "?" }.joined(separator: ",")))
+                    LIMIT 1
+                    """, arguments: StatementArguments([storeId] as [any DatabaseValueConvertible])
+                        + StatementArguments(knownInGroup))
+            }
             let iid: Int64
-            if let known = try await db.read({ d in
+            if let sibling {
+                iid = sibling
+            } else if let known = try await db.read({ d in
                 try Int64.fetchOne(d, sql: """
                     SELECT i.id FROM items i JOIN purchases p ON p.id = i.purchase_id
                     WHERE p.store_id = ? AND i.machine_name = ?

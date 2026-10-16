@@ -148,3 +148,25 @@ private func makePDF(_ url: URL, text: String) {
     #expect(again == .init(existing: 5))
     #expect(try await counts() == before)
 }
+
+/// Revisao 16/10: PDF sem ISBN importado pelo titulo; depois chega o EPUB
+/// do mesmo livro com ISBN. A chave saia so dos arquivos novos (ISBN) e
+/// criava uma segunda compra para o mesmo livro.
+@Test func reimportAddsNewFormatToSameItem() async throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("hbs-folder-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: dir) }
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    makePDF(dir.appendingPathComponent("Livro X.pdf"), text: "sem numero aqui")
+    let lib = try LibraryDatabase()
+    _ = try await lib.importFolder(dir, store: "pasta")
+    try makeEPUB(dir.appendingPathComponent("Livro X.epub"),
+                 title: "Livro X", author: "Ana", isbn: "9781492086895")
+    _ = try await lib.importFolder(dir, store: "pasta")
+    let (purchases, downloads) = try await lib.db.read { d in
+        (try Int.fetchOne(d, sql: "SELECT count(*) FROM purchases")!,
+         try Int.fetchOne(d, sql: "SELECT count(DISTINCT item_id) FROM downloads")!)
+    }
+    #expect(purchases == 1)
+    #expect(downloads == 1)
+}

@@ -186,7 +186,10 @@ struct GooglePlayRow: View {
                 Button("Abrir Google Cloud") { NSWorkspace.shared.open(GoogleOAuth.consoleURL) }
                 Spacer()
                 if connected {
+                    // durante um login pendente, desconectar era desfeito quando
+                    // o consentimento terminava (o token voltava e sincronizava)
                     Button("Desconectar…", role: .destructive) { confirmDisconnect = true }
+                        .disabled(model.isBusy)
                         .confirmationDialog("Desconectar a conta Google?", isPresented: $confirmDisconnect) {
                             Button("Desconectar", role: .destructive) {
                                 Keychain.delete(account: GoogleOAuth.refreshTokenAccount)

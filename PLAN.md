@@ -152,7 +152,9 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Usuário aprovar a v1.5.0 no app → `git tag v1.5.0`, `gh release create`, `glab release create`
 - [ ] Google Play: criar cliente OAuth "App para computador", conectar e ajustar o mapeamento com a resposta real
 - [ ] Takeout: testar com exportação real
-- [ ] Revisão externa de 97d7f58..HEAD (`.build/lwcr/run-review4.sh`)
+- [x] Revisão externa de 97d7f58..HEAD (16/10, `.build/lwcr/run-review5.sh`: codex, codewhale, hermes, omp, CodeRabbit, Bito; cursor/gemini/pi sem cota). Corrigidos: crash "ISBN X (Y)", apagar fora da tela, filtro de estrelas das Obras, dedup Google Play, Takeout (RAM, reimport destrutivo, zumbi), capas na RAM, Home (formato no disco, homônimos), desfazer edition_isbns, v22 UNIQUE, reimport de pasta duplicando, OAuth (Keychain, cliente antes do login, desconectar durante login), teto de páginas sem log
+- [ ] Da revisão, em aberto (baixo): capa larga escolhida à mão aparece como selo na lista; filtros sem efeito em Extras; Kindle sem ZBOOK dá erro técnico; `defaultFile()` na main; capa de arquivo recusada é re-extraída a cada "Completar dados"
+- Rejeitados: `availableData` truncar (em pipe ele bloqueia até EOF); `NSImage(size: .zero)` (zero = tamanho em pixels); ".." no ContentID do Kobo (bloqueio proposital); ISBN do nome do arquivo (só preenche edição sem ISBN, origem "arquivo"); SQLite fora do actor (GRDB serializa); achados do Bito só em testes
 - [ ] Rodar "Completar dados" no banco real para trocar as capas ruins (logo no lugar da capa)
 - [ ] Seleção pulou para a Home ao ocultar a lista (1 vez, aviso "reentrant NSTableView"); não reproduziu. 16/10: em cópia do banco, 6 alternâncias de "Ocultar lista" sem pular; o aviso reentrante sai ao abrir o app e a cada clique na barra lateral, não ao ocultar. Adiar a limpeza de items/seleções do setter da barra para fora do callback NÃO tirou o aviso (revertido)
 - [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos (capa do Kobo pelo ImageId feita em 16/10, formato do CDN visto no calibre-web)
