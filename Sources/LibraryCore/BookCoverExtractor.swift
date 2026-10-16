@@ -21,7 +21,7 @@ public enum BookCoverExtractor {
         switch format.uppercased() {
         case "EPUB": found = epubCover(path)
         case "CBZ": found = cbzCover(path)
-        case "PDF": return pdfCover(path) // pagina 1 renderizada: e a capa
+        case "PDF": found = pdfCover(path) // pagina 1 renderizada: e a capa
         case "MOBI", "AZW", "AZW3", "PRC": found = mobiCover(path)
         default: return nil
         }
@@ -278,23 +278,35 @@ public enum BookCoverExtractor {
 
     // MARK: - PDF
 
-    /// Primeira pagina em ~900px de largura — capa do PDF.
+    /// Primeira pagina em ~900px de largura — capa do PDF. Pagina em
+    /// paisagem e a capa aberta da grafica (contracapa + lombada + capa):
+    /// fica so a capa, na faixa direita em proporcao 3:4.
     static func pdfCover(_ path: String) -> Data? {
         #if canImport(PDFKit)
         guard let doc = PDFDocument(url: URL(filePath: path)),
               let page = doc.page(at: 0) else { return nil }
         let bounds = page.bounds(for: .mediaBox)
         guard bounds.width > 0, bounds.height > 0 else { return nil }
-        let w: CGFloat = 900
+        let landscape = bounds.width > bounds.height
+        // paisagem renderiza o dobro: a capa recortada sai com ~800px
+        let w: CGFloat = landscape ? 1800 : 900
         // aspecto absurdo (media box estreita e alta) pedia bitmap
         // gigante — teto de altura e de proporcao
         let h = w * bounds.height / bounds.width
         guard h <= w * 4 else { return nil }
         let img = page.thumbnail(of: CGSize(
             width: w, height: min(h, 1600)), for: .mediaBox)
-        return img.tiffRepresentation
-            .flatMap { NSBitmapImageRep(data: $0) }?
-            .representation(using: .png, properties: [:])
+        var rep = img.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }
+        // ponytail: recorte fixo 3:4 a direita; lombada larga ou capa com
+        // outra proporcao fica com uma sobra — detectar a lombada se incomodar
+        if landscape, let cg = rep?.cgImage {
+            let cw = min(cg.width / 2, cg.height * 3 / 4)
+            if let front = cg.cropping(to: CGRect(
+                x: cg.width - cw, y: 0, width: cw, height: cg.height)) {
+                rep = NSBitmapImageRep(cgImage: front)
+            }
+        }
+        return rep?.representation(using: .png, properties: [:])
         #else
         return nil
         #endif
@@ -315,7 +327,10 @@ extension LibraryDatabase {
                 SELECT d.local_path AS localPath, d.format
                 FROM downloads d JOIN items i ON i.id = d.item_id
                 WHERE i.edition_id = ? AND d.local_path IS NOT NULL
+                ORDER BY upper(d.format) = 'PDF', d.id
                 """, arguments: [editionId])
+            // EPUB/MOBI/CBZ antes do PDF: a imagem de capa do container e a
+            // capa; a pagina 1 do PDF pode ser capa aberta ou folha de rosto
         }
         for r in rows {
             guard FileManager.default.fileExists(atPath: r.localPath),

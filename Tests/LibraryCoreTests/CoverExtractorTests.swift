@@ -93,3 +93,63 @@ private func png(_ w: Int, _ h: Int) -> Data {
     #expect(try await lib.editionInfo(itemId: item)?.coverURL?.absoluteString == good)
     #expect(try await lib.dropBadBookCovers() == 0)
 }
+
+/// PDF de pagina unica com a cor de fundo e o tamanho dados.
+private func onePagePDF(_ url: URL, _ w: CGFloat, _ h: CGFloat) throws {
+    var box = CGRect(x: 0, y: 0, width: w, height: h)
+    let ctx = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
+    ctx.beginPDFPage(nil)
+    ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+    ctx.fill(box)
+    ctx.endPDFPage()
+    ctx.closePDF()
+}
+
+/// Capa aberta de grafica (contracapa + lombada + capa, em paisagem): a
+/// tela recusava a imagem larga e mostrava o selo. Fica so a capa, a direita.
+@Test func landscapePDFKeepsFrontCover() throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("wrap.pdf")
+    try onePagePDF(url, 900, 556)
+
+    let data = try #require(BookCoverExtractor.extract(from: url.path, format: "pdf"))
+    let rep = try #require(NSBitmapImageRep(data: data))
+    #expect(rep.pixelsHigh > rep.pixelsWide)
+    #expect(BookCoverExtractor.looksLikeCover(data))
+}
+
+/// Edicao com EPUB/CBZ e PDF: a imagem de capa do container ganha da
+/// pagina 1 do PDF, que pode ser a capa aberta ou uma folha de rosto.
+@Test func containerCoverBeatsPDF() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let pdf = dir.appendingPathComponent("b.pdf")
+    try onePagePDF(pdf, 300, 450)
+    let pages = dir.appendingPathComponent("pages")
+    try FileManager.default.createDirectory(at: pages, withIntermediateDirectories: true)
+    let cover = png(400, 600)
+    try cover.write(to: pages.appendingPathComponent("001.png"))
+    let cbz = dir.appendingPathComponent("b.cbz")
+    let p = Process()
+    p.executableURL = URL(filePath: "/usr/bin/zip")
+    p.currentDirectoryURL = pages
+    p.arguments = ["-q", "-r", cbz.path, "."]
+    try p.run(); p.waitUntilExit()
+
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let pu = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "B"))
+    let item = try await lib.upsertItem(Item(purchaseId: pu, remoteName: "Livro", machineName: "l"))
+    _ = try await lib.enrichMissing { t, _ in var d = EditionDraft(); d.title = t; return d }
+    let eid = try #require(try await lib.items(purchaseId: pu).first { $0.id == item }?.editionId)
+    // PDF inserido primeiro: sem ordem explicita, ele vinha antes
+    try await lib.db.write { d in
+        try d.execute(sql: "INSERT INTO downloads (item_id, format, local_path) VALUES (?, 'PDF', ?)",
+                      arguments: [item, pdf.path])
+        try d.execute(sql: "INSERT INTO downloads (item_id, format, local_path) VALUES (?, 'CBZ', ?)",
+                      arguments: [item, cbz.path])
+    }
+    let url = try #require(try await lib.extractEditionCover(editionId: eid))
+    #expect(try await lib.db.read { try CoverStore.data($0, URL(string: url)!) } == cover)
+}
