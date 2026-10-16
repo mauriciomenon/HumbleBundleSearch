@@ -164,7 +164,7 @@ struct WorkDetailView: View {
                                           },
                                           onDownloadFile: { f in
                                               model.booksFolder.startOne(model.db, item: c.id, format: f)
-                                              openWindow(id: "books")
+                                              model.showBooks(works: [work.id])
                                           })
                                 .padding(.top, 4)
                             }

@@ -70,7 +70,7 @@ struct AppCommands: Commands {
             Button("Exportar CSV…") { model.uiCommand = .exportCSV }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             Divider()
-            Button("Baixar livros…") { openWindow(id: "books") }
+            Button("Baixar livros…") { model.showBooks() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
         }
         CommandGroup(after: .textEditing) {

@@ -140,7 +140,9 @@ private func runCLI(_ label: String,
             print("sync: sem sessão do Humble — entre na conta em Ajustes → Contas")
             box.code = 1
         } catch {
-            print("\(label) failed: \(error)")
+            // stdout do agente vai para ~/Library/Logs: erro de URL cru levava
+            // parametros de credencial
+            print(Redact.secrets("\(label) failed: \(error)"))
             box.code = 1
         }
         box.done = true
@@ -618,6 +620,7 @@ struct HumbleBundleSearchApp: App {
         if CommandLine.arguments.contains("--sync")
             || CommandLine.arguments.contains("--daily") {
             let alsoEnrich = CommandLine.arguments.contains("--daily")
+            if alsoEnrich { SyncAgent.protectLog() } // launchd cria o log 0644
             if alsoEnrich && !EnrichJob.claimDaily() {
                 print("daily: já rodou hoje — reserva das 09:30 pulada")
                 exit(0)
@@ -698,15 +701,6 @@ struct HumbleBundleSearchApp: App {
                 .tint(Palette.accent)
         }
         .defaultSize(width: 980, height: 620)
-        // download/organizacao numa janela propria — nao e uma secao da
-        // biblioteca; o download segue rodando com a janela fechada
-        Window("Baixar livros", id: "books") {
-            BooksFolderView(model: model, folder: model.booksFolder)
-                .frame(minWidth: 760, minHeight: 520)
-                .preferredColorScheme(colorScheme)
-                .tint(Palette.accent)
-        }
-        .defaultSize(width: 980, height: 720)
         Window("Sobre o HumbleBundleSearch", id: "about") {
             AboutView()
                 .preferredColorScheme(colorScheme)

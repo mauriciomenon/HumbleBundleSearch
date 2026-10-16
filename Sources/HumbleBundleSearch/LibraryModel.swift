@@ -10,6 +10,8 @@ enum SidebarSel: Hashable {
     case stats
     case compare
     case search
+    /// Baixar e organizar os arquivos dos livros (antes, janela propria)
+    case books
     /// cupom, jogo, assinatura, previa, revista: listados com download,
     /// fora de toda contagem de livros
     case extras
@@ -24,6 +26,7 @@ enum SidebarSel: Hashable {
         case .stats: "stats"
         case .compare: "compare"
         case .search: "search"
+        case .books: "books"
         case .purchase(let id): "p\(id)"
         }
     }
@@ -321,6 +324,13 @@ final class LibraryModel {
         if backStack.count > 30 { backStack.removeFirst() }
     }
 
+    /// Vai para Baixar livros (secao embutida) com "Voltar" para onde estava.
+    func showBooks(items: Set<Int64> = [], works: Set<Int64> = []) {
+        guard selection != .books else { return }
+        pushBack(items: items, works: works)
+        selection = .books
+    }
+
     /// Leitura do banco pra tela. Falha nao vira "vazio" calado (detalhe
     /// sem arquivos, lista sem bundles): vai pro log e avisa — uma vez por
     /// tipo de leitura, pra nao empilhar alertas.
@@ -475,6 +485,7 @@ final class LibraryModel {
         case .stats: "Estatísticas"
         case .compare: "Comparar bundle"
         case .search: "Pesquisa"
+        case .books: "Baixar livros"
         case .extras: "Extras"
         case .purchase(let id):
             purchases.first { $0.id == id }?.title ?? "bundle"
@@ -705,7 +716,7 @@ final class LibraryModel {
                 works = rows
             case .stats:
                 stats = try await db?.stats()
-            case .compare, .search:
+            case .compare, .search, .books:
                 break
             case .purchase:
                 // bundle selecionado mostra a lista INTEIRA do bundle —

@@ -389,7 +389,7 @@ struct StatsView: View {
         ScrollView {
             HStack {
                 Spacer()
-                DownloadShortcut().buttonStyle(.link).font(uiStyle(.caption))
+                DownloadShortcut { model.showBooks() }.buttonStyle(.link).font(uiStyle(.caption))
             }
             .padding([.horizontal, .top])
             if let s = model.stats {

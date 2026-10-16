@@ -43,6 +43,9 @@ struct HumbleAccountSettings: View {
                                 Button("Sair", role: .destructive) {
                                     SessionStore.clear()
                                     Keychain.delete(account: "humble_session")
+                                    // sem isto o agente das 09:00 relia o cookie
+                                    // do Safari e entrava de novo sozinho
+                                    readSafari = false
                                     state = .none
                                 }
                             } message: {

@@ -237,6 +237,10 @@ struct LibraryView: View {
                     model.selection = .works
                     selectedWorks = [wid]
                 }
+            } else if model.selection == .books {
+                // download embutido como Comparar/Pesquisa (antes, janela
+                // propria); o download segue rodando ao trocar de secao
+                BooksFolderView(model: model, folder: model.booksFolder)
             } else if model.selection == .home {
                 // Home ocupa meio + direita: so capas e estrelas
                 HomeView(model: model) { openFromHome($0) }
@@ -385,18 +389,20 @@ struct LibraryView: View {
             // blocos: exibicao | operacoes do dia a dia | avancado (o enrich
             // mexe em todos os dados) — no macOS 26+ cada bloco vira uma
             // capsula separada
+            // ordem pedida pelo usuario (16/10): home, fonte, atualizar,
+            // completar dados, importar, exportar, download
+            ToolbarItem {
+                Button { goHome() } label: {
+                    Label("Home", systemImage: "house")
+                }
+                .help("Home: capas da biblioteca com as estrelas")
+            }
             ToolbarItem {
                 // era "Opções" com reticencias: ninguem sabia o que tinha
                 Menu { DisplayMenuItems(model: model) } label: {
                     Label("Exibição", systemImage: "textformat.size")
                 }
                 .help("Exibição: ordem da lista, colunas, aparência (sistema/claro/escuro), cor do tema, tamanho do texto")
-            }
-            ToolbarItem {
-                Button { goHome() } label: {
-                    Label("Home", systemImage: "house")
-                }
-                .help("Home: capas da biblioteca com as estrelas")
             }
             if #available(macOS 26, *) { ToolbarSpacer(.fixed) }
             ToolbarItemGroup {
@@ -405,6 +411,13 @@ struct LibraryView: View {
                 }
                 .disabled(model.isBusy)
                 .help("Sincronizar (⌘R): busca compras novas na sua conta do Humble")
+                Button { model.enrich() } label: {
+                    Label("Completar dados", systemImage: "wand.and.stars")
+                }
+                // enrichBusy inclui o processo separado — isBusy sozinho
+                // deixava o botao clicavel com o filho ja rodando
+                .disabled(model.enrichBusy)
+                .help("Completar dados (⌘E): busca ISBN, autor, editora, capa e sinopse no Google Books, OpenLibrary e outras fontes")
                 Button { showAddBook = true } label: {
                     Label("Adicionar", systemImage: "plus")
                 }
@@ -417,20 +430,10 @@ struct LibraryView: View {
                     Label("Exportar CSV", systemImage: "tray.and.arrow.up")
                 }
                 .help("Exportar CSV (⇧⌘E): salva a biblioteca inteira numa planilha (dá para importar de volta)")
-                Button { openWindow(id: "books") } label: {
+                Button { openBooks() } label: {
                     Label("Baixar livros", systemImage: "arrow.down.circle")
                 }
                 .help("Baixar livros (⇧⌘D): baixa e organiza os arquivos dos livros numa pasta")
-            }
-            if #available(macOS 26, *) { ToolbarSpacer(.fixed) }
-            ToolbarItemGroup {
-                Button { model.enrich() } label: {
-                    Label("Completar dados", systemImage: "wand.and.stars")
-                }
-                // enrichBusy inclui o processo separado — isBusy sozinho
-                // deixava o botao clicavel com o filho ja rodando
-                .disabled(model.enrichBusy)
-                .help("Completar dados (⌘E): busca ISBN, autor, editora, capa e sinopse no Google Books, OpenLibrary e outras fontes")
             }
             if #available(macOS 26, *) { ToolbarSpacer(.fixed) }
             // campo proprio no lugar do .searchable: o nativo nao deixa
@@ -644,6 +647,11 @@ struct LibraryView: View {
         selectedItems = []; selectedWorks = []
     }
 
+    /// Baixar livros: secao da area principal (antes, janela propria).
+    private func openBooks() {
+        model.showBooks(items: selectedItems, works: selectedWorks)
+    }
+
     private func goBack() {
         guard let s = model.popBack() else { return }
         selectedItems = s.items
@@ -753,15 +761,9 @@ struct LibraryView: View {
                     .tag(SidebarSel.stats)
                 sideLabel("Comparar bundle", "checkmark.rectangle.stack.fill")
                     .tag(SidebarSel.compare)
-                // abre a janela de download (mesmo que o botao da barra e
-                // ⌘⇧D) — sem tag: nao vira selecao da lista
-                Button { openWindow(id: "books") } label: {
-                    sideLabel("Baixar livros", "arrow.down.circle.fill")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Abre a janela Baixar livros (⌘⇧D)")
+                sideLabel("Baixar livros", "arrow.down.circle.fill")
+                    .help("Baixar e organizar os arquivos dos livros (⌘⇧D)")
+                    .tag(SidebarSel.books)
                 // cupom, jogo, assinatura, previa, revista: aqui com download,
                 // fora de toda contagem (badge cinza, nao o do tema)
                 sideLabel("Extras", "gift")
@@ -1518,6 +1520,8 @@ struct ItemDetailContent: View {
     var onLinkAll: (() -> Void)? = nil
     /// Baixa um arquivo (formato) que ainda nao esta no disco.
     var onDownloadFile: ((String) -> Void)? = nil
+    /// Vai para a secao Baixar livros (menu "…" da ficha).
+    var onShowBooks: (() -> Void)? = nil
     /// False até o primeiro fetch terminar — senão "Metadados pendentes"
     /// pisca no hero durante o carregamento de um livro completo.
     var loaded = true
@@ -1718,7 +1722,7 @@ struct ItemDetailContent: View {
                                           systemImage: "folder.badge.gearshape")
                                 }
                             }
-                            DownloadShortcut()
+                            if let onShowBooks { DownloadShortcut(open: onShowBooks) }
                             Divider()
                             FontSizeMenuItems()
                         } label: {
@@ -1878,8 +1882,9 @@ struct ItemDetailView: View {
                               },
                               onDownloadFile: { format in
                                   model.booksFolder.startOne(model.db, item: row.id, format: format)
-                                  openWindow(id: "books") // progresso e resultado ficam la
+                                  model.showBooks(items: [row.id]) // progresso e resultado ficam la
                               },
+                              onShowBooks: { model.showBooks(items: [row.id]) },
                               loaded: loaded, provenance: provenance)
                 .padding()
         }

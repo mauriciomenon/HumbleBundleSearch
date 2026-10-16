@@ -31,7 +31,7 @@ struct SearchView: View {
                 DirectSearchBar(text: $model.directQuery)
                 SectionCard(title: "Pesquisa avançada", icon: "magnifyingglass") {
                     HStack(spacing: 12) {
-                        DownloadShortcut().buttonStyle(.link).font(uiStyle(.caption))
+                        DownloadShortcut { model.showBooks() }.buttonStyle(.link).font(uiStyle(.caption))
                         SavedSearchesMenu(model: model)
                     }
                 } content: {

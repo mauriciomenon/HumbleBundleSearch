@@ -19,3 +19,13 @@ import Testing
     #expect(!"\(clean)".contains("AIzaFAKE"))
     #expect((clean as? URLError)?.code == .cancelled)
 }
+
+/// Red team 16/10: parametros de OAuth, link assinado da Humble (t=st=…~hmac=)
+/// e chaves em corpo JSON tambem saem do log.
+@Test func redactCoversOAuthSignedLinksAndJSON() {
+    let r = Redact.secrets("https://dl.humble.com/a.pdf?gamekey=G1&t=st=1~exp=2~hmac=abc&ttl=3 code=x")
+    #expect(!r.contains("G1") && !r.contains("hmac=abc") && r.contains("ttl=3"))
+    #expect(Redact.secrets("https://o/?code=4/abc&state=s") == "https://o/?code=•••&state=s")
+    #expect(Redact.secrets(#"{"access_token":"FAKE-TOKEN","expires_in":3599}"#) == #"{"access_token":"•••","expires_in":3599}"#)
+    #expect(Redact.secrets(#"{"refresh_token" : "1//r"}"#).contains("•••"))
+}

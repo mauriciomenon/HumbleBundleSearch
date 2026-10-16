@@ -9,7 +9,6 @@ import LibraryCore
 struct BooksFolderView: View {
     let model: LibraryModel
     @Bindable var folder: BooksFolderModel
-    @Environment(\.dismissWindow) private var dismissWindow
     /// Organizar e opcional: desligado, a secao inteira fica inativa.
     @Pref("books.organizeEnabled") private var organizeEnabled = false
 
@@ -39,14 +38,6 @@ struct BooksFolderView: View {
                 .padding()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Divider()
-            HStack {
-                Spacer()
-                Button("Fechar") { dismissWindow(id: "books") }
-                    .keyboardShortcut(.cancelAction)
-                    .help("O download continua com a janela fechada")
-            }
-            .padding(10)
         }
         .task(id: folder.settings) { await folder.refresh(model.db) }
     }
@@ -535,16 +526,16 @@ private struct BookChooser: View {
     }
 }
 
-/// Atalho pra janela "Baixar livros" nas outras telas. So abre a janela —
+/// Atalho para a secao "Baixar livros" nas outras telas, com Voltar —
 /// nao leva selecao/pesquisa junto (download e pesquisa ficam separados).
 struct DownloadShortcut: View {
-    @Environment(\.openWindow) private var openWindow
+    let open: () -> Void
 
     var body: some View {
-        Button { openWindow(id: "books") } label: {
+        Button { open() } label: {
             Label("Baixar livros…", systemImage: "arrow.down.circle")
         }
-        .help("Abre a janela de baixar e organizar os livros (⌘⇧D)")
+        .help("Abre Baixar livros: baixar e organizar os arquivos (⌘⇧D)")
     }
 }
 

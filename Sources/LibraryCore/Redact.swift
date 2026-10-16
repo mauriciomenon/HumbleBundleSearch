@@ -4,15 +4,22 @@ import Foundation
 /// URLSession descreve a URL inteira — a do Google leva `key=` — e esse
 /// texto ia para o registro de atividade (achado no ensaio de 14/10).
 public enum Redact {
-    static let params = ["key", "api_key", "apikey", "token", "access_token"]
+    static let params = ["key", "api_key", "apikey", "token", "access_token", "refresh_token",
+                         "id_token", "client_secret", "code", "code_verifier", "gamekey",
+                         "signature", "x-amz-signature", "hmac", "t"]
 
-    /// "…?q=x&key=SEGREDO&y=1" → "…?q=x&key=•••&y=1"
+    /// "…?q=x&key=SEGREDO&y=1" → "…?q=x&key=•••&y=1"; tambem
+    /// `"access_token":"…"` de corpo JSON.
     public static func secrets(_ s: String) -> String {
-        guard s.contains("=") else { return s }
+        guard s.contains("=") || s.contains(":") else { return s }
         var out = s
         for p in params {
+            let e = NSRegularExpression.escapedPattern(for: p)
             out = out.replacingOccurrences(
-                of: "([?&;]\(p)=)[^&\\s,;\"'}]+", with: "$1•••",
+                of: "([?&;~]\(e)=)[^&\\s,;\"'}]+", with: "$1•••",
+                options: [.regularExpression, .caseInsensitive])
+            out = out.replacingOccurrences(
+                of: "(\"\(e)\"\\s*:\\s*\")[^\"]*", with: "$1•••",
                 options: [.regularExpression, .caseInsensitive])
         }
         return out
