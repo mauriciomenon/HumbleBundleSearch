@@ -157,7 +157,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Seleção pulou para a Home ao ocultar a lista (1 vez, aviso "reentrant NSTableView"); não reproduziu
 - [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos; capa do Kobo
 - [x] Livro do Takeout + API aparecia duas vezes: junta por ISBN com título igual ou pela chave título+autor (16/10)
-- [ ] ISBN do corpo do EPUB
+- [x] ISBN do corpo do EPUB: descartado (16/10). Nos 4 EPUBs sem ISBN, o corpo só traz ISBN de OUTROS livros ("Other books you may enjoy" da Packt) ou nenhum; ler o corpo gravaria ISBN errado
 - [ ] Inventário visual de Estatísticas, Pesquisa, Ajustes, Extras, Baixar livros
 
 ## Releases
