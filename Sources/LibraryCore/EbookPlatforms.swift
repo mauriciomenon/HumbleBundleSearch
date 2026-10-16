@@ -233,6 +233,7 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
                        \(pick(c, "created", "DateCreated")), \(pick(c, "lastRead", "DateLastRead")),
                        \(pick(c, "language", "Language")), \(pick(c, "description", "Description")),
                        \(pick(c, "mime", "MimeType")), \(pick(c, "access", "Accessibility")),
+                       \(pick(c, "image", "ImageId")),
                        \(hasKeys ? "EXISTS (SELECT 1 FROM content_keys k WHERE k.volumeId = content.ContentID)"
                                  : "0") AS drm
                 FROM content
@@ -253,6 +254,14 @@ public enum EbookPlatform: String, CaseIterable, Sendable {
                 b.description = text(r, "description")
                 b.purchasedAt = text(r, "created") ?? text(r, "lastRead")
                 b.notBook = text(r, "mime")?.lowercased().contains("audio") == true
+                // capa pelo CDN do Kobo; ImageId vem do banco de outro app,
+                // entao so letras/numeros/hifen entram na URL.
+                // formato = image_url_template dos recursos do Kobo (visto
+                // no calibre-web); nao conferido com conta real
+                if let img = text(r, "image"), !img.isEmpty, img.count <= 80,
+                   img.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) {
+                    b.cover = "https://cdn.kobo.com/book-images/\(img)/353/569/false/image.jpg"
+                }
                 // so o nome simples: ContentID com "/" ou ".." nao sai da pasta
                 let file = kepubDir.appendingPathComponent(id).path
                 if !id.contains("/"), !id.contains(".."), r["drm"] as Bool? != true,

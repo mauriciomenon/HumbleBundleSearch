@@ -49,7 +49,7 @@ private func makeEPUB(at path: URL, encrypted: Bool) throws {
           MimeType TEXT, Accessibility INTEGER);
         CREATE TABLE content_keys (volumeId TEXT, elementId TEXT, elementKey TEXT);
         INSERT INTO content VALUES ('aaa-1','6',NULL,'Livro Livre','Ann Smith & Bob Jones','Editora X',
-          '978-0-306-40615-7','2021-03-04T10:00:00Z',NULL,'pt','Uma sinopse',NULL,'true','u1','application/x-kobo-epub+zip',1);
+          '978-0-306-40615-7','2021-03-04T10:00:00Z',NULL,'pt','Uma sinopse','f1e2d3c4-0000-4000-8000-000000000001','true','u1','application/x-kobo-epub+zip',1);
         INSERT INTO content VALUES ('aaa-1!ch1','9','aaa-1','Capitulo 1',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'u1',NULL,1);
         INSERT INTO content VALUES ('bbb-2','6',NULL,'Livro Trancado','Carl Doe, Dana Roe',NULL,'123','2022-01-01T00:00:00Z',NULL,NULL,NULL,NULL,'true','u1',NULL,1);
         INSERT INTO content_keys VALUES ('bbb-2','x','k');
@@ -67,6 +67,9 @@ private func makeEPUB(at path: URL, encrypted: Bool) throws {
     let free = try #require(books.first { $0.key == "kobo:aaa-1" })
     #expect(free.authors == ["Ann Smith", "Bob Jones"])
     #expect(free.localFile == kepub.appendingPathComponent("aaa-1").path)
+    // capa pelo CDN do Kobo a partir do ImageId; sem ImageId, sem capa
+    #expect(free.cover == "https://cdn.kobo.com/book-images/f1e2d3c4-0000-4000-8000-000000000001/353/569/false/image.jpg")
+    #expect(books.first { $0.key == "kobo:bbb-2" }?.cover == nil)
     #expect(books.first { $0.key == "kobo:bbb-2" }?.localFile == nil)
     #expect(books.first { $0.key == "kobo:bbb-2" }?.authors == ["Carl Doe", "Dana Roe"])
     #expect(books.first { $0.key == "kobo:ddd-4" }?.notBook == true)

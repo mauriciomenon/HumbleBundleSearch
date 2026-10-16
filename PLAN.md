@@ -155,7 +155,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Revisão externa de 97d7f58..HEAD (`.build/lwcr/run-review4.sh`)
 - [ ] Rodar "Completar dados" no banco real para trocar as capas ruins (logo no lugar da capa)
 - [ ] Seleção pulou para a Home ao ocultar a lista (1 vez, aviso "reentrant NSTableView"); não reproduziu
-- [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos; capa do Kobo
+- [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos (capa do Kobo pelo ImageId feita em 16/10, formato do CDN visto no calibre-web)
 - [x] Livro do Takeout + API aparecia duas vezes: junta por ISBN com título igual ou pela chave título+autor (16/10)
 - [x] ISBN do corpo do EPUB: descartado (16/10). Nos 4 EPUBs sem ISBN, o corpo só traz ISBN de OUTROS livros ("Other books you may enjoy" da Packt) ou nenhum; ler o corpo gravaria ISBN errado
 - [ ] Inventário visual de Estatísticas, Pesquisa, Ajustes, Extras, Baixar livros
