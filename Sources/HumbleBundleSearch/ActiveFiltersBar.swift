@@ -96,9 +96,10 @@ struct ActiveFiltersBar: View {
         // botao de verdade: antes era texto de legenda sem borda, perdido
         // entre as linhas da faixa
         .menuStyle(.button)
-        .buttonStyle(.borderedProminent)
+        // sem a cor do tema: no estilo proeminente o macOS pintava so a
+        // setinha do menu de roxo (feio, pedido do usuario 16/10)
+        .buttonStyle(.bordered)
         .controlSize(.large)
-        .tint(Palette.accent)
         .fixedSize()
         .help("Filtrar por formato, editora, ano, loja…")
     }
