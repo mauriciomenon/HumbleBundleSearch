@@ -301,12 +301,19 @@ public enum BookCoverExtractor {
               let page = doc.page(at: 0) else { return nil }
         let bounds = page.bounds(for: .mediaBox)
         guard bounds.width > 0, bounds.height > 0 else { return nil }
-        let landscape = bounds.width > bounds.height
+        // dimensoes como a pagina aparece: rotacao de 90/270 troca os lados
+        // (media box deitada + rotacao 90 = pagina em pe, nao capa aberta)
+        let turned = page.rotation % 180 != 0
+        let pw = turned ? bounds.height : bounds.width
+        let ph = turned ? bounds.width : bounds.height
+        // so a capa aberta (contracapa + lombada + capa, ~1,5:1) e recortada;
+        // pagina so um pouco mais larga que alta fica inteira
+        let landscape = pw >= ph * 1.3
         // paisagem renderiza o dobro: a capa recortada sai com ~800px
         let w: CGFloat = landscape ? 1800 : 900
         // aspecto absurdo (media box estreita e alta) pedia bitmap
         // gigante — teto de altura e de proporcao
-        let h = w * bounds.height / bounds.width
+        let h = w * ph / pw
         guard h <= w * 4 else { return nil }
         let img = page.thumbnail(of: CGSize(
             width: w, height: min(h, 1600)), for: .mediaBox)
@@ -411,7 +418,9 @@ extension LibraryDatabase {
                     """, arguments: [b.editionId, b.url])
                 guard let other = try others.first(where: { u in
                     guard let url = URL(string: u), let data = try CoverStore.data(d, url) else { return false }
-                    return BookCoverExtractor.looksLikeCover(data)
+                    // substituta tem de decodificar de verdade: PNG so com
+                    // cabecalho (dimensoes, sem pixels) passava pela forma
+                    return BookCoverExtractor.looksLikeCover(data) && CoverStore.isImageFully(data)
                 }) else { continue }
                 try d.execute(sql: "DELETE FROM edition_covers WHERE edition_id=? AND url=?",
                               arguments: [b.editionId, b.url])

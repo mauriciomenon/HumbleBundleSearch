@@ -462,7 +462,12 @@ extension LibraryDatabase {
             guard Self.onDisk(path), let got = Self.md5Hex(of: file),
                   !(try knownMD5s(id)).contains(got) else { continue }
             var etag: String?
-            if let link, let url = URL(string: link) { etag = await etagOf(url) }
+            // ETag so prova algo vindo do CDN da Humble (link de CSV para um
+            // servidor qualquer provaria o proprio arquivo)
+            if let link, let url = URL(string: link),
+               let h = url.host?.lowercased(), h == "humble.com" || h.hasSuffix(".humble.com") {
+                etag = await etagOf(url)
+            }
             if etag == nil, !strict { unchecked.append(path); continue }
             if let etag, Self.etagMatches(etag, file: file) {
                 let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int64
@@ -512,6 +517,8 @@ extension LibraryDatabase {
         // so https: um CSV com url=file:///… copiaria arquivo local pra
         // pasta de livros como se fosse download
         guard url.scheme?.lowercased() == "https" else { return .failed("link não é https") }
+        // nem rede local/proprio Mac (link de CSV): mesmo filtro das buscas
+        guard RateGate.isPublicHTTPS(url) else { return .failed("link aponta para a rede local") }
         var fetched: (URL, URLResponse)?
         // conexao caiu/tempo esgotado no meio da fila: tenta de novo (3x)
         // em vez de deixar o livro de fora ate a proxima rodada

@@ -109,7 +109,10 @@ final class LibraryModel {
             return ReaderTarget(itemId: itemId, path: p, format: d.format, title: title)
         }
         let order = ["pdf", "epub", "mobi", "azw3"]
+        // chip "PDF" tambem abre o "pdf 2" (2o PDF do livro) se so ele estiver no disco
         let pick = onDisk.first { $0.format.lowercased() == format?.lowercased() }
+            ?? format.flatMap { f in onDisk.first {
+                LibraryDatabase.baseFormat($0.format.lowercased()) == f.lowercased() } }
             ?? (format == nil ? onDisk.min { (order.firstIndex(of: $0.format.lowercased()) ?? 99)
                                             < (order.firstIndex(of: $1.format.lowercased()) ?? 99) } : nil)
         guard let pick else {
@@ -744,7 +747,11 @@ final class LibraryModel {
                 var rows: [ItemRow] = []
                 for pid in orders.first(where: { $0.id == key })?.purchaseIds ?? [] {
                     rows += (try await db?.itemRows(purchaseId: pid, sort: sortMode)) ?? []
+                    if Task.isCancelled { return }
                 }
+                // outro pedido escolhido no meio da carga: nao publica os
+                // livros deste sob a nova selecao
+                guard selection == .order(key) else { return }
                 items = rows
             case .extras:
                 items = (try await db?.itemRows(scope: .extras, sort: sortMode)) ?? []

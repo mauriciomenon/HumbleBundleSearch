@@ -28,7 +28,9 @@ public enum Redact {
         for p in params {
             let e = NSRegularExpression.escapedPattern(for: p)
             out = out.replacingOccurrences(
-                of: "(\\\\?\"\(e)\\\\?\"\\s*:\\s*\\\\?\")[^\"\\\\]*", with: "$1•••",
+                // valor consome escapes (\/ de "1\/\/SEGREDO"), menos \" que
+                // fecha o valor no JSON escapado
+                of: "(\\\\?\"\(e)\\\\?\"\\s*:\\s*\\\\?\")(?:[^\"\\\\]|\\\\[^\"])*", with: "$1•••",
                 options: [.regularExpression, .caseInsensitive])
         }
         return out

@@ -56,7 +56,9 @@ extension LibraryDatabase {
         guard items > 0 else { throw RestoreError.emptyCopy(url.lastPathComponent) }
         // copia corrompida que ainda abre seria gravada por cima da
         // biblioteca: confere a integridade ANTES de sobrescrever
-        let check = try src.read { try String.fetchOne($0, sql: "PRAGMA quick_check") }
+        // integrity_check (nao so quick_check): confere tambem os indices;
+        // restaurar e raro, os segundos a mais valem
+        let check = try src.read { try String.fetchOne($0, sql: "PRAGMA integrity_check") }
         guard check == "ok" else { throw RestoreError.emptyCopy(url.lastPathComponent + " (cópia corrompida)") }
         // triggers temp de proveniencia gravam em main.field_sources: numa
         // copia de esquema antigo essa tabela nao existe e a migracao

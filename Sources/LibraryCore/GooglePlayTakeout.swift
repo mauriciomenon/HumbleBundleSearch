@@ -160,11 +160,32 @@ public enum GooglePlayTakeout {
         }
         // reimportar o mesmo zip substitui, nao duplica
         if fm.fileExists(atPath: dest.path) {
+            // entrada que falhou nesta extracao (PDF corrompido no zip novo)
+            // nao some: o arquivo da importacao anterior e levado junto
+            try keepMissing(from: dest, into: staging)
             _ = try fm.replaceItemAt(dest, withItemAt: staging)
         } else {
             try fm.moveItem(at: staging, to: dest)
         }
         return dest
+    }
+
+    /// Copia para `staging` os arquivos de `old` que a nova extracao nao
+    /// trouxe (entrada corrompida/pulada) — a troca nunca apaga um livro
+    /// que ja estava la e funcionava.
+    static func keepMissing(from old: URL, into staging: URL) throws {
+        let fm = FileManager.default
+        let base = old.resolvingSymlinksInPath().path + "/"
+        guard let en = fm.enumerator(at: old, includingPropertiesForKeys: [.isRegularFileKey]) else { return }
+        for case let f as URL in en {
+            guard (try? f.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let full = f.resolvingSymlinksInPath().path
+            guard full.hasPrefix(base) else { continue }
+            let target = staging.appendingPathComponent(String(full.dropFirst(base.count)))
+            guard !fm.fileExists(atPath: target.path) else { continue }
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: f, to: target)
+        }
     }
 
     /// Varre a pasta: metadados de livros + quantos arquivos de livro ha.

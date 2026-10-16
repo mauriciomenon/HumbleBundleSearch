@@ -357,3 +357,20 @@ private func makeTakeout() throws -> URL {
     _ = try await URLSession.shared.data(from: good)
     #expect(try await code == "4/abc")
 }
+
+
+/// Revisao 16/10 (codex): reimportar Takeout com entrada que falha nao apaga
+/// o arquivo que a importacao anterior tinha extraido.
+@Test func takeoutReimportKeepsFilesMissingFromNewZip() throws {
+    let fm = FileManager.default
+    let old = try tempDir(), staging = try tempDir()
+    defer { try? fm.removeItem(at: old); try? fm.removeItem(at: staging) }
+    try fm.createDirectory(at: old.appendingPathComponent("Play Livros"), withIntermediateDirectories: true)
+    try Data("%PDF-1.4 bom".utf8).write(to: old.appendingPathComponent("Play Livros/livro.pdf"))
+    try Data("velho".utf8).write(to: old.appendingPathComponent("Play Livros/meta.json"))
+    try fm.createDirectory(at: staging.appendingPathComponent("Play Livros"), withIntermediateDirectories: true)
+    try Data("novo".utf8).write(to: staging.appendingPathComponent("Play Livros/meta.json"))
+    try GooglePlayTakeout.keepMissing(from: old, into: staging)
+    #expect(try Data(contentsOf: staging.appendingPathComponent("Play Livros/livro.pdf")) == Data("%PDF-1.4 bom".utf8))
+    #expect(try Data(contentsOf: staging.appendingPathComponent("Play Livros/meta.json")) == Data("novo".utf8))
+}

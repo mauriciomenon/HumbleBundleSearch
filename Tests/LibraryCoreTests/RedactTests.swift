@@ -45,3 +45,10 @@ import Testing
 @Test func redactAtStartOfText() {
     #expect(Redact.secrets("refresh_token=SEGREDO&grant_type=refresh_token") == "refresh_token=•••&grant_type=refresh_token")
 }
+
+
+/// Revisao 16/10 (codex): barras escapadas no valor JSON nao vazam.
+@Test func redactEscapedSlashesInJSON() {
+    let r = Redact.secrets(#"{"refresh_token":"1\/\/SEGREDO","x":1}"#)
+    #expect(!r.contains("SEGREDO") && r.contains(#""x":1"#))
+}
