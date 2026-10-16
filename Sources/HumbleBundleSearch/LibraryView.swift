@@ -899,8 +899,6 @@ struct LibraryView: View {
                         .menuStyle(.borderlessButton).menuIndicator(.hidden)
                         .fixedSize()
                         .help("Agrupar e ordenar os bundles e as compras")
-                        // reserva do "Ocultar" que o macOS mostra no hover
-                        Color.clear.frame(width: 52, height: 1)
                     }
                 }
                 .padding(.top, 8)
@@ -1507,7 +1505,8 @@ struct BookRowLayout: View {
 /// Formatos "pdf,epub" → ordem fixa (a mesma nas duas listas).
 func formatList(_ s: String?) -> [String] {
     let order = ["pdf", "epub", "mobi"]
-    return Set((s ?? "").split(separator: ",").map { String($0) })
+    // "pdf 2" e o 2o PDF do livro, nao um formato: aparece como PDF
+    return Set((s ?? "").split(separator: ",").map { LibraryDatabase.baseFormat(String($0)) })
         .sorted { (order.firstIndex(of: $0) ?? 9, $0) < (order.firstIndex(of: $1) ?? 9, $1) }
 }
 

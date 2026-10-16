@@ -663,18 +663,24 @@ extension LibraryDatabase {
         return t.isEmpty ? "sem nome" : t
     }
 
-    /// `nome.ext`, ou `nome (2).ext`… se ja existe.
+    /// `nome.ext`, ou `nome2.ext`, `nome3.ext`… se ja existe (numero colado
+    /// no fim do nome, antes da extensao).
     static func freeName(in dir: URL, _ name: String) -> URL {
         let fm = FileManager.default
         var url = dir.appendingPathComponent(name)
-        let base = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
         var n = 2
         while fm.fileExists(atPath: url.path) {
-            url = dir.appendingPathComponent(ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)")
+            url = dir.appendingPathComponent(numbered(name, n))
             n += 1
         }
         return url
+    }
+
+    /// "livro.pdf", 2 → "livro2.pdf"; sem extensao → "livro2".
+    static func numbered(_ name: String, _ n: Int) -> String {
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        return ext.isEmpty ? "\(base)\(n)" : "\(base)\(n).\(ext)"
     }
 
     /// Rebusca o pedido no Humble (links novos) e grava pelo pipeline normal.

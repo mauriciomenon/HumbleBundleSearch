@@ -314,23 +314,25 @@ struct StatsContent: View {
                     }
                 })
 
-            SectionCard(title: "Formatos de arquivo — clique filtra",
-                        icon: "doc.on.doc") {
-                FormatBars(points: stats.filesPerFormat) {
-                    onFilter?(.format($0.label))
-                }
-            }
+            // livros por loja acima da saude e em meia largura, como
+            // autores/editoras (pedido do usuario, 16/10)
+            chartsRow(
+                SectionCard(title: "Formatos de arquivo — clique filtra",
+                            icon: "doc.on.doc") {
+                    FormatBars(points: stats.filesPerFormat) {
+                        onFilter?(.format($0.label))
+                    }
+                },
+                SectionCard(title: "Livros por loja — clique filtra",
+                            icon: "storefront") {
+                    CatBars(points: stats.itemsPerStore,
+                            height: max(60, catRowH * CGFloat(stats.itemsPerStore.count))) {
+                        onFilter?(.store($0.label))
+                    }
+                })
 
             HealthCard(stats: stats, ui: ui.wrappedValue,
                        onGap: onGap, onOpenItem: onOpenItem)
-
-            SectionCard(title: "Livros por loja — clique filtra",
-                        icon: "storefront") {
-                CatBars(points: stats.itemsPerStore,
-                        height: max(60, catRowH * CGFloat(stats.itemsPerStore.count))) {
-                    onFilter?(.store($0.label))
-                }
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

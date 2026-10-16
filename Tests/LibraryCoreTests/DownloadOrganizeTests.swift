@@ -367,7 +367,7 @@ private actor Gauge {
     let opts = OrganizeOptions()
     let plan = try await lib.organizePlan(root: root.path, options: opts)
     #expect(plan.map { URL(fileURLWithPath: $0.to).lastPathComponent }.sorted()
-            == ["Go Book - Ann Lee (2022) (2).pdf", "Go Book - Ann Lee (2022).epub"])
+            == ["Go Book - Ann Lee (2022).epub", "Go Book - Ann Lee (2022)2.pdf"])
     #expect(plan.allSatisfy { $0.downloadIds.count == 2 }) // copia dos 2 bundles
     let res = try await lib.applyOrganize(plan)
     #expect(res.failures.isEmpty)

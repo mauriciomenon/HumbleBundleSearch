@@ -365,7 +365,7 @@ private func tempDir() throws -> URL {
     let plan = BookOrganizer.plan([src(x, 1), src(y, 2)], root: root,
                                   options: OrganizeOptions(pattern: "{titulo}", byPublisher: true, keepName: []))
     #expect(BookOrganizer.validate(plan, root: root.path).isEmpty)
-    #expect(plan.filter { $0.from != $0.to }.map(\.to) == [root.appendingPathComponent("Pub/Foo (2).pdf").path])
+    #expect(plan.filter { $0.from != $0.to }.map(\.to) == [root.appendingPathComponent("Pub/Foo2.pdf").path])
 }
 
 /// ISBN com hifen na busca vira o token unico do indice; ISBN-10 tambem e
@@ -776,4 +776,15 @@ private func tempDir() throws -> URL {
     #expect(try await lib.purchaseRows(sort: .store).first?.store == "fanatical")
     // lojas: fanatical, humble, lojaA, lojaB → Z→A comeca pela lojaB
     #expect(try await lib.purchaseRows(sort: .store, storesReversed: true).first?.store == "lojaB")
+}
+
+
+/// "pdf 2" e o 2o PDF do livro (chave interna), nao um formato; arquivo
+/// repetido ganha o numero colado antes da extensao: livro2.pdf.
+@Test func numberedFormatAndFileNames() {
+    #expect(LibraryDatabase.baseFormat("pdf 2") == "pdf")
+    #expect(LibraryDatabase.baseFormat("epub") == "epub")
+    #expect(LibraryDatabase.baseFormat("pdf (hq)") == "pdf (hq)")
+    #expect(LibraryDatabase.numbered("Livro Original.pdf", 2) == "Livro Original2.pdf")
+    #expect(LibraryDatabase.numbered("semext", 3) == "semext3")
 }

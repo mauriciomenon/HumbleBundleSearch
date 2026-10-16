@@ -192,13 +192,11 @@ public enum BookOrganizer {
                                                      downloadIds: s.downloadIds, kept: block)) }
                 continue
             }
-            let base = (file as NSString).deletingPathExtension
-            let ext = (file as NSString).pathExtension
             var n = 2
             // ocupado: por outro destino do plano, ou por arquivo que fica
             while taken.contains(dest.path.lowercased())
                     || (fm.fileExists(atPath: dest.path) && !leaving.contains(dest.path)) {
-                let alt = ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)"
+                let alt = LibraryDatabase.numbered(file, n)
                 dest = dir.appendingPathComponent(alt)
                 n += 1
             }

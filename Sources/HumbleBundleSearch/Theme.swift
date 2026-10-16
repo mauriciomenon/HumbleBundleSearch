@@ -208,7 +208,8 @@ struct FormatChip: View {
     }
 
     private var label: some View {
-        Text(format.uppercased())
+        // "pdf 2" (2o PDF do livro) aparece como PDF
+        Text(LibraryDatabase.baseFormat(format).uppercased())
             .font(rounded(.caption2, weight: .bold))
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(Palette.accent.opacity(selected ? 1 : 0.16), in: .capsule)

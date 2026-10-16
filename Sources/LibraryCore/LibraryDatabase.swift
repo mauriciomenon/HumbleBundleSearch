@@ -861,7 +861,13 @@ public actor LibraryDatabase {
     public func distinctFormats() throws -> [String] {
         try db.read { d in
             try String.fetchAll(d, sql: "SELECT DISTINCT format FROM downloads ORDER BY format")
-        }
+        }.map(Self.baseFormat).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    /// Formato de exibicao: "pdf 2" (2o arquivo do mesmo formato no livro —
+    /// a chave do download precisa ser unica) e PDF. O numero e interno.
+    public static func baseFormat(_ f: String) -> String {
+        f.replacingOccurrences(of: #"\s+\d+$"#, with: "", options: .regularExpression)
     }
 
     /// Rótulo da barra/filtro pra itens sem editora nenhuma.
