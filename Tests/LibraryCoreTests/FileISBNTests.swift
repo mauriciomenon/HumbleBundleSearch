@@ -105,3 +105,10 @@ private func choose(_ text: String, _ format: String = "pdf") -> ISBNChoice {
     #expect(choose("Paperback ISBN: 978-1-492-08689-5", "epub").isbn13 == "9781492086895")
     #expect(choose("nada aqui").verdict == .none)
 }
+
+/// ISBN entre parenteses logo depois de outro: o rotulo "depois" engolia o
+/// segundo e o recorte "antes" saia com comprimento negativo (crash).
+@Test func isbnInsideParenthesisAfterAnotherDoesNotCrash() {
+    let c = LocalMetadata.candidates(inText: "ISBN 9781119805533 (9781492086895)")
+    #expect(c.map(\.isbn13) == ["9781119805533", "9781492086895"])
+}

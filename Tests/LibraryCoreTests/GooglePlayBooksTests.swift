@@ -305,3 +305,28 @@ private func makeTakeout() throws -> URL {
     _ = try await lib.importPlatform(.googleplay, [other])
     #expect(try await purchases() == 3)
 }
+
+/// Revisao 16/10: titulo que so comeca igual nao junta (o upsert renomearia
+/// a compra) e dois volumes com mesmo titulo+autor mas ISBNs diferentes nao
+/// caem na mesma compra fraca do Takeout.
+@Test func platformDedupDoesNotRenameOrMergeDistinctVolumes() async throws {
+    let lib = try LibraryDatabase()
+    func titles() async throws -> [String] {
+        try await lib.db.read { try String.fetchAll($0, sql: "SELECT title FROM purchases ORDER BY title") }
+    }
+    var a = PlatformBook(key: "googleplay:V1", title: "Livro B")
+    a.authors = ["Ana"]; a.isbn = "9780134685991"; a.isbns = ["9780134685991"]
+    _ = try await lib.importPlatform(.googleplay, [a])
+    let longer = GooglePlayTakeout.make(title: "Livro B2", authors: ["Ana"],
+                                        isbns: ["9780134685991"], volumeId: nil, fields: [:])
+    _ = try await lib.importPlatform(.googleplay, [longer])
+    #expect(try await titles() == ["Livro B", "Livro B2"])
+
+    let weak = GooglePlayTakeout.make(title: "Mesmo", authors: ["Rui"],
+                                      isbns: ["9780306406157"], volumeId: nil, fields: [:])
+    _ = try await lib.importPlatform(.googleplay, [weak])
+    var other = PlatformBook(key: "googleplay:V9", title: "Mesmo")
+    other.authors = ["Rui"]; other.isbn = "9781402894626"; other.isbns = ["9781402894626"]
+    _ = try await lib.importPlatform(.googleplay, [other])
+    #expect(try await titles().filter { $0 == "Mesmo" }.count == 2)
+}

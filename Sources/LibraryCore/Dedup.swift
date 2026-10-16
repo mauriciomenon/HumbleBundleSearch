@@ -131,7 +131,13 @@ extension LibraryDatabase {
             if !conds.isEmpty { sql += " WHERE " + conds.joined(separator: " AND ") }
             sql += " GROUP BY w.id"
             // na obra inteira (nao so nas copias que passaram nos filtros)
-            if let c = Self.ratingCondition(minRating, column: "rating") { sql += " HAVING \(c)" }
+            // expressao explicita: "rating" no HAVING resolve para
+            // items.rating de uma copia qualquer, nao para o apelido
+            if let c = Self.ratingCondition(minRating, column: """
+                (SELECT MAX(i5.rating) FROM items i5
+                   JOIN editions e5 ON e5.id = i5.edition_id
+                   WHERE e5.work_id = w.id)
+                """) { sql += " HAVING \(c)" }
             switch sort {
             case .rating:
                 sql += " ORDER BY rating IS NULL, rating DESC, w.title COLLATE NOCASE"

@@ -82,11 +82,15 @@ extension LocalMetadata {
             // rotulo antes: da linha (ou da anterior, se a linha so tem o
             // numero), sem passar do candidato anterior
             let lineStart = ns.lineRange(for: NSRange(location: m.range.location, length: 0)).location
-            var from = max(lineStart, prevEnd)
+            // o rotulo "depois" do anterior pode ter engolido este numero
+            // ("ISBN X (Y)"): prevEnd passa do inicio — clamp, senao o
+            // recorte tinha comprimento negativo e derrubava o processo
+            let floor = min(prevEnd, m.range.location)
+            var from = max(lineStart, floor)
             var before = ns.substring(with: NSRange(location: from, length: m.range.location - from))
-            if before.rangeOfCharacter(from: .letters) == nil, from == lineStart, lineStart > prevEnd {
+            if before.rangeOfCharacter(from: .letters) == nil, from == lineStart, lineStart > floor {
                 let prevLine = ns.lineRange(for: NSRange(location: lineStart - 1, length: 0)).location
-                from = max(prevLine, prevEnd)
+                from = max(prevLine, floor)
                 before = ns.substring(with: NSRange(location: from, length: m.range.location - from))
             }
             label = label ?? lastLabel(before)

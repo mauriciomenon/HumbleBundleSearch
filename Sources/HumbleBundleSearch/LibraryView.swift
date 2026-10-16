@@ -338,7 +338,7 @@ struct LibraryView: View {
                 let ids = model.items.filter { selectedItems.contains($0.id) && $0.needsEnrich }.map(\.id)
                 if !ids.isEmpty { model.enrichSelected(Set(ids)) }
             case .deleteSelected:
-                if !selectedItems.isEmpty, model.showsItemList { deleteItemsConfirm = selectedItems }
+                if !selectedItems.isEmpty, model.showsItemList { confirmDelete(selectedItems) }
             case .mergeSelected:
                 if selectedWorks.count > 1, model.selection == .works { mergeConfirm = selectedWorks }
             case .focusSearch:
@@ -571,6 +571,14 @@ struct LibraryView: View {
         await step("filtro limpo") { model.clearFilters() }
         print("smoke: ok")
         exit(0)
+    }
+
+    /// Apagar so o que esta na lista visivel: selecao antiga sobrevive a
+    /// filtros (barra das Estatisticas, Voltar) e o dialogo "Apagar 3
+    /// itens?" apagaria livros que nem aparecem na tela.
+    private func confirmDelete(_ ids: Set<Int64>) {
+        let visible = ids.intersection(model.items.map(\.id))
+        if !visible.isEmpty { deleteItemsConfirm = visible }
     }
 
     private func pushBack() {
@@ -984,7 +992,7 @@ struct LibraryView: View {
                             .disabled(model.isBusy)
                         }
                         Button(role: .destructive) {
-                            deleteItemsConfirm = effective
+                            confirmDelete(effective)
                         } label: {
                             Label(effective.count > 1
                                   ? "Apagar \(effective.count) itens" : "Apagar item",
@@ -995,7 +1003,7 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onKeyPress(.delete) {
                 guard !selectedItems.isEmpty else { return .ignored }
-                deleteItemsConfirm = selectedItems
+                confirmDelete(selectedItems)
                 return .handled
             }
             .overlay {

@@ -48,3 +48,21 @@ import Testing
     try await lib.setRating(itemId: b, 9)
     #expect(try await lib.itemRows().first { $0.id == b }?.rating == nil)
 }
+
+/// Copia nova da obra (sync depois da nota) chega sem estrelas: no HAVING o
+/// nome "rating" resolvia para items.rating dessa copia, nao para a nota da
+/// obra — obra de 5 estrelas aparecia em "sem avaliacao".
+@Test func workRatingFilterUsesWholeWork() async throws {
+    let lib = try LibraryDatabase()
+    let s = try await lib.upsertStore(name: "humble")
+    let p1 = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "a", title: "Bundle A"))
+    let a1 = try await lib.upsertItem(Item(purchaseId: p1, remoteName: "Alpha", machineName: "a1"))
+    _ = try await lib.enrichMissing { t, _ in var d = EditionDraft(); d.title = t; d.isbn13 = "9780000000019"; return d }
+    try await lib.setRating(itemId: a1, 5)
+    let p2 = try await lib.upsertPurchase(Purchase(storeId: s, remoteKey: "b", title: "Bundle B"))
+    let a2 = try await lib.upsertItem(Item(purchaseId: p2, remoteName: "Alpha", machineName: "a2"))
+    _ = try await lib.enrichMissing { t, _ in var d = EditionDraft(); d.title = t; d.isbn13 = "9780000000019"; return d }
+    #expect(try await lib.itemRows().first { $0.id == a2 }?.rating == nil)
+    #expect(try await lib.workRows(minRating: 0).isEmpty)
+    #expect(try await lib.workRows(minRating: 5).map(\.title) == ["Alpha"])
+}

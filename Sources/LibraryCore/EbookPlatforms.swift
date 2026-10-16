@@ -503,13 +503,10 @@ extension LibraryDatabase {
                 let args = StatementArguments([storeId, b.key, isWeak, store + ":isbn:%",
                                                store + ":title:%"] as [any DatabaseValueConvertible])
                     + StatementArguments(isbns) + StatementArguments(isbns)
-                // ISBN igual com titulo diferente nao junta: juntar renomearia
-                // a compra existente — em duvida, dois registros
+                // ISBN igual com titulo diferente nao junta: o upsert regrava
+                // o titulo e renomearia a compra — em duvida, dois registros
                 let t = FolderImport.storeKey(b.title)
-                let sameTitle = { (o: String) in
-                    let o = FolderImport.storeKey(o)
-                    return !o.isEmpty && !t.isEmpty && (o.hasPrefix(t) || t.hasPrefix(o))
-                }
+                let sameTitle = { (o: String) in !t.isEmpty && FolderImport.storeKey(o) == t }
                 let rows = try Row.fetchAll(d, sql: """
                     SELECT p.remote_key, p.title FROM purchases p
                     JOIN items i ON i.purchase_id = p.id
@@ -523,10 +520,19 @@ extension LibraryDatabase {
                     """, arguments: args)
                 if let r = rows.first(where: { sameTitle($0["title"]) }) { return r["remote_key"] }
             }
-            guard weak != b.key else { return nil }
-            return try String.fetchOne(d, sql: """
-                SELECT remote_key FROM purchases WHERE store_id = ? AND remote_key = ?
-                """, arguments: [storeId, weak])
+            guard weak != b.key, let pid = try Int64.fetchOne(d, sql: """
+                SELECT id FROM purchases WHERE store_id = ? AND remote_key = ?
+                """, arguments: [storeId, weak]) else { return nil }
+            // mesmo titulo+autor com ISBNs que nao se cruzam e outro livro
+            // (dois volumes da API nao podem cair na mesma compra fraca)
+            let theirs = try String.fetchAll(d, sql: """
+                SELECT e.isbn13 FROM items i JOIN editions e ON e.id = i.edition_id
+                WHERE i.purchase_id = ? AND COALESCE(e.isbn13,'') <> ''
+                UNION SELECT x.isbn13 FROM items i JOIN edition_isbns x ON x.edition_id = i.edition_id
+                WHERE i.purchase_id = ?
+                """, arguments: [pid, pid])
+            if !isbns.isEmpty, !theirs.isEmpty, Set(theirs).isDisjoint(with: isbns) { return nil }
+            return weak
         }
     }
 }
