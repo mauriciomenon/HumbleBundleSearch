@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Network
 
 /// Toda chamada a serviço de terceiros (Google Books, OpenLibrary, capas,
 /// páginas de editora) passa por aqui. Antes não havia nada: o Google com
@@ -149,22 +150,44 @@ public actor RateGate {
     static let maxBody = 32 << 20
 
     /// https para host publico: recusa localhost, .local e IP literal de
-    /// loopback, rede privada ou link-local. Nome que resolve para IP
-    /// interno passa (ponytail: resolver o DNS se um dia importar).
+    /// loopback, rede privada, link-local, nao especificado (inclusive IPv4
+    /// dentro de IPv6). IP so na forma canonica: "127.1", "2130706433" e
+    /// "0x7f000001" (que o sistema aceita como 127.0.0.1) sao recusados.
+    /// ponytail: nome que RESOLVE para IP interno passa — resolver o DNS e
+    /// fixar o IP exigiria interceptar a conexao; app de desktop, pedidos
+    /// cegos, sem credencial de nuvem a roubar.
     static func isPublicHTTPS(_ u: URL) -> Bool {
-        guard u.scheme?.lowercased() == "https", let h = u.host?.lowercased(), !h.isEmpty else { return false }
+        guard u.scheme?.lowercased() == "https", var h = u.host?.lowercased(), !h.isEmpty else { return false }
+        if h.hasPrefix("[") && h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
         if h == "localhost" || h.hasSuffix(".localhost") || h.hasSuffix(".local") { return false }
-        let p = h.split(separator: ".").compactMap { Int($0) }
-        if p.count == 4 {
-            return !(p[0] == 10 || p[0] == 127 || p[0] == 0 || (p[0] == 169 && p[1] == 254)
-                     || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 192 && p[1] == 168)
-                     || (p[0] == 100 && (64...127).contains(p[1])))
+        if let v4 = IPv4Address(h) {
+            // forma canonica apenas (IPv4Address aceita so a classica a.b.c.d)
+            return h.split(separator: ".").count == 4 && isPublic(Array(v4.rawValue))
         }
-        // IPv6 literal: so fica o que nao e loopback/link-local/ULA
-        if h.contains(":") {
-            return !(h == "::1" || h.hasPrefix("fe80") || h.hasPrefix("fc") || h.hasPrefix("fd") || h == "::")
+        if let v6 = IPv6Address(h) {
+            let b = Array(v6.rawValue)
+            // ::ffff:a.b.c.d e ::a.b.c.d → confere o IPv4 de dentro
+            if b[0 ..< 10].allSatisfy({ $0 == 0 }) && (b[10 ..< 12] == [0xFF, 0xFF] || b[10 ..< 12] == [0, 0]) {
+                return isPublic(Array(b[12 ..< 16])) && b != [UInt8](repeating: 0, count: 16)
+            }
+            if b == [UInt8](repeating: 0, count: 15) + [1] { return false }       // ::1
+            if b[0] == 0xFE && (b[1] & 0xC0) == 0x80 { return false }            // fe80::/10
+            if (b[0] & 0xFE) == 0xFC { return false }                            // fc00::/7
+            return true
         }
+        // host so de digitos/hex/pontos que nao e IP canonico: forma
+        // alternativa de IP ("127.1", "2130706433", "0x7f.0.0.1")
+        // dominio de topo nunca e numerico: ultimo rotulo so de digitos ou
+        // "0x…" e forma alternativa de IP
+        let last = h.split(separator: ".").last.map(String.init) ?? h
+        if last.allSatisfy(\.isNumber) || last.hasPrefix("0x") { return false }
         return true
+    }
+
+    private static func isPublic(_ p: [UInt8]) -> Bool {
+        !(p[0] == 10 || p[0] == 127 || p[0] == 0 || (p[0] == 169 && p[1] == 254)
+          || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 192 && p[1] == 168)
+          || (p[0] == 100 && (64...127).contains(p[1])))
     }
 
     /// Redirecionamento so para https publico (o padrao seguia para http

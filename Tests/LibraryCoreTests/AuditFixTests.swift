@@ -733,7 +733,13 @@ private func tempDir() throws -> URL {
 /// Red team 16/10: buscas automaticas (pagina da editora, capa) nao vao a
 /// rede local nem ao proprio Mac, nem por redirecionamento.
 @Test func networkOnlyPublicHTTPS() {
-    for ok in ["https://covers.openlibrary.org/b/id/1-L.jpg", "https://www.packtpub.com/x", "https://8.8.8.8/"] {
+    // formas alternativas de IP que o sistema aceita como loopback/privado
+    for bad in ["https://127.1/", "https://2130706433/", "https://0x7f000001/", "https://0x7f.0.0.1/",
+                "https://[::ffff:127.0.0.1]/", "https://[::ffff:10.0.0.1]/", "https://[fd00::1]/", "https://0.0.0.0/"] {
+        #expect(!RateGate.isPublicHTTPS(URL(string: bad)!), "\(bad)")
+    }
+    for ok in ["https://covers.openlibrary.org/b/id/1-L.jpg", "https://www.packtpub.com/x", "https://8.8.8.8/",
+               "https://abc1.de/", "https://cafe.de/", "https://1e100.net/", "https://[2606:4700::1111]/"] {
         #expect(RateGate.isPublicHTTPS(URL(string: ok)!), "\(ok)")
     }
     for bad in ["http://www.packtpub.com/x", "https://localhost/x", "https://127.0.0.1:8080/", "https://10.0.0.5/",
