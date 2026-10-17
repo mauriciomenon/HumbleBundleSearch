@@ -310,11 +310,21 @@ private struct BackupSettings: View {
     @Pref(BackupPrefs.keepFullKey) private var keepFull = 2
     @Pref(BackupPrefs.keepDailyKey) private var keepDaily = 14
     @Pref(BackupPrefs.keepSafetyKey) private var keepSafety = 3
+    @Pref(BackupPrefs.maxGBKey) private var maxGB = 3
+    @Pref(BackupPrefs.minFullKey) private var minFull = 1
 
     private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
     var body: some View {
+        let usage = model.backupUsage
         Form {
+            if usage.overLimit {
+                Section {
+                    Label("Cópias ocupam \(size(usage.total)), acima do limite de \(size(usage.limit)). Apague cópias aqui ou aumente o limite.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+            }
             Section("Quantas cópias guardar") {
                 Stepper("Cópia completa (com capas) a cada \(fullEveryDays) dias",
                         value: $fullEveryDays, in: 1...60)
@@ -323,6 +333,11 @@ private struct BackupSettings: View {
                 Stepper("Guardar \(keepSafety) cópias de segurança de cada tipo",
                         value: $keepSafety, in: 2...10)
                 Hint("A diária guarda só o catálogo (livros, compras, notas) e só é feita se algo mudou; a completa inclui as capas. Restaurar uma diária mantém as capas atuais. Cópias a mais saem na próxima cópia diária.")
+                Stepper("Tamanho máximo das cópias: \(maxGB) GB", value: $maxGB, in: 1...50)
+                Stepper(minFull == 1 ? "Manter pelo menos 1 cópia completa"
+                                     : "Manter pelo menos \(minFull) cópias completas",
+                        value: $minFull, in: 1...10)
+                Hint("Passou do limite, as cópias mais antigas saem na próxima cópia (segurança, depois diárias, depois completas além do mínimo). A completa mais recente nunca sai; se ainda assim não couber, o app avisa.")
             }
             Section {
                 if list.isEmpty { Hint("Nenhuma cópia ainda. A primeira é feita ao abrir o app.") }
@@ -347,6 +362,7 @@ private struct BackupSettings: View {
         }
         .formStyle(.grouped)
         .onAppear { list = model.backups() }
+        .onChange(of: maxGB) { model.refreshBackupUsage() }
         .confirmationDialog("Restaurar a biblioteca desta cópia?", isPresented: Binding(
             get: { restore != nil }, set: { if !$0 { restore = nil } }), titleVisibility: .visible) {
             Button("Restaurar", role: .destructive) {

@@ -533,7 +533,32 @@ final class LibraryModel {
     /// Todas as copias (todo tipo), mais recente primeiro.
     func backups() -> [BackupFile] {
         guard let path = db?.path else { return [] }
+        refreshBackupUsage()
         return Backups.list(in: LibraryDatabase.backupDir(for: path))
+    }
+
+    /// Ocupacao das copias para o rodape da barra lateral.
+    var backupUsage: (total: Int64, limit: Int64, overLimit: Bool) = (0, 0, false)
+
+    func refreshBackupUsage() {
+        guard let path = db?.path else { return }
+        backupUsage = Backups.usage(in: LibraryDatabase.backupDir(for: path))
+    }
+
+    /// Depois da copia do dia: se nem apagando o permitido coube no limite,
+    /// avisa uma vez por dia (o rodape segue mostrando).
+    func warnIfBackupsOverLimit() {
+        refreshBackupUsage()
+        let today = Date().formatted(.iso8601.year().month().day())
+        // outro alerta na tela: nao sobrescreve; tenta de novo na proxima abertura
+        guard backupUsage.overLimit, alertMessage == nil,
+              PrefStore.shared.get(BackupPrefs.lastOverWarnDayKey, as: String.self) != today else { return }
+        PrefStore.shared.set(BackupPrefs.lastOverWarnDayKey, today)
+        let size = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        alertTitle = "Cópias acima do limite"
+        alertMessage = "As cópias ocupam \(size(backupUsage.total)), acima do limite de \(size(backupUsage.limit)). "
+            + "Nada mais foi apagado para não perder a última cópia completa. "
+            + "Apague cópias em Ajustes → Cópias ou aumente o limite."
     }
 
     /// Apaga uma copia; erro vira alerta (nao some calado).
@@ -693,8 +718,12 @@ final class LibraryModel {
             // copia do dia (7 guardadas) — em segundo plano, nao trava a UI
             let dir = LibraryDatabase.backupDir(for: path)
             Task.detached { [weak self] in
-                do { try await opened.dailyBackup(dir: dir) }
+                let made: URL?
+                do { made = try await opened.dailyBackup(dir: dir) }
                 catch { Log.write("backup", "copia diaria falhou: \(error)"); return }
+                // so com copia nova o limite rodou; sem ela o aviso diria
+                // "nada mais foi apagado" sem ter tentado (o rodape segue)
+                if made != nil { await self?.warnIfBackupsOverLimit() }
                 // depois da copia do dia: capas de arquivo das regras antigas
                 // (uma vez por versao da regra, sem rede, sem pedir nada)
                 do {
@@ -734,6 +763,7 @@ final class LibraryModel {
         if let s = await read("último sync", nil, { try await db.lastSync() }) {
             lastSync = s.finishedAt
         }
+        refreshBackupUsage()
         if !failures.isEmpty {
             alertTitle = "Parte da biblioteca não pôde ser lida"
             alertMessage = failures.joined(separator: "\n")

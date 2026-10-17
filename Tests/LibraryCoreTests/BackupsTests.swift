@@ -234,4 +234,160 @@ private func backupDay(_ year: Int, _ month: Int, _ day: Int) -> Date {
     #expect(!names.contains(".tmp-velho.sqlite"))
 }
 
+/// Pasta temporaria com copias falsas de tamanho e idade controlados.
+private func sizedDir(_ files: [(String, Int, TimeInterval)]) throws -> URL {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("hbs-lim-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    for (name, bytes, age) in files {
+        let u = dir.appendingPathComponent(name)
+        try Data(count: bytes).write(to: u)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: u.path)
+    }
+    return dir
+}
+
+private func names(in dir: URL) -> Set<String> {
+    Set(Backups.list(in: dir).map(\.url.lastPathComponent))
+}
+
+@Test func limitBelowRemovesNothing() throws {
+    let dir = try sizedDir([("completa-a.sqlite", 100, 300), ("library-a.sqlite", 100, 200),
+                            ("pre-capas-a.sqlite", 100, 100)])
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let r = Backups.enforceLimit(in: dir, maxBytes: 300, minFull: 1)
+    #expect(r == .init(totalBefore: 300, totalAfter: 300, removed: [], overLimit: false))
+    #expect(names(in: dir).count == 3)
+}
+
+/// Ordem: seguranca antiga (de qualquer tipo, mais antiga primeiro), depois
+/// diaria antiga, depois completa alem do minimo; para assim que cabe.
+@Test func limitRemovesSafetyThenDailyThenFull() throws {
+    let dir = try sizedDir([
+        ("antes-instalacao-a.sqlite", 100, 950),
+        ("pre-migracao-1.sqlite", 100, 900),
+        ("pre-capas-1.sqlite", 100, 850), // unica do tipo: fica
+        ("pre-migracao-2.sqlite", 100, 800),
+        ("library-2026-01-01.sqlite", 100, 700),
+        ("library-2026-01-02.sqlite", 100, 600),
+        ("completa-2026-01-01.sqlite", 100, 500),
+        ("completa-2026-01-02.sqlite", 100, 400),
+        ("antes-instalacao-b.sqlite", 100, 100),
+    ])
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let r = Backups.enforceLimit(in: dir, maxBytes: 650, minFull: 1)
+    #expect(r.removed == ["antes-instalacao-a.sqlite", "pre-migracao-1.sqlite", "library-2026-01-01.sqlite"])
+    #expect(r.totalBefore == 900 && r.totalAfter == 600 && !r.overLimit)
+
+    // red team 17/10: o protegido sozinho ja passa do limite → NADA sai
+    // (antes apagava todo o resto, todo dia, sem nunca caber)
+    let r2 = Backups.enforceLimit(in: dir, maxBytes: 0, minFull: 1)
+    #expect(r2.removed.isEmpty)
+    #expect(r2.overLimit && r2.totalAfter == 600)
+    #expect(names(in: dir).count == 6)
+}
+
+@Test func limitKeepsNewestFullsAndReportsOver() throws {
+    let files = [("completa-a.sqlite", 1000, 300.0), ("completa-b.sqlite", 1000, 200), ("completa-c.sqlite", 1000, 100)]
+    // a mais nova sozinha (1000) passa de 500: nada sai, so o aviso
+    let dir = try sizedDir(files)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let r = Backups.enforceLimit(in: dir, maxBytes: 500, minFull: 1)
+    #expect(r.removed.isEmpty && r.overLimit && r.totalAfter == 3000)
+    #expect(names(in: dir).count == 3)
+    // cabe apagando: sai da mais antiga ate caber, a mais nova fica
+    let r1 = Backups.enforceLimit(in: dir, maxBytes: 1500, minFull: 1)
+    #expect(r1.removed == ["completa-a.sqlite", "completa-b.sqlite"] && !r1.overLimit)
+    #expect(names(in: dir) == ["completa-c.sqlite"])
+
+    let dir2 = try sizedDir(files)
+    defer { try? FileManager.default.removeItem(at: dir2) }
+    let r2 = Backups.enforceLimit(in: dir2, maxBytes: 2000, minFull: 2)
+    #expect(r2.removed == ["completa-a.sqlite"] && !r2.overLimit)
+}
+
+/// Ficam: diaria mais nova, as 2 antes-de-restaurar mais novas e o snapshot
+/// de enriquecimento em andamento (que nem conta no total).
+@Test func limitNeverRemovesNewestDailyRestoreOrEnrichRun() throws {
+    let dir = try sizedDir([
+        ("library-2026-01-01.sqlite", 10, 300), ("library-2026-01-02.sqlite", 10, 100),
+        ("antes-de-restaurar-0.sqlite", 10, 400), ("antes-de-restaurar-1.sqlite", 10, 300),
+        ("antes-de-restaurar-2.sqlite", 10, 100),
+        ("pre-enrich-run-x.sqlite", 1000, 500), ("completa-1.sqlite", 10, 50),
+    ])
+    defer { try? FileManager.default.removeItem(at: dir) }
+    #expect(!Backups.enforceLimit(in: dir, maxBytes: 100, minFull: 1).overLimit) // 60 sem o snapshot
+    let r = Backups.enforceLimit(in: dir, maxBytes: 40, minFull: 1)
+    #expect(r.totalBefore == 60)
+    #expect(Set(r.removed) == ["library-2026-01-01.sqlite", "antes-de-restaurar-0.sqlite"])
+    #expect(!r.overLimit)
+    #expect(names(in: dir) == ["library-2026-01-02.sqlite", "antes-de-restaurar-1.sqlite",
+                               "antes-de-restaurar-2.sqlite", "pre-enrich-run-x.sqlite", "completa-1.sqlite"])
+}
+
+/// Completa mais nova sem capas: a mais nova COM capas fica junto.
+@Test func limitKeepsNewestFullWithCovers() throws {
+    let dir = try sizedDir([("completa-3-sem-capas.sqlite", 0, 100)])
+    defer { try? FileManager.default.removeItem(at: dir) }
+    for (name, age) in [("completa-1.sqlite", 500.0), ("completa-2.sqlite", 300)] {
+        let u = dir.appendingPathComponent(name)
+        let q = try DatabaseQueue(path: u.path)
+        try q.write { d in
+            try d.execute(sql: "CREATE TABLE cover_blobs(key TEXT)")
+            try d.execute(sql: "INSERT INTO cover_blobs VALUES('ck')")
+        }
+        try q.close()
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: u.path)
+    }
+    #expect(Backups.hasCovers(dir.appendingPathComponent("completa-2.sqlite")))
+    #expect(!Backups.hasCovers(dir.appendingPathComponent("completa-3-sem-capas.sqlite")))
+    // limite = so o que fica (a sem capas, 0 bytes, + a mais nova com capas)
+    let keep = Int64((try FileManager.default.attributesOfItem(
+        atPath: dir.appendingPathComponent("completa-2.sqlite").path)[.size] as? Int) ?? 0)
+    let r = Backups.enforceLimit(in: dir, maxBytes: keep, minFull: 1)
+    #expect(r.removed == ["completa-1.sqlite"] && !r.overLimit)
+    #expect(names(in: dir) == ["completa-2.sqlite", "completa-3-sem-capas.sqlite"])
+}
+
+/// Completa sem capas e so uma diaria antiga (inteira) com capas: a diaria
+/// com capas fica, mesmo nao sendo completa.
+@Test func limitKeepsNewestCopyWithCoversOfAnyKind() throws {
+    let dir = try sizedDir([("completa-2026-01-09.sqlite", 0, 50), ("library-2026-01-10.sqlite", 0, 10)])
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let old = dir.appendingPathComponent("library-2026-01-01.sqlite")
+    let q = try DatabaseQueue(path: old.path)
+    try q.write { d in
+        try d.execute(sql: "CREATE TABLE cover_blobs(key TEXT)")
+        try d.execute(sql: "INSERT INTO cover_blobs VALUES('ck')")
+    }
+    try q.close()
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-500)], ofItemAtPath: old.path)
+    let r = Backups.enforceLimit(in: dir, maxBytes: 1, minFull: 1)
+    #expect(r.removed.isEmpty && r.overLimit)
+    #expect(names(in: dir).contains("library-2026-01-01.sqlite"))
+}
+
+/// rotateBackups aplica o limite das prefs (arquivos esparsos: 1,2 GB sem ocupar disco).
+@Test func rotateBackupsAppliesSizeLimit() throws {
+    PrefStore.shared.set(BackupPrefs.maxGBKey, 2)
+    PrefStore.shared.set(BackupPrefs.minFullKey, 1)
+    defer {
+        PrefStore.shared.set(BackupPrefs.maxGBKey, 3)
+        PrefStore.shared.set(BackupPrefs.minFullKey, 1)
+    }
+    let dir = try sizedDir([("completa-2026-01-01.sqlite", 0, 200), ("completa-2026-01-08.sqlite", 0, 100)])
+    defer { try? FileManager.default.removeItem(at: dir) }
+    for (name, age) in [("completa-2026-01-01.sqlite", 200.0), ("completa-2026-01-08.sqlite", 100)] {
+        let u = dir.appendingPathComponent(name)
+        let fh = try FileHandle(forWritingTo: u)
+        try fh.truncate(atOffset: 1_200_000_000)
+        try fh.close()
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: u.path)
+    }
+    #expect(Backups.usage(in: dir).overLimit)
+    LibraryDatabase.rotateBackups(in: dir)
+    #expect(names(in: dir) == ["completa-2026-01-08.sqlite"])
+    #expect(!Backups.usage(in: dir).overLimit)
+}
+
 } // BackupPolicySuite

@@ -762,6 +762,9 @@ extension LibraryDatabase {
             }
         }
         Backups.pruneUnrotated(in: dir)
+        // completa sem capas: o limite tambem nao pode apagar as completas boas
+        Backups.enforceLimit(in: dir, maxBytes: BackupPrefs.maxBytes,
+                             minFull: keepAllFull ? Int.max : BackupPrefs.minFull)
     }
 
     /// Copias antigas `library.sqlite.bak-<ts>` (ao lado do banco) vao pra

@@ -7,6 +7,10 @@ public enum BackupPrefs {
     public static let keepFullKey = "backup.keepFull"
     public static let keepDailyKey = "backup.keepDaily"
     public static let keepSafetyKey = "backup.keepSafety"
+    public static let maxGBKey = "backup.maxGB"
+    public static let minFullKey = "backup.minFull"
+    /// "AAAA-MM-DD" do ultimo aviso de copias acima do limite (um por dia).
+    public static let lastOverWarnDayKey = "backup.lastOverWarnDay"
     /// Na copia diaria leve: marca que cover_blobs foi omitido (nao no banco principal).
     public static let coversOmittedKey = "backup.coversOmitted"
 
@@ -19,6 +23,12 @@ public enum BackupPrefs {
     /// De cada tipo de copia de seguranca (2…10); padrao 3. Minimo 2:
     /// restaurar A e depois B precisa guardar o estado de antes de A.
     public static var keepSafety: Int { clamped(keepSafetyKey, 3, 2...10) }
+    /// Tamanho maximo da pasta de copias em GB (1…50); padrao 3.
+    public static var maxGB: Int { clamped(maxGBKey, 3, 1...50) }
+    /// Mesmo GB do ByteCountFormatter .file (10^9), para a tela bater com a regra.
+    public static var maxBytes: Int64 { Int64(maxGB) * 1_000_000_000 }
+    /// Completas que o limite nunca apaga (1…10); padrao 1.
+    public static var minFull: Int { clamped(minFullKey, 1, 1...10) }
 
     private static func clamped(_ key: String, _ def: Int, _ range: ClosedRange<Int>) -> Int {
         let v = PrefStore.shared.get(key, as: Int.self) ?? def

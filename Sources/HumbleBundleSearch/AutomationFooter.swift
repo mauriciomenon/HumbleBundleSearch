@@ -53,6 +53,19 @@ struct SidebarStatusLine: View {
                     }
                 }
             }
+            if model.backupUsage.overLimit {
+                // SettingsLink nao escolhe a aba: mesmo caminho do botao direito da Home
+                Button {
+                    model.settingsTab = "copias"
+                    openSettings()
+                } label: {
+                    Text("Cópias acima do limite (\(Self.size(model.backupUsage.total)) de \(Self.size(model.backupUsage.limit)))")
+                        .font(uiStyle(.caption))
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.plain)
+                .help("Abrir Ajustes → Cópias para apagar cópias ou aumentar o limite")
+            }
             if model.sessionExpired {
                 HStack(spacing: 4) {
                     Text("Sessão do Humble expirada ·").foregroundStyle(Palette.accent)
@@ -67,6 +80,9 @@ struct SidebarStatusLine: View {
     }
 
     @State private var showRuns = false
+    @Environment(\.openSettings) private var openSettings
+
+    private static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 }
 
 /// O que o app faz sozinho, sempre a vista (automacao escondida e
