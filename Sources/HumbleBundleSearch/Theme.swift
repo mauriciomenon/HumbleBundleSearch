@@ -208,8 +208,8 @@ struct FormatChip: View {
     }
 
     private var label: some View {
-        // "pdf 2" (2o PDF do livro) aparece como PDF
-        Text(LibraryDatabase.baseFormat(format).uppercased())
+        // "pdf 2" → PDF; installer/download/supplement → PT
+        Text(LibraryDatabase.formatDisplayName(format).uppercased())
             .font(rounded(.caption2, weight: .bold))
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(Palette.accent.opacity(selected ? 1 : 0.16), in: .capsule)
@@ -221,7 +221,7 @@ struct FormatChip: View {
             Button(action: action) { label }
                 .buttonStyle(.plain)
                 .contentShape(.capsule)
-                .help("Abrir o \(format.uppercased()) aqui")
+                .help("Abrir o \(LibraryDatabase.formatDisplayName(format).uppercased()) aqui")
                 .onHover { inside in
                     if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
                 }

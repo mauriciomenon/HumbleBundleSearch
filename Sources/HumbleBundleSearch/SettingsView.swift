@@ -61,7 +61,7 @@ private struct HomeSettings: View {
                 }
                 Hint("Separa a Home em blocos com título (ex.: uma loja por bloco).")
             }
-            Section("Quais livros aparecem") {
+            Section("Filtros da Home") {
                 Picker("Avaliação", selection: $model.homeMinRating) {
                     Text("Todas").tag(Int?.none)
                     ForEach([5, 4, 3, 2, 1], id: \.self) { n in
@@ -240,7 +240,7 @@ private struct GeneralSettings: View {
                     Button("Reconhecer arquivos agora") { Task { await model.linkConfiguredFolders() } }
                         .disabled(folders.isEmpty)
                 }
-                Hint("Outras pastas onde você já tem livros (torrents, downloads antigos), quantas quiser. O app reconhece cada arquivo pelo md5 (a versão antiga do Humble e a atual do servidor) e não baixa de novo.")
+                Hint("Outras pastas onde você já tem livros (torrents, downloads antigos), quantas quiser. O app reconhece cada arquivo pelo conteúdo, mesmo com outro nome, e não baixa de novo.")
             }
         }
         .formStyle(.grouped)
@@ -277,7 +277,7 @@ private struct AutomationSettings: View {
                 Hint("Baixa compras novas do Humble e busca metadados só dos livros pendentes.")
                 Toggle("Continuar completando dados depois de fechar o app", isOn: $enrichSurvives)
                 Toggle("Buscar na internet a capa de livro que ainda não tem nenhuma guardada", isOn: $coversOnDisplay)
-                Hint("Todas as capas ficam guardadas no banco da biblioteca (tabela cover_blobs) e a lista exibe de lá, sem rede. Esta opção só age quando um livro aparece na lista SEM capa guardada: busca uma vez e guarda. Desligado: só “Completar dados” busca capas.")
+                Hint("As capas ficam guardadas na própria biblioteca e a lista as mostra sem usar a internet. Esta opção só age quando um livro aparece sem capa guardada: busca uma vez e guarda. Desligada, só “Completar dados” busca capas.")
             }
             Section("Registros") {
                 HStack {
@@ -296,6 +296,11 @@ private struct AutomationSettings: View {
     }
 }
 
+/// Data/hora fixa em pt-BR ("16/10/2026 21:05"), independente do idioma do sistema.
+fileprivate func ptBRDateTime(_ date: Date) -> String {
+    date.formatted(Date.FormatStyle(date: .numeric, time: .shortened).locale(Locale(identifier: "pt_BR")))
+}
+
 private struct BackupSettings: View {
     let model: LibraryModel
     @State private var list: [BackupFile] = []
@@ -312,7 +317,7 @@ private struct BackupSettings: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(b.kind)
-                            Text(b.date.formatted(date: .abbreviated, time: .shortened) + " · " + size(b.bytes))
+                            Text(ptBRDateTime(b.date) + " · " + size(b.bytes))
                                 .font(uiStyle(.caption)).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -343,7 +348,7 @@ private struct BackupSettings: View {
                 if let b = delete { model.deleteBackup(b); list = model.backups() }
             }
         } message: {
-            Text("\(delete?.kind ?? "") de \(delete?.date.formatted(date: .abbreviated, time: .shortened) ?? ""). Não dá para desfazer.")
+            Text("\(delete?.kind ?? "") de \(delete.map { ptBRDateTime($0.date) } ?? ""). Não dá para desfazer.")
         }
     }
 }

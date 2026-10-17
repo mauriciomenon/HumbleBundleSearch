@@ -23,7 +23,7 @@ struct BooksFolderView: View {
                         DownloadOptionsSection(model: model, folder: folder)
                     }
                     SectionCard(title: "Organizar a pasta", icon: "folder.badge.gearshape") {
-                        Toggle("Ativado", isOn: $organizeEnabled)
+                        Toggle("Renomear pelos metadados e separar por editora", isOn: $organizeEnabled)
                             .toggleStyle(.switch)
                             .help("Desligado: os livros ficam com o nome e no lugar em que foram baixados")
                     } content: {
@@ -158,7 +158,7 @@ struct DownloadStatusSection: View {
             }
             if let r = folder.report { ResultView(r: r, folder: folder) }
 
-            Text("Cada arquivo passa pela pasta interna .baixando e só entra na pasta conferido (md5 do Humble ou do servidor). Rodar de novo baixa só o que falta.")
+            Text("Cada arquivo só entra na pasta depois de conferido (pelo md5 quando a loja informa; senão, pelo tamanho). Rodar de novo baixa só o que falta.")
                 .font(uiStyle(.caption)).foregroundStyle(.secondary)
         }
     }
@@ -595,13 +595,14 @@ struct DownloadFormatControls: View {
                     ForEach(Self.formatChoices.filter { folder.settings.formats.contains($0.0) }, id: \.0) { f in
                         HStack(spacing: 4) {
                             Text(f.1.components(separatedBy: " ").first ?? f.1)
-                            TextField("sem limite", value: Binding(
+                            TextField("", value: Binding(
                                 get: { folder.settings.maxMB?[f.0] },
                                 set: { v in
                                     var m = folder.settings.maxMB ?? [:]
                                     m[f.0] = (v ?? 0) > 0 ? v : nil
                                     folder.settings.maxMB = m.isEmpty ? nil : m
-                                }), format: .number)
+                                }), format: .number, prompt: Text("sem limite"))
+                                .labelsHidden()
                                 .textFieldStyle(.roundedBorder).frame(width: 80)
                             Text("MB").foregroundStyle(.secondary)
                         }

@@ -467,7 +467,10 @@ public enum AdvancedSearch {
 
 extension LibraryDatabase {
     /// Todos os livros com os campos da pesquisa — uma consulta só.
-    public func searchBooks() throws -> [SearchBook] {
+    /// `includeExtras: false` so na tela Pesquisa, que conta livros como o
+    /// resto do app; condicoes da lista (inclusive na secao Extras) e a
+    /// escolha do que baixar precisam dos extras.
+    public func searchBooks(includeExtras: Bool = true) throws -> [SearchBook] {
         try db.read { d in
             try Row.fetchAll(d, sql: """
                 SELECT i.id, e.work_id, COALESCE(NULLIF(TRIM(w.title),''), i.remote_name) AS title,
@@ -489,6 +492,7 @@ extension LibraryDatabase {
                 LEFT JOIN stores s ON s.id = p.store_id
                 LEFT JOIN editions e ON e.id = i.edition_id
                 LEFT JOIN works w ON w.id = e.work_id
+                \(includeExtras ? "" : "WHERE NOT \(LibraryDatabase.extrasSQL(item: "i"))")
                 ORDER BY title COLLATE NOCASE, i.id
                 """)
             .map { r in

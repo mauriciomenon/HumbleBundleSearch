@@ -19,7 +19,7 @@ struct HumbleAccountSettings: View {
 
     var body: some View {
         Form {
-            Section("Conta") {
+            Section("Humble Bundle") {
                 switch state {
                 case .checking:
                     Label("Conferindo a sessão…", systemImage: "hourglass")
@@ -53,11 +53,11 @@ struct HumbleAccountSettings: View {
                             }
                     }
                 }
-                Hint("Abre a página de login do próprio Humble numa janela do app. Você entra como sempre (senha, Google, Apple, código por e-mail) e o app guarda só a sessão, no Keychain. Nada é salvo no navegador.")
+                Hint("Abre a página de login do próprio Humble numa janela do app. Você entra como sempre (senha, Google, Apple, código por e-mail) e o app guarda só a sessão: no Keychain e num arquivo do app, para a sincronização diária rodar sozinha com o Mac bloqueado. O arquivo só tem permissão para o seu usuário, mas programas rodando na sua conta conseguem lê-lo. Nada é salvo no navegador.")
             }
             Section("Avançado") {
                 Toggle("Se a sessão expirar, reaproveitar o login do Safari (não recomendado)", isOn: $readSafari)
-                Label("Não recomendado: copia a sessão do Humble, que o macOS protege dentro do Safari, para um arquivo do app que qualquer programa da sua conta consegue ler. Quem pegar esse arquivo entra na sua conta do Humble. Prefira \"Entrar no Humble…\" quando a sessão expirar.",
+                Label("Não recomendado: tira a sessão do Humble de dentro do Safari, onde o macOS a protege, e a usa sem você entrar de novo. Prefira entrar de novo pelo botão acima quando a sessão expirar.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(uiStyle(.caption))
                     .foregroundStyle(.orange)
@@ -97,6 +97,8 @@ struct HumbleAccountSettings: View {
                     PlatformImportRow(model: model, platform: p)
                 }
                 Hint("Lê a biblioteca que o app de cada loja guarda neste Mac (ou num Kobo conectado), sem alterar nada nele. Livros com DRM entram na biblioteca sem arquivo para baixar; arquivos sem DRM já no Mac ficam ligados. Importar de novo só atualiza.")
+            }
+            Section("Google Play Livros") {
                 GooglePlayRow(model: model)
             }
         }
@@ -174,7 +176,7 @@ struct GooglePlayRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Google Play Livros").font(.headline)
+            // titulo vem do Section("Google Play Livros") acima
             Text(connected ? "Conta Google conectada." : "Conta Google não conectada.")
                 .font(.callout).foregroundStyle(.secondary)
             TextField("Client ID", text: $clientId).textFieldStyle(.roundedBorder)
@@ -351,7 +353,7 @@ struct DownloadSettingsTab: View {
                 DownloadFormatControls(folder: folder)
             }
             Section("Organizar a pasta") {
-                Toggle("Ativado (renomear pelos metadados e separar por editora)", isOn: $organizeEnabled)
+                Toggle("Renomear pelos metadados e separar por editora", isOn: $organizeEnabled)
                 Hint("Desligado: os arquivos ficam com o nome do Humble, direto na pasta.")
             }
         }

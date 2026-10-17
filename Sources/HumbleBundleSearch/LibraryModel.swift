@@ -305,7 +305,16 @@ final class LibraryModel {
     }
 
     /// Compras (pedidos) na ordem dos bundles - aba COMPRAS.
-    var orders: [OrderRow] { OrderRow.group(purchases) }
+    /// Por nome: ordena pelo titulo exibido (pedido multi-bundle vira
+    /// "Pedido de AAAA-MM-DD"), nao pelo 1o p.title cru do group.
+    var orders: [OrderRow] {
+        let grouped = OrderRow.group(purchases)
+        guard purchaseSort == .title else { return grouped }
+        return grouped.sorted {
+            let cmp = $0.title.localizedStandardCompare($1.title)
+            return purchaseReversed ? cmp == .orderedDescending : cmp == .orderedAscending
+        }
+    }
 
     /// Onde o usuario estava antes de um salto programatico (Ver obra,
     /// outra copia, barra de stats, Comparar) — o "Voltar" restaura
@@ -449,11 +458,24 @@ final class LibraryModel {
         }
     }
 
+    /// Livros (COM extras) para as contagens do editor de condicoes da
+    /// lista: na secao Extras a lista so tem extras e a base da Pesquisa
+    /// (sem extras) zerava todas as contagens.
+    var listSearchBooks: [SearchBook] = []
+
+    func loadListSearchBooks() async {
+        do {
+            listSearchBooks = try await db?.searchBooks() ?? []
+        } catch {
+            Log.write("ui", "condicoes: leitura falhou: \(error)")
+        }
+    }
+
     /// Livros da pesquisa — relidos a cada abertura da tela (enriquecimento
     /// pode ter mudado autor/editora desde a ultima vez).
     func loadSearchBooks() async {
         do {
-            searchBooks = try await db?.searchBooks() ?? []
+            searchBooks = try await db?.searchBooks(includeExtras: false) ?? []
         } catch {
             Log.write("ui", "pesquisa: leitura falhou: \(error)")
             alertMessage = "Não foi possível ler a biblioteca para a pesquisa: \(error.localizedDescription)"

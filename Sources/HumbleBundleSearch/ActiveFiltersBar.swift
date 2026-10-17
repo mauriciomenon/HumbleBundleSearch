@@ -64,7 +64,9 @@ struct ActiveFiltersBar: View {
             Divider()
             Picker("Formato", selection: $model.formatFilter) {
                 Text("Todos").tag(String?.none)
-                ForEach(model.formats, id: \.self) { Text($0.uppercased()).tag(String?($0)) }
+                ForEach(model.formats, id: \.self) {
+                    Text(LibraryDatabase.formatDisplayName($0).uppercased()).tag(String?($0))
+                }
             }
             Picker("Editora", selection: $model.publisherFilter) {
                 Text("Todas").tag(String?.none)
@@ -90,14 +92,26 @@ struct ActiveFiltersBar: View {
                 Text("Sem avaliação").tag(Int?(0))
             }
         } label: {
-            Label("Filtrar", systemImage: "line.3.horizontal.decrease.circle")
-                .font(uiStyle(.body, weight: .semibold))
+            // setinha propria: a do sistema herda .tint(Palette.accent) da
+            // raiz da janela e fica roxa; escondemos e desenhamos a nossa.
+            // Dentro do Text: o label de Menu no macOS descarta views extras
+            // (um HStack com Image ao lado nao aparecia)
+            Label {
+                Text("Filtrar  ")
+                    + Text(Image(systemName: "chevron.down"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.secondary)
+            } icon: {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+            }
+            .font(uiStyle(.body, weight: .semibold))
         }
         // botao de verdade: antes era texto de legenda sem borda, perdido
         // entre as linhas da faixa
         .menuStyle(.button)
-        // sem a cor do tema: no estilo proeminente o macOS pintava so a
-        // setinha do menu de roxo (feio, pedido do usuario 16/10)
+        .menuIndicator(.hidden)
+        // primary: impede o tint roxo da raiz de pintar icone/texto do label
+        .tint(.primary)
         .buttonStyle(.bordered)
         .controlSize(.large)
         .fixedSize()
@@ -108,7 +122,7 @@ struct ActiveFiltersBar: View {
     private var chips: [(String, () -> Void)] {
         var c: [(String, () -> Void)] = []
         if let v = model.formatFilter {
-            c.append(("Formato: \(v.uppercased())", { model.formatFilter = nil }))
+            c.append(("Formato: \(LibraryDatabase.formatDisplayName(v).uppercased())", { model.formatFilter = nil }))
         }
         if let v = model.publisherFilter {
             c.append(("Editora: \(v)", { model.publisherFilter = nil }))
@@ -197,7 +211,10 @@ struct ActiveFiltersBar: View {
         .background(.background, in: .rect(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.accent.opacity(0.5), lineWidth: 1.5))
         .padding(.horizontal, 12).padding(.top, 10)
-        // sempre visivel: e o lugar de APLICAR filtro, nao so de ver
+        // sempre visivel: e o lugar de APLICAR filtro, nao so de ver.
+        // Ordenar fica FORA do ScrollView, no canto direito: os chips rolam
+        // e ele nao muda de lugar (mesmo icone do ordenar da barra lateral)
+        HStack(spacing: 0) {
         ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     filterMenu
@@ -233,6 +250,29 @@ struct ActiveFiltersBar: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
         }
+            // Obras nao usam esta ordem (workRows nao recebe sort)
+            if !isWorks {
+                Menu {
+                    Picker("Ordenar por", selection: $model.sortMode) {
+                        Text("Título").tag(LibraryDatabase.ItemSort.title)
+                        Text("Autor").tag(LibraryDatabase.ItemSort.author)
+                        Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
+                        Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
+                        Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
+                        Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
+                        Text("Avaliação").tag(LibraryDatabase.ItemSort.rating)
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .fixedSize()
+                .padding(.trailing, 12)
+                .help("Ordenar a lista")
+            }
+        }
         }
         // ⌥⌘F da barra de menus abre as condicoes avancadas
         .onChange(of: model.uiCommand, initial: true) { _, cmd in
@@ -244,7 +284,7 @@ struct ActiveFiltersBar: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Condições avançadas na lista").font(uiStyle(.headline))
                 RuleEditor(query: $draft,
-                           books: model.searchBooks.filter { model.listBeforeConditions.contains($0.id) },
+                           books: model.listSearchBooks.filter { model.listBeforeConditions.contains($0.id) },
                            distinct: false)
                 HStack {
                     if model.listConditions != nil {
@@ -265,7 +305,7 @@ struct ActiveFiltersBar: View {
             }
             .padding()
             .frame(minWidth: 860, minHeight: 420)
-            .task { await model.loadSearchBooks() } // contagens de saida
+            .task { await model.loadListSearchBooks() } // contagens de saida (com extras)
         }
         Divider()
     }

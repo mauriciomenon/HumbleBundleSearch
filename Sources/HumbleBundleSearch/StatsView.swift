@@ -122,9 +122,11 @@ private struct YearBars: View {
 }
 
 /// Barras horizontais categóricas — rótulo com contagem embutida.
+/// `display` so no texto/eixo; o label cru fica no ponto (clique/filtro).
 private struct CatBars: View {
     let points: [StatPoint]
     let height: CGFloat
+    var display: (String) -> String = { $0 }
     var onSelect: (StatPoint) -> Void = { _ in }
     @State private var hover: StatPoint?
 
@@ -147,7 +149,7 @@ private struct CatBars: View {
                 AxisValueLabel {
                     if let name = v.as(String.self),
                        let p = points.first(where: { $0.label == name }) {
-                        Text("\(name) (\(Int(p.value)))")
+                        Text("\(display(name)) (\(Int(p.value)))")
                     }
                 }
             }
@@ -160,8 +162,10 @@ private struct CatBars: View {
 
 /// Barras de formatos de arquivo — monocromáticas no accent como os
 /// outros gráficos (vermelho/verde destoava do tema); contagem no hover.
+/// `display` so no eixo; clique usa o label cru do ponto.
 private struct FormatBars: View {
     let points: [StatPoint]
+    var display: (String) -> String = { $0 }
     var onSelect: (StatPoint) -> Void = { _ in }
     @State private var hover: StatPoint?
 
@@ -180,7 +184,18 @@ private struct FormatBars: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if let h = hover { HoverMark(point: h, axis: .x, money: false) }
+            if let h = hover {
+                HoverMark(point: h, axis: .x, money: false, display: display)
+            }
+        }
+        .chartXAxis {
+            AxisMarks { v in
+                AxisValueLabel {
+                    if let name = v.as(String.self) {
+                        Text(display(name))
+                    }
+                }
+            }
         }
         .frame(height: 160)
         .modifier(BarInteract(axis: .x, points: points,
@@ -193,13 +208,14 @@ private struct HoverMark: ChartContent {
     let point: StatPoint
     let axis: BarInteract.Ax
     let money: Bool
+    var display: (String) -> String = { $0 }
     var body: some ChartContent {
         let m = axis == .x
             ? RuleMark(x: .value("h", point.label))
             : RuleMark(y: .value("h", point.label))
         m.foregroundStyle(.secondary.opacity(0.6)).lineStyle(.init(lineWidth: 1, dash: [3]))
             .annotation(position: .top, overflowResolution: .init(x: .fit, y: .fit)) {
-                Text("\(point.label): \(formatted)")
+                Text("\(display(point.label)): \(formatted)")
                     .font(rounded(.caption2, weight: .bold))
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(.regularMaterial, in: .capsule)
@@ -319,14 +335,16 @@ struct StatsContent: View {
             chartsRow(
                 SectionCard(title: "Formatos de arquivo — clique filtra",
                             icon: "doc.on.doc") {
-                    FormatBars(points: stats.filesPerFormat) {
+                    FormatBars(points: stats.filesPerFormat,
+                               display: LibraryDatabase.formatDisplayName) {
                         onFilter?(.format($0.label))
                     }
                 },
                 SectionCard(title: "Livros por loja — clique filtra",
                             icon: "storefront") {
                     CatBars(points: stats.itemsPerStore,
-                            height: max(60, catRowH * CGFloat(stats.itemsPerStore.count))) {
+                            height: max(60, catRowH * CGFloat(stats.itemsPerStore.count)),
+                            display: storeDisplayName) {
                         onFilter?(.store($0.label))
                     }
                 })
@@ -497,7 +515,8 @@ struct HealthCard: View {
                     Divider()
                     Text("Última busca de dados — "
                          + Date(timeIntervalSince1970: last.updated)
-                            .formatted(date: .abbreviated, time: .shortened))
+                            .formatted(Date.FormatStyle(date: .numeric, time: .shortened)
+                                .locale(Locale(identifier: "pt_BR"))))
                         .font(uiStyle(.caption, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Text(last.summary)

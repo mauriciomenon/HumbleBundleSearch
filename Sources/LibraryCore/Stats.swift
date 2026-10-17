@@ -103,12 +103,14 @@ extension LibraryDatabase {
             // gasto por ano POR moeda — somar BRL+USD como se fosse USD
             // inflava o gráfico. Sufixo vai SEMPRE que a moeda é conhecida:
             // um ano só-BRL exibia "2020" e tooltip/anotação assumiam USD.
+            // Preco desconhecido (total_cents NULL) nao e zero: nao entra.
             s.spendPerYear = try StatPoint.fetchAll(d, sql: """
                 SELECT substr(purchased_at,1,4) ||
                     CASE WHEN currency IS NOT NULL
                          THEN ' ' || currency ELSE '' END AS label,
                     COALESCE(SUM(total_cents),0)/100.0 AS value
                 FROM purchases WHERE purchased_at IS NOT NULL
+                  AND total_cents IS NOT NULL
                 GROUP BY substr(purchased_at,1,4), currency
                 ORDER BY label
                 """)
@@ -151,20 +153,33 @@ extension LibraryDatabase {
                   AND substr(e.pub_date,1,4) GLOB '[0-9][0-9][0-9][0-9]'
                 GROUP BY label ORDER BY label
                 """)
-            s.filesPerFormat = try StatPoint.fetchAll(d, sql: """
-                SELECT format AS label, COUNT(*) AS value FROM downloads
-                GROUP BY format ORDER BY value DESC
+            // extras (cupom, jogo, previa, revista) nao contam como livro
+            let lib = "NOT \(LibraryDatabase.extrasSQL(item: "i"))"
+            // "pdf 2" junta com "pdf" via baseFormat; extras ficam de fora
+            // conta LIVROS por formato (o clique lista livros): um livro com
+            // "pdf" e "pdf 2" conta 1 no PDF, nao 2
+            let pairs = try Row.fetchAll(d, sql: """
+                SELECT DISTINCT d.item_id AS item, d.format AS format
+                FROM downloads d JOIN items i ON i.id = d.item_id
+                WHERE \(lib)
                 """)
+            var fmtItems: [String: Set<Int64>] = [:]
+            for r in pairs {
+                let f: String = r["format"]
+                fmtItems[LibraryDatabase.baseFormat(f).lowercased(), default: []].insert(r["item"])
+            }
+            s.filesPerFormat = fmtItems
+                .map { StatPoint(label: $0.key, value: Double($0.value.count)) }
+                .sorted { $0.value == $1.value ? $0.label < $1.label : $0.value > $1.value }
             s.itemsPerStore = try StatPoint.fetchAll(d, sql: """
                 SELECT s.name AS label, COUNT(i.id) AS value
                 FROM items i
                 JOIN purchases p ON p.id = i.purchase_id
                 JOIN stores s ON s.id = p.store_id
+                WHERE \(lib)
                 GROUP BY s.name ORDER BY value DESC, label
                 """)
             s.totalPurchases = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM purchases") ?? 0
-            // extras (cupom, jogo, previa, revista) nao contam como livro
-            let lib = "NOT \(LibraryDatabase.extrasSQL(item: "i"))"
             s.totalItems = try Int.fetchOne(d, sql: "SELECT COUNT(*) FROM items i WHERE \(lib)") ?? 0
             s.totalExtras = try Int.fetchOne(d, sql: """
                 SELECT COUNT(*) FROM items i WHERE \(LibraryDatabase.extrasSQL(item: "i"))

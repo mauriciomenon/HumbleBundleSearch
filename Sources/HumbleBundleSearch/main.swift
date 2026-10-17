@@ -109,7 +109,7 @@ private func runEnrichJob(_ db: LibraryDatabase) async throws -> Bool {
         summary = "\(r.matched)/\(r.checked) com metadados"
             + (r.failed > 0 ? ", \(r.failed) falhas" : "")
             + (r.netErrors > 0 ? ", \(r.netErrors) erros de rede" : "")
-            + " · \(covers) capas · \(descs) sinopses · OL: \(ol)"
+            + " · \(covers) capas · \(descs) sinopses · \(ol) do Open Library"
             + " · restam \(pend) pendentes"
     } else {
         summary = "DESFEITO em parte pela proteção: a busca de dados piorou "

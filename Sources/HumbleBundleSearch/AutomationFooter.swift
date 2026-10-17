@@ -22,12 +22,14 @@ struct SidebarStatusLine: View {
                         model.selection = .all
                         model.pendingOnly = true
                     } label: {
-                        Text("\(model.pendingCount) livros com dados incompletos")
+                        Text(model.pendingCount == 1
+                             ? "1 livro com dados a buscar"
+                             : "\(model.pendingCount) livros com dados a buscar")
                             .font(uiStyle(.caption))
                             .foregroundStyle(Palette.accent)
                     }
                     .buttonStyle(.plain)
-                    .help("Livros sem sinopse, autor, editora ou capa — clique para listar só eles")
+                    .help("Livros que ainda não passaram pela busca de dados (sinopse, autor, editora, capa) — clique para listar só eles")
                     if !model.lastSync.isEmpty { Text("·").font(uiStyle(.caption)).foregroundStyle(.secondary) }
                 }
                 if !model.lastSync.isEmpty {

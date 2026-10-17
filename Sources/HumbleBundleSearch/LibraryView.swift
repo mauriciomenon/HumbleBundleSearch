@@ -746,6 +746,71 @@ struct LibraryView: View {
     /// Icone no accent, texto na cor do sistema: texto no accent ficava
     /// ilegivel sobre o realce azul da linha selecionada.
     /// "humble" → "HUMBLE BUNDLE", "fanatical" → "FANATICAL", outras: o nome.
+    /// Abas BUNDLES | COMPRAS + ordenar, com a regua no accent do tema.
+    /// Fica numa linha da lista (nao no header da Section): no header o
+    /// macOS mostra a setinha de recolher no hover, o header encolhe e o
+    /// botao de ordenar pulava de lugar. .collapsible(false) resolveria,
+    /// mas causava reentrada na NSTableView da sidebar (smoke travou, 14/10).
+    private var purchaseTabsRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Rectangle()
+                .fill(Palette.accent.opacity(0.35))
+                .frame(height: 2)
+                .frame(maxWidth: .infinity)
+            HStack {
+                // abas: BUNDLES (padrao, como antes) | COMPRAS
+                Button { purchaseTab = "bundles" } label: {
+                    Label("Bundles", systemImage: "shippingbox.fill")
+                        .font(rounded(.caption, weight: .bold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(purchaseTab == "orders" ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                }
+                .buttonStyle(.plain)
+                .help("Bundles: coleções de livros (uma compra da Fanatical pode ter vários)")
+                // espaco de reserva entre as duas abas
+                Spacer().frame(width: 18)
+                Button { purchaseTab = "orders" } label: {
+                    Label("Compras", systemImage: "cart.fill")
+                        .font(rounded(.caption, weight: .bold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(purchaseTab == "orders" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                }
+                .buttonStyle(.plain)
+                .help("Compras: cada pedido na loja, com todos os bundles que vieram nele")
+                Spacer(minLength: 8)
+                // ordenar vale para as duas abas: canto direito (pedido do
+                // usuario); parado porque esta linha nao e header
+                Menu {
+                    Picker("Agrupar e ordenar", selection: $model.purchaseSort) {
+                        Text("Por loja").tag(LibraryDatabase.PurchaseSort.store)
+                        Text("Todos por data").tag(LibraryDatabase.PurchaseSort.recent)
+                        Text("Todos por nome").tag(LibraryDatabase.PurchaseSort.title)
+                    }
+                    .pickerStyle(.inline)
+                    Picker("Ordem", selection: $model.purchaseReversed) {
+                        Text(model.purchaseSort == .title ? "A → Z" : "Mais recente primeiro").tag(false)
+                        Text(model.purchaseSort == .title ? "Z → A" : "Mais antigo primeiro").tag(true)
+                    }
+                    .pickerStyle(.inline)
+                    if model.purchaseSort == .store {
+                        Picker("Lojas", selection: $model.purchaseStoresReversed) {
+                            Text("Lojas A → Z").tag(false)
+                            Text("Lojas Z → A").tag(true)
+                        }
+                        .pickerStyle(.inline)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .fixedSize()
+                .help("Agrupar e ordenar os bundles e as compras")
+            }
+        }
+        .padding(.top, 8)
+    }
+
     private func storeLabel(_ store: String?) -> String {
         guard let store, !store.isEmpty else { return "SEM LOJA" }
         return storeDisplayName(store).uppercased()
@@ -814,6 +879,11 @@ struct LibraryView: View {
                     .textCase(.uppercase)
             }
             Section {
+                // abas + ordenar numa LINHA da lista, nao no header: no header
+                // o macOS poe o "Ocultar" no hover, o header encolhe e o botao
+                // de ordenar pulava para a esquerda (reclamado varias vezes).
+                // Linha sem .tag nao e selecionavel.
+                purchaseTabsRow
                 // cada linha com identidade PROPRIA: o rotulo da loja e o 1o
                 // bundle saiam do mesmo item do ForEach (mesmo id) e a lista
                 // os tratava como uma linha so — a 1a compra de cada loja
@@ -840,72 +910,7 @@ struct LibraryView: View {
                             }
                     }
                 }
-            } header: {
-                // separador marcante + ordenação — o bloco de navegação
-                // (Biblioteca) fica separado das compras reais por uma
-                // régua no accent do tema
-                VStack(alignment: .leading, spacing: 6) {
-                    Rectangle()
-                        .fill(Palette.accent.opacity(0.35))
-                        .frame(height: 2)
-                        .frame(maxWidth: .infinity)
-                    HStack {
-                        // abas: BUNDLES (padrao, como antes) | COMPRAS
-                        Button { purchaseTab = "bundles" } label: {
-                            Label("Bundles", systemImage: "shippingbox.fill")
-                                .font(rounded(.caption, weight: .bold))
-                                .textCase(.uppercase)
-                                .foregroundStyle(purchaseTab == "orders" ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Bundles: coleções de livros (uma compra da Fanatical pode ter vários)")
-                        // espaco de reserva entre as duas abas
-                        Spacer().frame(width: 18)
-                        Button { purchaseTab = "orders" } label: {
-                            Label("Compras", systemImage: "cart.fill")
-                                .font(rounded(.caption, weight: .bold))
-                                .textCase(.uppercase)
-                                .foregroundStyle(purchaseTab == "orders" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Compras: cada pedido na loja, com todos os bundles que vieram nele")
-                        Spacer(minLength: 8)
-                        // ordenar vale para as duas abas: canto direito, com
-                        // reserva fixa para o "Ocultar" do hover — nao muda
-                        // de lugar quando ele aparece
-                        Menu {
-                            Picker("Agrupar e ordenar", selection: $model.purchaseSort) {
-                                Text("Por loja").tag(LibraryDatabase.PurchaseSort.store)
-                                Text("Todos por data").tag(LibraryDatabase.PurchaseSort.recent)
-                                Text("Todos por nome").tag(LibraryDatabase.PurchaseSort.title)
-                            }
-                            .pickerStyle(.inline)
-                            Picker("Ordem", selection: $model.purchaseReversed) {
-                                Text(model.purchaseSort == .title ? "A → Z" : "Mais recente primeiro").tag(false)
-                                Text(model.purchaseSort == .title ? "Z → A" : "Mais antigo primeiro").tag(true)
-                            }
-                            .pickerStyle(.inline)
-                            if model.purchaseSort == .store {
-                                Picker("Lojas", selection: $model.purchaseStoresReversed) {
-                                    Text("Lojas A → Z").tag(false)
-                                    Text("Lojas Z → A").tag(true)
-                                }
-                                .pickerStyle(.inline)
-                            }
-                        } label: {
-                            Image(systemName: "arrow.up.arrow.down.circle")
-                                .foregroundStyle(.secondary)
-                        }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("Agrupar e ordenar os bundles e as compras")
-                    }
-                }
-                .padding(.top, 8)
             }
-            // .collapsible(false) tiraria o Ocultar/Mostrar do hover, mas
-            // causava reentrada na NSTableView da sidebar (smoke travou, 14/10):
-            // o botao de ordenar fica a esquerda, onde o Ocultar nao empurra
         }
         // max proporcional (infinito e ignorado pelo modifier — o
         // NSSplitView cai num teto interno e a largura congela)
@@ -1176,7 +1181,10 @@ struct LibraryView: View {
                     .buttonStyle(.borderedProminent)
             }
         } else {
-            ContentUnavailableView("Selecione um livro", systemImage: "book.closed")
+            // Extras: cupom/jogo/previa — "item", nao "livro"
+            ContentUnavailableView(
+                model.selection == .extras ? "Selecione um item" : "Selecione um livro",
+                systemImage: "book.closed")
         }
     }
 }
@@ -1620,6 +1628,8 @@ struct ItemDetailContent: View {
     /// False até o primeiro fetch terminar — senão "Metadados pendentes"
     /// pisca no hero durante o carregamento de um livro completo.
     var loaded = true
+    /// Secao Extras: sem metadados/estrelas/Ver obra; titulo "Dados do item".
+    var isExtra = false
     /// Valor atual de cada campo + de onde veio + o que as outras fontes disseram.
     var provenance: [FieldProvenance] = []
 
@@ -1648,7 +1658,7 @@ struct ItemDetailContent: View {
                                 .map { String($0) } ?? [], id: \.self) { f in
                                 FormatChip(format: f, action: onOpenFormat.map { open in { open(f) } })
                             }
-                            if let wid = edition?.workId, let onShowWork {
+                            if !isExtra, let wid = edition?.workId, let onShowWork {
                                 Button {
                                     onShowWork(wid)
                                 } label: {
@@ -1663,7 +1673,8 @@ struct ItemDetailContent: View {
                         // vai pro log geral, não pro card. descPending
                         // cobre edições completas sem sinopse (a fila de
                         // pendência já as contava, o status não mostrava)
-                        if loaded && (edition == nil || edition?.isSkeleton == true
+                        // Extras: cupom/jogo nao entram na fila de metadados
+                        if !isExtra && loaded && (edition == nil || edition?.isSkeleton == true
                             || edition?.descPending == true) {
                             HStack(spacing: 6) {
                                 Label("Metadados pendentes",
@@ -1684,14 +1695,17 @@ struct ItemDetailContent: View {
                         // estrelas no pe da secao, rente a borda de baixo da
                         // capa, comecando na mesma coluna do chip PDF de cima
                         Spacer(minLength: 0)
-                        StarRating(rating: row.rating, size: 16, onRate: onRate)
+                        if !isExtra {
+                            StarRating(rating: row.rating, size: 16, onRate: onRate)
+                        }
                     }
                     .frame(minHeight: 140 * 1.35, alignment: .top)
                 }
 
                 // metadados em grade — "Editar metadados" (com trocar capa
                 // dentro) mora no menu "…" do cabeçalho do card
-                SectionCard(title: "Dados do Livro", icon: "info.circle") {
+                SectionCard(title: isExtra ? "Dados do item" : "Dados do Livro",
+                            icon: "info.circle") {
                     // menu sempre visível (fonte/config vivem aqui) — só
                     // "Editar metadados" depende de haver edição
                     Menu {
@@ -1980,7 +1994,9 @@ struct ItemDetailView: View {
                                   model.showBooks(items: [row.id]) // progresso e resultado ficam la
                               },
                               onShowBooks: { model.showBooks(items: [row.id]) },
-                              loaded: loaded, provenance: provenance)
+                              loaded: loaded,
+                              isExtra: model.selection == .extras,
+                              provenance: provenance)
                 .padding()
         }
         .sheet(isPresented: $editEdition) {
