@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import GRDB
 
 /// Salvaguardas do banco do usuario: copias diarias e o guarda que
@@ -43,7 +44,10 @@ extension LibraryDatabase {
         }
     }
 
-    public func restore(from url: URL) throws {
+    /// `coversFrom`: fontes de capas quando a copia e diaria leve (sem
+    /// cover_blobs) — tipicamente o "antes-de-restaurar" acabado de criar,
+    /// depois a completa-* mais recente da pasta.
+    public func restore(from url: URL, coversFrom: [URL] = []) throws {
         // so leitura: arquivo que sumiu (a rotacao apagou depois de a tela
         // listar) falha aqui — leitura-escrita CRIAVA um banco vazio e o
         // copiava por cima da biblioteca
@@ -60,6 +64,18 @@ extension LibraryDatabase {
         // restaurar e raro, os segundos a mais valem
         let check = try src.read { try String.fetchOne($0, sql: "PRAGMA integrity_check") }
         guard check == "ok" else { throw RestoreError.emptyCopy(url.lastPathComponent + " (cópia corrompida)") }
+        // copia de esquema antigo pode nao ter app_prefs/cover_blobs
+        let coversOmitted = try src.read { d -> Bool in
+            let raw = try d.tableExists("app_prefs")
+                ? String.fetchOne(d, sql: "SELECT value FROM app_prefs WHERE key=?",
+                                  arguments: [BackupPrefs.coversOmittedKey])
+                : nil
+            if let raw, (try? JSONDecoder().decode(Bool.self, from: Data(raw.utf8))) == true { return true }
+            if let raw, raw == "true" || raw == "\"true\"" { return true }
+            let n = try d.tableExists("cover_blobs")
+                ? Int.fetchOne(d, sql: "SELECT count(*) FROM cover_blobs") ?? 0 : 0
+            return n == 0
+        }
         // triggers temp de proveniencia gravam em main.field_sources: numa
         // copia de esquema antigo essa tabela nao existe e a migracao
         // falhava DEPOIS de a biblioteca ja ter sido sobrescrita
@@ -73,7 +89,56 @@ extension LibraryDatabase {
         // refinamento passa a sobrescreve-la
         defer { try? db.write { try Self.installProvenanceTriggers($0) } }
         try src.backup(to: db)
+        // capas e a marca so DEPOIS da migracao: numa copia de esquema antigo
+        // (sem cover_blobs/app_prefs) falhavam com a biblioteca ja sobrescrita
         try Schema.migrator.migrate(db)
+        if coversOmitted {
+            var sources = coversFrom
+            let dir = url.deletingLastPathComponent()
+            let completas = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+                .filter { $0.hasPrefix("completa-") && $0.hasSuffix(".sqlite") }.sorted()
+            if let last = completas.last {
+                sources.append(dir.appendingPathComponent(last))
+            }
+            var gotCovers = false
+            for srcURL in sources where FileManager.default.fileExists(atPath: srcURL.path) {
+                do {
+                    // ATTACH/DETACH FORA de transacao: dentro de db.write o
+                    // DETACH falhava ("cov is locked"), o try? escondia, "cov"
+                    // ficava anexado e a fonte seguinte (e a proxima
+                    // restauracao da sessao) voltava sem capas
+                    let ok = try db.writeWithoutTransaction { d -> Bool in
+                        try d.execute(sql: "ATTACH DATABASE ? AS cov", arguments: [srcURL.path])
+                        defer {
+                            do { try d.execute(sql: "DETACH DATABASE cov") } catch {
+                                Log.write("backup", "DETACH de capas falhou: \(error)")
+                            }
+                        }
+                        guard try Bool.fetchOne(d, sql: """
+                            SELECT EXISTS(SELECT 1 FROM cov.sqlite_master
+                                          WHERE type='table' AND name='cover_blobs')
+                            """) == true else { return false }
+                        let n = try Int.fetchOne(d, sql: "SELECT count(*) FROM cov.cover_blobs") ?? 0
+                        guard n > 0 else { return false }
+                        try d.execute(sql: """
+                            INSERT OR IGNORE INTO main.cover_blobs(key, url, data, stored_at)
+                            SELECT key, url, data, stored_at FROM cov.cover_blobs
+                            """)
+                        return true
+                    }
+                    if ok { gotCovers = true; break }
+                } catch {
+                    Log.write("backup", "capas de \(srcURL.lastPathComponent) nao reunidas: \(error)")
+                }
+            }
+            if !gotCovers {
+                Log.write("backup", "restauracao sem capas (nenhuma fonte tinha); voltam por Completar dados")
+            }
+        }
+        try db.write { d in
+            try d.execute(sql: "DELETE FROM app_prefs WHERE key=?",
+                          arguments: [BackupPrefs.coversOmittedKey])
+        }
     }
 
     /// O que piorou desde o snapshot. Enriquecer so deve ACRESCENTAR:
@@ -527,39 +592,142 @@ extension LibraryDatabase {
         return (undone, kept)
     }
 
-    /// Copia diaria em `dir` (library-AAAA-MM-DD.sqlite), uma por dia,
-    /// guardando as `keep` mais recentes. Re-chamar no mesmo dia nao faz
-    /// nada. Retorna a copia criada (nil se a do dia ja existia).
+    /// Copia do dia em `dir`: completa (com capas) a cada fullEveryDays, senao
+    /// diaria leve (sem cover_blobs) so se o catalogo mudou. Politica via
+    /// BackupPrefs. Re-chamar no mesmo dia nao faz nada.
     @discardableResult
-    public func dailyBackup(dir: URL, keep: Int = 7, now: Date = Date()) throws -> URL? {
+    public func dailyBackup(dir: URL, now: Date = Date()) throws -> URL? {
         let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let day = now.formatted(.iso8601.year().month().day())
-        let url = dir.appendingPathComponent("library-\(day).sqlite")
-        guard !fm.fileExists(atPath: url.path) else { return nil }
-        // grava num nome so seu e move pronto: app e agente fazendo a copia do
-        // dia juntos apagavam o arquivo pela metade um do outro
+        let fullURL = dir.appendingPathComponent("completa-\(day).sqlite")
+        let lightURL = dir.appendingPathComponent("library-\(day).sqlite")
+        guard !fm.fileExists(atPath: fullURL.path), !fm.fileExists(atPath: lightURL.path) else {
+            return nil
+        }
+        // dia ja conferido sem mudanca: nao refaz o snapshot inteiro (600 MB)
+        // a cada abertura do app / lote do agente
+        let checked = dir.appendingPathComponent(".conferida")
         let tmp = dir.appendingPathComponent(".tmp-\(UUID().uuidString).sqlite")
+        if Self.needsFullBackup(in: dir, day: day) {
+            // biblioteca sem capas (restauracao que falhou no meio, etc.):
+            // essa completa nao pode empurrar para fora as completas boas
+            let covers = try db.read { d in
+                try d.tableExists("cover_blobs")
+                    ? Int.fetchOne(d, sql: "SELECT count(*) FROM cover_blobs") ?? 0 : 0
+            }
+            try snapshot(to: tmp)
+            do { try fm.moveItem(at: tmp, to: fullURL) } catch {
+                try? fm.removeItem(at: tmp)
+                if fm.fileExists(atPath: fullURL.path) { return nil }
+                throw error
+            }
+            if covers == 0 {
+                Log.write("backup", "completa sem capas: \(fullURL.lastPathComponent); completas antigas mantidas")
+            }
+            Self.rotateBackups(in: dir, protect: fullURL.lastPathComponent, keepAllFull: covers == 0)
+            Log.write("backup", "copia completa: \(fullURL.lastPathComponent)")
+            return fullURL
+        }
+        // diaria leve: snapshot, tira capas, VACUUM; so grava se o hash mudou
+        if (try? String(contentsOf: checked, encoding: .utf8)) == day { return nil }
         try snapshot(to: tmp)
-        do { try fm.moveItem(at: tmp, to: url) } catch {
+        do {
+            let q = try DatabaseQueue(path: tmp.path)
+            try q.write { d in
+                if try d.tableExists("cover_blobs") {
+                    try d.execute(sql: "DELETE FROM cover_blobs")
+                }
+                // updated_at fixo: senao o hash muda todo dia e a diaria
+                // "sem mudanca" nunca bate com a anterior
+                let json = String(decoding: try JSONEncoder().encode(true), as: UTF8.self)
+                try d.execute(sql: """
+                    INSERT INTO app_prefs(key, value, updated_at) VALUES(?,?,?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                    """, arguments: [BackupPrefs.coversOmittedKey, json, "1970-01-01"])
+            }
+            try q.writeWithoutTransaction { try $0.execute(sql: "VACUUM") }
+            try q.close()
+        } catch {
             try? fm.removeItem(at: tmp)
-            // o outro processo terminou primeiro: a copia do dia existe
-            if fm.fileExists(atPath: url.path) { return nil }
             throw error
         }
-        Self.rotateBackups(in: dir, keepDaily: keep)
-        Log.write("backup", "copia diaria: \(url.lastPathComponent)")
-        return url
+        let newHash = try Self.sha256(of: tmp)
+        if let prev = Self.latestLightDaily(in: dir),
+           let prevHash = try? Self.sha256(of: prev), prevHash == newHash {
+            try? fm.removeItem(at: tmp)
+            try? day.write(to: checked, atomically: true, encoding: .utf8)
+            Log.write("backup", "sem mudanças desde \(prev.lastPathComponent)")
+            return nil
+        }
+        do { try fm.moveItem(at: tmp, to: lightURL) } catch {
+            try? fm.removeItem(at: tmp)
+            if fm.fileExists(atPath: lightURL.path) { return nil }
+            throw error
+        }
+        Self.rotateBackups(in: dir, protect: lightURL.lastPathComponent)
+        Log.write("backup", "copia diaria (sem capas): \(lightURL.lastPathComponent)")
+        return lightURL
     }
 
-    /// As `keepDaily` mais recentes + a mais antiga de cada um dos ultimos 6
-    /// meses: so por quantidade, dano que o guarda nao ve (ou que levou uma
-    /// semana para ser notado) entrava nas 7 e a ultima copia boa sumia.
-    /// Copias "pre-enrich-NAO-CONFERIDO" ficam as 3 mais recentes.
-    static func rotateBackups(in dir: URL, keepDaily: Int) {
+    /// Sem completa, ou a mais recente (pelo nome) tem >= fullEveryDays dias.
+    static func needsFullBackup(in dir: URL, day: String) -> Bool {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasPrefix("completa-") && $0.hasSuffix(".sqlite") }.sorted()
+        guard let latest = names.last else { return true }
+        let latestDay = String(latest.dropFirst("completa-".count).prefix(10))
+        let fmt = DateFormatter()
+        fmt.calendar = Calendar(identifier: .gregorian)
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(secondsFromGMT: 0)
+        fmt.dateFormat = "yyyy-MM-dd"
+        guard let a = fmt.date(from: latestDay), let b = fmt.date(from: day) else { return true }
+        let days = Calendar(identifier: .gregorian).dateComponents([.day], from: a, to: b).day ?? 0
+        // completa "no futuro" (relogio adiantado, arquivo copiado): sem o
+        // days < 0 nenhuma completa nova saia ate aquela data
+        return days < 0 || days >= BackupPrefs.fullEveryDays
+    }
+
+    static func latestLightDaily(in dir: URL) -> URL? {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasPrefix("library-") && $0.hasSuffix(".sqlite") }.sorted()
+        return names.last.map { dir.appendingPathComponent($0) }
+    }
+
+    static func sha256(of url: URL) throws -> Data {
+        let fh = try FileHandle(forReadingFrom: url)
+        defer { try? fh.close() }
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = fh.readData(ofLength: 1024 * 1024)
+            guard !chunk.isEmpty else { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+        return Data(hasher.finalize())
+    }
+
+    /// Diarias: keepDaily + 1ª de cada um dos ultimos 6 meses; completas:
+    /// keepFull (nunca a unica); seguranca: keepSafety de cada tipo.
+    /// `protect`: nome acabado de criar — nao apagar nesta rodada.
+    /// `keepAllFull`: a completa nova saiu sem capas — nao apaga completa.
+    static func rotateBackups(in dir: URL, protect: String? = nil, keepAllFull: Bool = false) {
         let fm = FileManager.default
+        // .tmp de copia interrompida (kill -9 no meio): ate 600 MB escondidos
+        // que nada limpava; so os com mais de 1 h (outro processo pode estar
+        // gravando o seu agora)
+        for n in ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []) where n.hasPrefix(".tmp-") {
+            let u = dir.appendingPathComponent(n)
+            if let m = (try? fm.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date,
+               m < Date().addingTimeInterval(-3600) {
+                try? fm.removeItem(at: u)
+            }
+        }
+        let keepDaily = BackupPrefs.keepDaily
+        let keepFull = BackupPrefs.keepFull
         // snapshot de rodada que morreu sem o defer (kill -9): antes de
         // sumir (2 dias) vira NAO-CONFERIDO — e a unica volta de uma rodada
-        // que nunca foi conferida (entra nas 3 mais recentes)
+        // que nunca foi conferida (entra nas keepSafety mais recentes)
         for n in ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []) where n.hasPrefix("pre-enrich-run-") {
             let src = dir.appendingPathComponent(n)
             guard let m = (try? fm.attributesOfItem(atPath: src.path))?[.modificationDate] as? Date,
@@ -578,9 +746,16 @@ extension LibraryDatabase {
         for month in byMonth.keys.sorted().suffix(6) {
             if let first = byMonth[month]?.min() { keep.insert(first) }
         }
+        if let protect, protect.hasPrefix("library-") { keep.insert(protect) }
         var drop = daily.filter { !keep.contains($0) }
-        drop += names.filter { $0.hasPrefix("pre-enrich-NAO-CONFERIDO-") }.sorted().dropLast(3)
-        drop += names.filter { $0.hasPrefix("pre-apply-") }.sorted().dropLast(3)
+
+        let full = names.filter { $0.hasPrefix("completa-") && $0.hasSuffix(".sqlite") }.sorted()
+        var keepF = Set(full.suffix(keepFull))
+        if full.count == 1, let only = full.first { keepF.insert(only) }
+        if keepAllFull { keepF.formUnion(full) }
+        if let protect, protect.hasPrefix("completa-") { keepF.insert(protect) }
+        drop += full.filter { !keepF.contains($0) }
+
         for old in drop {
             do { try fm.removeItem(at: dir.appendingPathComponent(old)) } catch {
                 Log.write("backup", "copia antiga nao removida \(old): \(error)")

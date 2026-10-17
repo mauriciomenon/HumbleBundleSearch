@@ -1,0 +1,27 @@
+import Foundation
+
+/// Quantas copias guardar e de quanto em quanto a completa (com capas).
+/// Em app_prefs via PrefStore: o app e o agente launchd leem o mesmo.
+public enum BackupPrefs {
+    public static let fullEveryDaysKey = "backup.fullEveryDays"
+    public static let keepFullKey = "backup.keepFull"
+    public static let keepDailyKey = "backup.keepDaily"
+    public static let keepSafetyKey = "backup.keepSafety"
+    /// Na copia diaria leve: marca que cover_blobs foi omitido (nao no banco principal).
+    public static let coversOmittedKey = "backup.coversOmitted"
+
+    /// Intervalo da copia completa (1…60); padrao 7.
+    public static var fullEveryDays: Int { clamped(fullEveryDaysKey, 7, 1...60) }
+    /// Completas guardadas (1…10); padrao 2.
+    public static var keepFull: Int { clamped(keepFullKey, 2, 1...10) }
+    /// Diarias leves guardadas (1…90); padrao 14.
+    public static var keepDaily: Int { clamped(keepDailyKey, 14, 1...90) }
+    /// De cada tipo de copia de seguranca (2…10); padrao 3. Minimo 2:
+    /// restaurar A e depois B precisa guardar o estado de antes de A.
+    public static var keepSafety: Int { clamped(keepSafetyKey, 3, 2...10) }
+
+    private static func clamped(_ key: String, _ def: Int, _ range: ClosedRange<Int>) -> Int {
+        let v = PrefStore.shared.get(key, as: Int.self) ?? def
+        return min(range.upperBound, max(range.lowerBound, v))
+    }
+}

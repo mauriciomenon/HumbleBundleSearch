@@ -250,8 +250,9 @@ struct ActiveFiltersBar: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
         }
-            // Obras nao usam esta ordem (workRows nao recebe sort)
-            if !isWorks {
+            // vale para Todos, Obras (workRows recebe o mesmo sortMode),
+            // bundle, compra e Extras
+            Group {
                 Menu {
                     Picker("Ordenar por", selection: $model.sortMode) {
                         Text("Título").tag(LibraryDatabase.ItemSort.title)

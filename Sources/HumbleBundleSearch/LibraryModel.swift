@@ -557,6 +557,7 @@ final class LibraryModel {
             return
         }
         defer { close(lockFd) }
+        var undoMade: URL?
         do {
             // uma por restauracao (nome unico): restaurar A e depois B nao
             // apaga o estado ORIGINAL de antes de A
@@ -565,7 +566,10 @@ final class LibraryModel {
             let undo = LibraryDatabase.backupDir(for: path)
                 .appendingPathComponent("antes-de-restaurar-\(stamp).sqlite")
             try await db.snapshot(to: undo)
-            try await db.restore(from: url)
+            undoMade = undo
+            // diaria leve nao tem capas: o estado atual (undo) e a completa
+            // mais recente da pasta repoem cover_blobs depois do restore
+            try await db.restore(from: url, coversFrom: [undo])
             Log.write("backup", "restaurado de \(url.lastPathComponent)")
             // opcoes tambem voltaram: recarrega o cache e o que o model guarda
             SharedDatabase.attach(db)
@@ -577,6 +581,20 @@ final class LibraryModel {
         } catch {
             alertTitle = "Falha ao restaurar"
             alertMessage = error.localizedDescription
+            // falha DEPOIS de sobrescrever (migracao, disco ocupado) deixava a
+            // biblioteca pela metade (copia leve sem capas): volta ao estado
+            // de antes, que esta inteiro em undo
+            if let undoMade {
+                do {
+                    try await db.restore(from: undoMade)
+                    alertMessage = (alertMessage ?? "") + " A biblioteca voltou ao estado de antes."
+                } catch {
+                    alertMessage = (alertMessage ?? "") + " Não deu para voltar sozinho: restaure \(undoMade.lastPathComponent) em Ajustes → Cópias."
+                }
+                SharedDatabase.attach(db)
+                await loadPrefs(db)
+                await load()
+            }
         }
     }
 

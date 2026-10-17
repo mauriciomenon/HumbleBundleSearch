@@ -35,6 +35,30 @@ struct HomeView: View {
     private var zoomBar: some View {
         HStack(spacing: 4) {
             Spacer()
+            // ordenar as capas: mesmo icone dos outros, bem discreto (sem
+            // borda, cinza claro) ao lado do − + ; mesma pref de Ajustes → Home
+            Menu {
+                Picker("Ordenar as capas por", selection: $model.homeSort) {
+                    Text("Título").tag(LibraryDatabase.ItemSort.title)
+                    Text("Autor").tag(LibraryDatabase.ItemSort.author)
+                    Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
+                    Text("Ano de publicação").tag(LibraryDatabase.ItemSort.pubYear)
+                    Text("Compra recente").tag(LibraryDatabase.ItemSort.recent)
+                    Text("Cópias").tag(LibraryDatabase.ItemSort.copies)
+                    Text("Avaliação").tag(LibraryDatabase.ItemSort.rating)
+                }
+                .pickerStyle(.inline)
+                Toggle("Ordem invertida", isOn: $model.homeReversed)
+            } label: {
+                Image(systemName: "arrow.up.arrow.down.circle")
+                    .imageScale(.small)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+            // a barra pinta tudo de Palette.accent; aqui cinza, discreto
+            .tint(.gray.opacity(0.6))
+            .fixedSize()
+            .padding(.trailing, 4)
+            .help("Ordenar as capas")
             Button { zoom = max(0.5, zoom - 0.1) } label: { Image(systemName: "minus") }
                 .help("Capas menores")
                 .disabled(zoom <= 0.5)

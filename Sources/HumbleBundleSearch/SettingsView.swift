@@ -306,11 +306,24 @@ private struct BackupSettings: View {
     @State private var list: [BackupFile] = []
     @State private var restore: BackupFile?
     @State private var delete: BackupFile?
+    @Pref(BackupPrefs.fullEveryDaysKey) private var fullEveryDays = 7
+    @Pref(BackupPrefs.keepFullKey) private var keepFull = 2
+    @Pref(BackupPrefs.keepDailyKey) private var keepDaily = 14
+    @Pref(BackupPrefs.keepSafetyKey) private var keepSafety = 3
 
     private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
     var body: some View {
         Form {
+            Section("Quantas cópias guardar") {
+                Stepper("Cópia completa (com capas) a cada \(fullEveryDays) dias",
+                        value: $fullEveryDays, in: 1...60)
+                Stepper("Guardar \(keepFull) cópias completas", value: $keepFull, in: 1...10)
+                Stepper("Guardar \(keepDaily) cópias diárias (sem capas)", value: $keepDaily, in: 1...90)
+                Stepper("Guardar \(keepSafety) cópias de segurança de cada tipo",
+                        value: $keepSafety, in: 2...10)
+                Hint("A diária guarda só o catálogo (livros, compras, notas) e só é feita se algo mudou; a completa inclui as capas. Restaurar uma diária mantém as capas atuais. Cópias a mais saem na próxima cópia diária.")
+            }
             Section {
                 if list.isEmpty { Hint("Nenhuma cópia ainda. A primeira é feita ao abrir o app.") }
                 ForEach(list) { b in
@@ -329,7 +342,7 @@ private struct BackupSettings: View {
             } header: {
                 Text("Cópias da biblioteca · \(list.count) · \(size(list.reduce(0) { $0 + $1.bytes }))")
             } footer: {
-                Hint("Uma por dia (as 7 mais recentes e a primeira de cada mês), e uma antes de cada atualização do banco, busca de dados ou restauração (as 3 mais recentes de cada tipo). Toda busca de dados é conferida no fim e desfeito se perder dado bom.")
+                Hint("Completa a cada \(fullEveryDays) dias (as \(keepFull) mais recentes); diária leve sem capas se o catálogo mudou (as \(keepDaily) mais recentes e a primeira de cada mês); cópias de segurança antes de atualizar o banco, busca de dados ou restauração (as \(keepSafety) mais recentes de cada tipo). Toda busca de dados é conferida no fim e desfeita se perder dado bom.")
             }
         }
         .formStyle(.grouped)

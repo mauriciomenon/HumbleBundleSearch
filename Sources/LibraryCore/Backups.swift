@@ -10,11 +10,14 @@ public struct BackupFile: Sendable, Hashable, Identifiable {
     public let bytes: Int64
 
     /// Tipo legivel pelo prefixo do nome.
+    /// "Diária" cobre leves e antigas inteiras; a pref coversOmitted so e lida na restauracao.
     static func kind(of name: String) -> String {
         switch true {
+        case name.hasPrefix("completa-"): "Completa (com capas)"
         case name.hasPrefix("library-"): "Diária"
         case name.hasPrefix("pre-migracao-"): "Antes de atualizar o banco"
         case name.hasPrefix("pre-apply-"): "Antes de aplicar correções"
+        case name.hasPrefix("pre-capas-"): "Antes de consertar capas"
         case name.hasPrefix("pre-enrich-NAO-CONFERIDO-"): "Enriquecimento não conferido"
         case name.hasPrefix("pre-enrich-run-"): "Enriquecimento em andamento"
         case name.hasPrefix("antes-de-restaurar"): "Antes de restaurar"
@@ -22,6 +25,12 @@ public struct BackupFile: Sendable, Hashable, Identifiable {
         default: "Outra"
         }
     }
+
+    /// Prefixos de copia de seguranca com rotacao por keepSafety.
+    static let safetyPrefixes = [
+        "pre-migracao-", "pre-apply-", "pre-capas-",
+        "antes-de-restaurar", "antes-instalacao-", "pre-enrich-NAO-CONFERIDO-",
+    ]
 }
 
 public enum Backups {
@@ -56,11 +65,12 @@ public enum Backups {
         Log.write("backup", "cópia apagada pelo usuário: \(url.lastPathComponent)")
     }
 
-    /// Tipos sem rotacao propria (cresciam pra sempre: 5 pre-migracao =
-    /// 600 MB): ficam as `keep` mais recentes de cada.
-    static func pruneUnrotated(in dir: URL, keep: Int = 3) {
+    /// Tipos de seguranca: ficam as `keep` mais recentes de cada
+    /// (keepSafety das prefs; inclui pre-capas que antes crescia pra sempre).
+    static func pruneUnrotated(in dir: URL, keep: Int? = nil) {
+        let keep = keep ?? BackupPrefs.keepSafety
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for prefix in ["pre-migracao-", "antes-de-restaurar", "antes-instalacao-"] {
+        for prefix in BackupFile.safetyPrefixes {
             let all = list(in: dir).filter { $0.url.lastPathComponent.hasPrefix(prefix) }
             guard names.contains(where: { $0.hasPrefix(prefix) }) else { continue }
             for old in all.dropFirst(keep) {
