@@ -174,6 +174,28 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Da revisão da 2.0 (baixo, aceito): ATTACH das fontes de capa em leitura-escrita (outro processo apagando a fonte no instante do ATTACH cria arquivo vazio); agente `--sync` faz cópia diária sem o lock da restauração (corrida antiga, só entre processos)
 - [ ] Da validação multi-modelo de 16/10 (rev6), em aberto (médio/baixo): Takeout (metadados + arquivos do mesmo livro) vira duas compras; dedup Google Play com Takeout sem ISBN e dois volumes de mesmo título; importar pasta reaproveita item quando o EPUB novo tem ISBN conflitante; ~~COMPRAS ignora os filtros da lista~~ (v2.0.0, Extras/pedido filtram); Fanatical confiável pelo prefixo do gamekey e não pelo host; `load()` do reparo de capas concorrente com o `load()` inicial; leitura da rede byte a byte (CPU em corpo grande) e sem prazo total
 
+## Futuro: pesquisa dentro dos arquivos (a analisar)
+
+Ideia: achar um termo DENTRO dos livros baixados (não só título/autor) e abrir
+na página. Proposta em camadas, cada uma útil sozinha:
+
+1. **Sumário** (barato, estruturado): EPUB `nav`/`toc.ncx` e PDF outline
+   (PDFKit). Capítulos com título e página; responde "qual livro tem um
+   capítulo sobre X" e já abre no lugar certo.
+2. **Texto por página** (o que de fato acha o termo): EPUB por capítulo do
+   spine, PDF por página (PDFKit `page.string`), indexado em FTS5 com
+   `(item, arquivo, página)` e trecho no resultado. Só arquivos locais, em
+   segundo plano, retomável, por md5 (arquivo igual não reindexa).
+3. **Índice remissivo do fim do livro**: só como bônus. O formato varia muito
+   entre editoras (colunas, "ver também", páginas impressas ≠ páginas do PDF)
+   e o texto por página já cobre o caso de uso.
+
+Decisões a tomar: índice num banco SEPARADO (`search.sqlite`, reconstruível,
+fora das cópias, para não estourar o limite de 3 GB — estimativa ~0,5 MB de
+texto por livro técnico, ~1 GB para 1000 livros); PDF escaneado sem texto
+fica de fora (OCR seria outro projeto); MOBI/AZW via foliate ou só EPUB/PDF
+na primeira versão. Medir antes: tempo e tamanho numa amostra de 50 livros.
+
 ## Releases
 
 - **v2.0.0** — cópias completa a cada X dias + diária leve só do catálogo
