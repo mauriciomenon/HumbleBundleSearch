@@ -31,8 +31,8 @@ enum AppTheme: String, CaseIterable, Identifiable {
     /// Accent de cada paleta, com tom próprio pra claro e escuro: o tom de
     /// fundo escuro ficava lavado e ilegível sobre branco. Claro usa a
     /// variante "light" oficial da paleta quando existe.
-    var accent: Color {
-        let (light, dark): (UInt32, UInt32) = switch self {
+    private var accentHex: (light: UInt32, dark: UInt32) {
+        switch self {
         case .padrao: (0xC2410C, 0xFF9F0A)      // laranja queimado / system
         case .dracula: (0x644AC9, 0xBD93F9)     // Alucard / purple
         case .gruvbox: (0xC26F10, 0xEDA43F)     // yellow gruvbox, um passo pro laranja
@@ -45,9 +45,29 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .monokai: (0x6F8C0F, 0xA6E22E)     // verde Monokai (funcoes)
         case .dark: (0x24292F, 0xC9D1D9)        // GitHub: cinza tinta / cinza claro
         }
+    }
+
+    var accent: Color {
+        let (light, dark) = accentHex
         return Color(nsColor: NSColor(name: nil) { ap in
             let isDark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return NSColor(Color(hex: isDark ? dark : light))
+        })
+    }
+
+    /// Texto sobre fundo cheio no accent: preto ou branco conforme a
+    /// luminancia relativa (WCAG) do accent no modo atual.
+    var onAccent: Color {
+        let (light, dark) = accentHex
+        return Color(nsColor: NSColor(name: nil) { ap in
+            let isDark = ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            func lin(_ shift: UInt32) -> Double {
+                let c = Double((hex >> shift) & 0xFF) / 255
+                return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            let l = 0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0)
+            return l > 0.179 ? .black : .white
         })
     }
 
@@ -86,6 +106,16 @@ extension Color {
     }
 }
 
+/// Tamanhos e contagens em pt-BR fixo, como as datas: num Mac em outra
+/// regiao a mesma linha misturava "16/10/2026" com "1.2 GB".
+func bytesText(_ n: Int64) -> String {
+    n.formatted(.byteCount(style: .file).locale(Locale(identifier: "pt_BR")))
+}
+
+func countText(_ n: Int) -> String {
+    n.formatted(.number.locale(Locale(identifier: "pt_BR")))
+}
+
 /// Design tokens + componentes visuais compartilhados.
 /// Nativo apenas — fonte rounded do sistema, gradientes e materials;
 /// um pacote de UI não acrescentaria nada que isso não cubra.
@@ -93,6 +123,7 @@ enum Palette {
     /// Lido a cada eval de view — a raiz observa @Pref("appTheme"),
     /// então trocar o tema re-renderiza a árvore inteira com a cor nova.
     static var accent: Color { AppTheme.current.accent }
+    static var onAccent: Color { AppTheme.current.onAccent }
 }
 
 extension EnvironmentValues {
@@ -213,7 +244,7 @@ struct FormatChip: View {
             .font(rounded(.caption2, weight: .bold))
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(Palette.accent.opacity(selected ? 1 : 0.16), in: .capsule)
-            .foregroundStyle(selected ? Color.white : Palette.accent)
+            .foregroundStyle(selected ? Palette.onAccent : Palette.accent)
     }
 
     var body: some View {
@@ -364,7 +395,9 @@ struct CoverBadge: View {
                 if !Task.isCancelled { CoverThumbs.markFailed(cover) }
                 return
             }
-            try? CoverStore.store(data, for: cover)
+            if let q = CoverStore.currentQueue {
+                Task.detached(priority: .utility) { try? CoverStore.store(data, for: cover, in: q) }
+            }
             image = ni
         }
     }

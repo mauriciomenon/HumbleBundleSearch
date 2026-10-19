@@ -82,7 +82,7 @@ struct ActiveFiltersBar: View {
             }
             Picker("Loja", selection: $model.storeFilter) {
                 Text("Todas").tag(String?.none)
-                ForEach(model.stores, id: \.self) { Text($0).tag(String?($0)) }
+                ForEach(model.stores, id: \.self) { Text(storeDisplayName($0)).tag(String?($0)) }
             }
             Picker("Avaliação", selection: $model.ratingFilter) {
                 Text("Todas").tag(Int?.none)
@@ -137,7 +137,7 @@ struct ActiveFiltersBar: View {
             c.append(("Publicação: \(v)", { model.pubYearFilter = nil }))
         }
         if let v = model.storeFilter {
-            c.append(("Loja: \(v)", { model.storeFilter = nil }))
+            c.append(("Loja: \(storeDisplayName(v))", { model.storeFilter = nil }))
         }
         if let v = model.ratingFilter {
             c.append((v == 0 ? "Sem avaliação" : "Avaliação: \(Self.ratingLabel(v))",

@@ -129,7 +129,7 @@ public enum HumbleSync {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                Log.write("sync", "pedido \(key) falhou: \(error)")
+                Log.write("sync", "pedido \(Redact.gamekey(key)) falhou: \(Redact.networkError(error))")
                 failed += 1
                 continue
             }

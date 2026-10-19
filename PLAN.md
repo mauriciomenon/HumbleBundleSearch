@@ -140,7 +140,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
   já baixados, por md5) antes de baixar. Sem cliente de torrent: download
   por `.torrent` fora de escopo
 
-- [x] **C19** — v1.5.0 (não liberada): Fanatical igual ao Humble, leitor com
+- [x] **C19** — v1.5.0 (publicada em 16/10): Fanatical igual ao Humble, leitor com
   busca/marcadores, ⌘F "procurar na página", ISBN dos arquivos
   (`edition_isbns`, v24), Kobo/Kindle/Apple Books/Google Play/Takeout, pasta de
   livros, licença GPL v2, Home com capas, estrelas (v25), colunas ocultáveis,
@@ -164,11 +164,14 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos (capa do Kobo pelo ImageId feita em 16/10, formato do CDN visto no calibre-web)
 - [x] Livro do Takeout + API aparecia duas vezes: junta por ISBN com título igual ou pela chave título+autor (16/10)
 - [x] ISBN do corpo do EPUB: descartado (16/10). Nos 4 EPUBs sem ISBN, o corpo só traz ISBN de OUTROS livros ("Other books you may enjoy" da Packt) ou nenhum; ler o corpo gravaria ISBN errado
-- [ ] Inventário visual de Estatísticas, Pesquisa, Ajustes, Extras, Baixar livros
+- [ ] Inventário visual: Estatísticas, Extras, Ajustes e Baixar livros revistos em c4e949f; falta Pesquisa
 - [ ] Da validação multi-modelo de 16/10 (rev6), em aberto (médio/baixo): Takeout (metadados + arquivos do mesmo livro) vira duas compras; dedup Google Play com Takeout sem ISBN e dois volumes de mesmo título; importar pasta reaproveita item quando o EPUB novo tem ISBN conflitante; COMPRAS ignora os filtros da lista; Fanatical confiável pelo prefixo do gamekey e não pelo host; `load()` do reparo de capas concorrente com o `load()` inicial; leitura da rede byte a byte (CPU em corpo grande) e sem prazo total
 
 ## Releases
 
+- **v2.0.0 (não liberada)** — cópias completa a cada X dias + diária leve
+  sem capas, configuráveis; limite de tamanho das cópias (padrão 3 GB) com
+  mínimo de completas e aviso; ordenar em Obras e na Home; inventário visual.
 - **v1.5.0** — Home com capas e estrelas; avaliações; Fanatical e Google
   Play (API e Takeout), Kobo/Kindle/Apple Books; Baixar livros embutido na
   janela; abas Bundles/Compras; capas tiradas do arquivo mais confiáveis

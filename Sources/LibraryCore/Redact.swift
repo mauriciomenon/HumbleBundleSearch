@@ -41,4 +41,10 @@ public enum Redact {
         guard let u = error as? URLError else { return error }
         return URLError(u.code)
     }
+
+    /// Gamekey da Humble abre /downloads?key=… sem login: no log so o
+    /// prefixo, que basta para achar o pedido na conta.
+    static func gamekey(_ k: String) -> String {
+        k.count > 4 ? String(k.prefix(4)) + "…" : "•••"
+    }
 }

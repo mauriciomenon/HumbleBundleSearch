@@ -409,7 +409,7 @@ private struct GroupOutput: View {
                     .font(uiStyle(.callout, weight: .bold))
                     .padding(.horizontal, 10).padding(.vertical, 3)
                     .background(Palette.accent, in: .capsule)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Palette.onAccent)
             case .success(nil):
                 Text("sem condição preenchida — não filtra")
                     .font(uiStyle(.caption)).foregroundStyle(.secondary)

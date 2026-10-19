@@ -31,9 +31,7 @@ struct FilesGrid: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    Text(dl.sizeBytes.map {
-                        ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
-                    } ?? "")
+                    Text(dl.sizeBytes.map(bytesText) ?? "")
                     .font(uiStyle(.caption)).foregroundStyle(.secondary)
                     .gridColumnAlignment(.trailing)
                 }
@@ -95,8 +93,11 @@ extension FilesGrid {
     /// vem filtrados por formato na importacao).
     static func openable(_ path: String) -> Bool {
         // sem zip: o Utilitario de Arquivo extrairia um .app sem aviso do
-        // Gatekeeper (download nao leva o atributo de quarentena)
-        FolderImport.formats.union(["azw", "prc", "djvu", "txt"])
+        // Gatekeeper (download nao leva o atributo de quarentena); midia
+        // entra, zip/rar/7z/cbr/bin nunca
+        FolderImport.formats.union(["azw", "prc", "djvu", "txt",
+                                    "mp3", "m4a", "m4b", "flac", "ogg", "wav",
+                                    "mp4", "m4v", "mkv", "jpg", "jpeg", "png"])
             .contains((path as NSString).pathExtension.lowercased())
     }
 }

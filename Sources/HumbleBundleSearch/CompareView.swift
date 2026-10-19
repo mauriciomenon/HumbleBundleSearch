@@ -137,7 +137,7 @@ struct StatusChip: View {
                     Capsule().strokeBorder(Palette.accent.opacity(0.6))
                 }
             }
-            .foregroundStyle(style == .filled ? .black
+            .foregroundStyle(style == .filled ? Palette.onAccent
                             : style == .outline ? Palette.accent : .secondary)
     }
 }
@@ -153,7 +153,7 @@ struct DownloadCheckRowView: View {
     /// compilador desistia de inferir o tipo).
     private static func chipText(_ state: String) -> AnyShapeStyle {
         switch state {
-        case "ok": AnyShapeStyle(Color.black)
+        case "ok": AnyShapeStyle(Palette.onAccent)
         case "sumiu": AnyShapeStyle(Palette.accent)
         default: AnyShapeStyle(.secondary)
         }
@@ -168,7 +168,7 @@ struct DownloadCheckRowView: View {
     }
 
     private static func bytes(_ n: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+        bytesText(n)
     }
 
     var body: some View {

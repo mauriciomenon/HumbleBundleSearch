@@ -163,6 +163,7 @@ struct WorkDetailView: View {
                                               Task { await model.openReader(itemId: c.id, format: f, title: c.remoteName) }
                                           },
                                           onDownloadFile: { f in
+                                              guard !model.refuseIfRestoring("Download") else { return }
                                               model.booksFolder.startOne(model.db, item: c.id, format: f)
                                               model.showBooks(works: [work.id])
                                           })

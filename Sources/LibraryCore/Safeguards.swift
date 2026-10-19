@@ -34,6 +34,102 @@ extension LibraryDatabase {
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
+    /// Copia so do catalogo (cover_blobs vazia + marca coversOmitted), como
+    /// um dump: tabelas, dados e SO DEPOIS indices/triggers/views — nenhum
+    /// trigger dispara durante a copia. Uma transacao: visao consistente da
+    /// origem (WAL). Falhou = destino apagado e erro (o chamador cai na
+    /// copia completa). Nao e bit a bit: so para guarda e diaria leve.
+    // ponytail: trigger persistente novo copiado como SQL; se um dia tiver
+    // efeito colateral fora da propria linha, rever esta ordem
+    nonisolated static func catalogCopy(ofPath srcPath: String, to url: URL) throws {
+        let fm = FileManager.default
+        func clean() { for side in ["", "-wal", "-shm", "-journal"] { try? fm.removeItem(atPath: url.path + side) } }
+        clean()
+        // ATTACH criaria um banco vazio no lugar da biblioteca que sumiu
+        guard fm.fileExists(atPath: srcPath) else { throw CocoaError(.fileNoSuchFile) }
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // 0600 desde o inicio: a copia tem o historico de compras inteiro
+        guard fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do {
+            var cfg = Configuration()
+            cfg.foreignKeysEnabled = false
+            cfg.busyMode = .timeout(5)
+            let dst = try DatabaseQueue(path: url.path, configuration: cfg)
+            defer { try? dst.close() }
+            try dst.writeWithoutTransaction { d in
+                try d.execute(sql: "ATTACH DATABASE ? AS src", arguments: [srcPath])
+                defer {
+                    do { try d.execute(sql: "DETACH DATABASE src") } catch {
+                        Log.write("backup", "DETACH da copia de catalogo falhou: \(error)")
+                    }
+                }
+                try d.inTransaction(.deferred) {
+                    func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+                    let tables = try Row.fetchAll(d, sql: """
+                        SELECT name, sql FROM src.sqlite_master
+                        WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid
+                        """).map { (name: $0["name"] as String, sql: $0["sql"] as String) }
+                    let virtuals = tables.filter { $0.sql.uppercased().hasPrefix("CREATE VIRTUAL TABLE") }.map(\.name)
+                    // sombras (books_fts_data…) o CREATE VIRTUAL TABLE recria
+                    let copied = tables.filter { t in !virtuals.contains { t.name.hasPrefix($0 + "_") } }
+                    guard copied.contains(where: { $0.name == "items" }) else {
+                        throw DatabaseError(message: "copia de catalogo: origem sem items")
+                    }
+                    for t in copied { try d.execute(sql: t.sql) }
+                    for t in copied where t.name != "cover_blobs" {
+                        let cols = try String.fetchAll(d, sql: "SELECT name FROM pragma_table_info(?, 'main')",
+                                                       arguments: [t.name]).map(q)
+                        // rowid tambem: books_fts (rowid = item) e tabelas sem PK inteira
+                        let rowid = !t.sql.uppercased().contains("WITHOUT ROWID")
+                        let list = ((rowid ? ["rowid"] : []) + cols).joined(separator: ", ")
+                        try d.execute(sql: "INSERT INTO main.\(q(t.name))(\(list)) SELECT \(list) FROM src.\(q(t.name))")
+                    }
+                    if try d.tableExists("sqlite_sequence", in: "main"), try d.tableExists("sqlite_sequence", in: "src") {
+                        try d.execute(sql: """
+                            DELETE FROM main.sqlite_sequence;
+                            INSERT INTO main.sqlite_sequence(name, seq) SELECT name, seq FROM src.sqlite_sequence;
+                            """)
+                    }
+                    for r in try Row.fetchAll(d, sql: """
+                        SELECT tbl_name, sql FROM src.sqlite_master
+                        WHERE type IN ('index','trigger','view') AND sql IS NOT NULL ORDER BY rowid
+                        """) {
+                        let on: String = r["tbl_name"]
+                        guard !virtuals.contains(where: { on.hasPrefix($0 + "_") }) else { continue }
+                        try d.execute(sql: r["sql"])
+                    }
+                    // updated_at fixo: a diaria leve compara hash com a anterior
+                    if try d.tableExists("app_prefs", in: "main") {
+                        let json = String(decoding: try JSONEncoder().encode(true), as: UTF8.self)
+                        try d.execute(sql: """
+                            INSERT INTO main.app_prefs(key, value, updated_at) VALUES(?,?,?)
+                            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                            """, arguments: [BackupPrefs.coversOmittedKey, json, "1970-01-01"])
+                    }
+                    for t in copied where t.name != "cover_blobs" && t.name != "app_prefs" {
+                        let a = try Int.fetchOne(d, sql: "SELECT count(*) FROM main.\(q(t.name))")
+                        let b = try Int.fetchOne(d, sql: "SELECT count(*) FROM src.\(q(t.name))")
+                        guard a == b else {
+                            throw DatabaseError(message: "copia de catalogo: \(t.name) \(a ?? 0) != \(b ?? 0)")
+                        }
+                    }
+                    return .commit
+                }
+            }
+            let check = try dst.read { try String.fetchOne($0, sql: "PRAGMA integrity_check") }
+            guard check == "ok" else { throw DatabaseError(message: "copia de catalogo: integrity_check \(check ?? "nil")") }
+            try dst.writeWithoutTransaction { try $0.execute(sql: "PRAGMA journal_mode = DELETE") }
+            try dst.close()
+            for side in ["-wal", "-shm"] { try? fm.removeItem(atPath: url.path + side) }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            clean()
+            throw error
+        }
+    }
+
     /// Volta o banco ao conteudo de `url` (copia por cima, mesma API).
     /// A copia pode ser de um esquema anterior (pre-migracao-*): migra de
     /// novo, senao triggers de proveniencia e consultas novas quebram.
@@ -47,7 +143,9 @@ extension LibraryDatabase {
     /// `coversFrom`: fontes de capas quando a copia e diaria leve (sem
     /// cover_blobs) — tipicamente o "antes-de-restaurar" acabado de criar,
     /// depois a completa-* mais recente da pasta.
-    public func restore(from url: URL, coversFrom: [URL] = []) throws {
+    /// keepCurrentPolicy=false: a volta automatica de uma restauracao que
+    /// falhou — o banco ja tem a politica da copia; a do usuario esta no undo.
+    public func restore(from url: URL, coversFrom: [URL] = [], keepCurrentPolicy: Bool = true) throws {
         // so leitura: arquivo que sumiu (a rotacao apagou depois de a tela
         // listar) falha aqui — leitura-escrita CRIAVA um banco vazio e o
         // copiava por cima da biblioteca
@@ -75,6 +173,13 @@ extension LibraryDatabase {
             let n = try d.tableExists("cover_blobs")
                 ? Int.fetchOne(d, sql: "SELECT count(*) FROM cover_blobs") ?? 0 : 0
             return n == 0
+        }
+        // politica de copias decide o que a rotacao apaga: fica a ATUAL, nao
+        // a da copia (as outras opcoes voltam com ela)
+        let policy = !keepCurrentPolicy ? nil : try db.read { d in
+            try Row.fetchAll(d, sql: """
+                SELECT key, value, updated_at FROM app_prefs WHERE key LIKE 'backup.%' AND key <> ?
+                """, arguments: [BackupPrefs.coversOmittedKey])
         }
         // triggers temp de proveniencia gravam em main.field_sources: numa
         // copia de esquema antigo essa tabela nao existe e a migracao
@@ -123,10 +228,13 @@ extension LibraryDatabase {
                         try d.execute(sql: """
                             INSERT OR IGNORE INTO main.cover_blobs(key, url, data, stored_at)
                             SELECT key, url, data, stored_at FROM cov.cover_blobs
+                            WHERE key NOT IN (SELECT key FROM main.cover_blobs)
                             """)
                         return true
                     }
-                    if ok { gotCovers = true; break }
+                    // todas as fontes: depois de restaurar uma completa, o
+                    // undo nao tem as capas mais novas que a completa da pasta tem
+                    if ok { gotCovers = true }
                 } catch {
                     Log.write("backup", "capas de \(srcURL.lastPathComponent) nao reunidas: \(error)")
                 }
@@ -138,6 +246,12 @@ extension LibraryDatabase {
         try db.write { d in
             try d.execute(sql: "DELETE FROM app_prefs WHERE key=?",
                           arguments: [BackupPrefs.coversOmittedKey])
+            guard let policy else { return }
+            try d.execute(sql: "DELETE FROM app_prefs WHERE key LIKE 'backup.%'")
+            for r in policy {
+                try d.execute(sql: "INSERT INTO app_prefs(key, value, updated_at) VALUES(?,?,?)",
+                              arguments: [r["key"] as String?, r["value"] as String?, r["updated_at"] as String?])
+            }
         }
     }
 
@@ -354,7 +468,16 @@ extension LibraryDatabase {
         // ao mesmo tempo sobrescreviam/apagavam o snapshot um do outro
         let snap = snapshotDir.appendingPathComponent(
             "\(Self.runSnapshotPrefix(pid: getpid()))\(UUID().uuidString).sqlite")
-        try snapshot(to: snap)
+        // a conferencia so le catalogo (items/editions/works/work_authors) e
+        // a volta usa o undo log: capas (~600 MB) ficam fora da copia
+        if let path {
+            do { try Self.catalogCopy(ofPath: path, to: snap) } catch {
+                Log.write("guard", "copia sem capas falhou (\(error)); copia completa")
+                try snapshot(to: snap)
+            }
+        } else {
+            try snapshot(to: snap)
+        }
         try startUndoLog()
         var keepSnapshot = false
         defer {
@@ -595,8 +718,20 @@ extension LibraryDatabase {
     /// Copia do dia em `dir`: completa (com capas) a cada fullEveryDays, senao
     /// diaria leve (sem cover_blobs) so se o catalogo mudou. Politica via
     /// BackupPrefs. Re-chamar no mesmo dia nao faz nada.
+    /// nonisolated + conexao so-leitura propria: a copia (segundos) nao
+    /// segura o ator nem a fila `db` — as leituras do load() seguem.
     @discardableResult
-    public func dailyBackup(dir: URL, now: Date = Date()) throws -> URL? {
+    public nonisolated func dailyBackup(dir: URL, now: Date = Date()) throws -> URL? {
+        // em WAL a leitura numa conexao propria nao espera nem trava a do app;
+        // se nao abrir, segue na principal (banco em memoria: sempre)
+        let own: DatabaseQueue? = path.flatMap { p in
+            var c = Configuration()
+            c.readonly = true
+            c.busyMode = .timeout(5)
+            return try? DatabaseQueue(path: p, configuration: c)
+        }
+        defer { try? own?.close() }
+        let src = own ?? db
         let fm = FileManager.default
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let day = now.formatted(.iso8601.year().month().day())
@@ -612,11 +747,11 @@ extension LibraryDatabase {
         if Self.needsFullBackup(in: dir, day: day) {
             // biblioteca sem capas (restauracao que falhou no meio, etc.):
             // essa completa nao pode empurrar para fora as completas boas
-            let covers = try db.read { d in
-                try d.tableExists("cover_blobs")
-                    ? Int.fetchOne(d, sql: "SELECT count(*) FROM cover_blobs") ?? 0 : 0
-            }
-            try snapshot(to: tmp)
+            // conta no ARQUIVO gravado, nao antes: uma restauracao (deste
+            // processo ou do agente) entre a contagem e a copia gerava uma
+            // "completa" sem capas que ainda apagava as completas boas
+            try Self.standaloneCopy(of: src, to: tmp)
+            let covers = Backups.hasCovers(tmp) ? 1 : 0
             do { try fm.moveItem(at: tmp, to: fullURL) } catch {
                 try? fm.removeItem(at: tmp)
                 if fm.fileExists(atPath: fullURL.path) { return nil }
@@ -625,32 +760,42 @@ extension LibraryDatabase {
             if covers == 0 {
                 Log.write("backup", "completa sem capas: \(fullURL.lastPathComponent); completas antigas mantidas")
             }
-            Self.rotateBackups(in: dir, protect: fullURL.lastPathComponent, keepAllFull: covers == 0)
+            noteLimitRemoved(Self.rotateBackups(in: dir, protect: fullURL.lastPathComponent,
+                                                keepAllFull: covers == 0))
             Log.write("backup", "copia completa: \(fullURL.lastPathComponent)")
             return fullURL
         }
-        // diaria leve: snapshot, tira capas, VACUUM; so grava se o hash mudou
+        // diaria leve: copia so do catalogo (sem ler as capas); so grava se
+        // o hash mudou. Sem arquivo ou se falhar: snapshot, tira capas, VACUUM
         if (try? String(contentsOf: checked, encoding: .utf8)) == day { return nil }
-        try snapshot(to: tmp)
-        do {
-            let q = try DatabaseQueue(path: tmp.path)
-            try q.write { d in
-                if try d.tableExists("cover_blobs") {
-                    try d.execute(sql: "DELETE FROM cover_blobs")
-                }
-                // updated_at fixo: senao o hash muda todo dia e a diaria
-                // "sem mudanca" nunca bate com a anterior
-                let json = String(decoding: try JSONEncoder().encode(true), as: UTF8.self)
-                try d.execute(sql: """
-                    INSERT INTO app_prefs(key, value, updated_at) VALUES(?,?,?)
-                    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
-                    """, arguments: [BackupPrefs.coversOmittedKey, json, "1970-01-01"])
+        var light = false
+        if let path {
+            do { try Self.catalogCopy(ofPath: path, to: tmp); light = true } catch {
+                Log.write("backup", "copia sem capas falhou (\(error)); copia inteira sem capas")
             }
-            try q.writeWithoutTransaction { try $0.execute(sql: "VACUUM") }
-            try q.close()
-        } catch {
-            try? fm.removeItem(at: tmp)
-            throw error
+        }
+        if !light {
+            try Self.standaloneCopy(of: src, to: tmp)
+            do {
+                let q = try DatabaseQueue(path: tmp.path)
+                try q.write { d in
+                    if try d.tableExists("cover_blobs") {
+                        try d.execute(sql: "DELETE FROM cover_blobs")
+                    }
+                    // updated_at fixo: senao o hash muda todo dia e a diaria
+                    // "sem mudanca" nunca bate com a anterior
+                    let json = String(decoding: try JSONEncoder().encode(true), as: UTF8.self)
+                    try d.execute(sql: """
+                        INSERT INTO app_prefs(key, value, updated_at) VALUES(?,?,?)
+                        ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                        """, arguments: [BackupPrefs.coversOmittedKey, json, "1970-01-01"])
+                }
+                try q.writeWithoutTransaction { try $0.execute(sql: "VACUUM") }
+                try q.close()
+            } catch {
+                try? fm.removeItem(at: tmp)
+                throw error
+            }
         }
         let newHash = try Self.sha256(of: tmp)
         if let prev = Self.latestLightDaily(in: dir),
@@ -665,9 +810,24 @@ extension LibraryDatabase {
             if fm.fileExists(atPath: lightURL.path) { return nil }
             throw error
         }
-        Self.rotateBackups(in: dir, protect: lightURL.lastPathComponent)
+        noteLimitRemoved(Self.rotateBackups(in: dir, protect: lightURL.lastPathComponent))
         Log.write("backup", "copia diaria (sem capas): \(lightURL.lastPathComponent)")
         return lightURL
+    }
+
+    /// O limite apagou copias: guarda o resumo no banco (o agente nao tem
+    /// tela e sai sem esperar o PrefStore) para o app avisar na abertura.
+    /// Mesmo formato de setPref, direto na fila (dailyBackup e nonisolated).
+    private nonisolated func noteLimitRemoved(_ r: Backups.LimitResult) {
+        guard !r.removed.isEmpty else { return }
+        let freed = ByteCountFormatter.string(fromByteCount: r.totalBefore - r.totalAfter, countStyle: .file)
+        guard let json = try? JSONEncoder().encode("\(r.removed.count) cópia(s) antiga(s), \(freed)") else { return }
+        try? db.write { d in
+            try d.execute(sql: """
+                INSERT INTO app_prefs(key, value, updated_at) VALUES(?,?,datetime('now'))
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """, arguments: [BackupPrefs.lastLimitRemovedKey, String(decoding: json, as: UTF8.self)])
+        }
     }
 
     /// Sem completa, ou a mais recente (pelo nome) tem >= fullEveryDays dias.
@@ -711,7 +871,8 @@ extension LibraryDatabase {
     /// keepFull (nunca a unica); seguranca: keepSafety de cada tipo.
     /// `protect`: nome acabado de criar — nao apagar nesta rodada.
     /// `keepAllFull`: a completa nova saiu sem capas — nao apaga completa.
-    static func rotateBackups(in dir: URL, protect: String? = nil, keepAllFull: Bool = false) {
+    @discardableResult
+    static func rotateBackups(in dir: URL, protect: String? = nil, keepAllFull: Bool = false) -> Backups.LimitResult {
         let fm = FileManager.default
         // .tmp de copia interrompida (kill -9 no meio): ate 600 MB escondidos
         // que nada limpava; so os com mais de 1 h (outro processo pode estar
@@ -763,8 +924,8 @@ extension LibraryDatabase {
         }
         Backups.pruneUnrotated(in: dir)
         // completa sem capas: o limite tambem nao pode apagar as completas boas
-        Backups.enforceLimit(in: dir, maxBytes: BackupPrefs.maxBytes,
-                             minFull: keepAllFull ? Int.max : BackupPrefs.minFull)
+        return Backups.enforceLimit(in: dir, maxBytes: BackupPrefs.maxBytes,
+                                    minFull: keepAllFull ? Int.max : BackupPrefs.minFull)
     }
 
     /// Copias antigas `library.sqlite.bak-<ts>` (ao lado do banco) vao pra

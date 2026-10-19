@@ -59,12 +59,12 @@ struct SidebarStatusLine: View {
                     model.settingsTab = "copias"
                     openSettings()
                 } label: {
-                    Text("Cópias acima do limite (\(Self.size(model.backupUsage.total)) de \(Self.size(model.backupUsage.limit)))")
+                    Text("Backups acima do limite (\(Self.size(model.backupUsage.total)) de \(Self.size(model.backupUsage.limit)))")
                         .font(uiStyle(.caption))
                         .foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
-                .help("Abrir Ajustes → Cópias para apagar cópias ou aumentar o limite")
+                .help("Abrir Ajustes → Backups para apagar backups ou aumentar o limite")
             }
             if model.sessionExpired {
                 HStack(spacing: 4) {
@@ -82,7 +82,7 @@ struct SidebarStatusLine: View {
     @State private var showRuns = false
     @Environment(\.openSettings) private var openSettings
 
-    private static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+    private static func size(_ n: Int64) -> String { bytesText(n) }
 }
 
 /// O que o app faz sozinho, sempre a vista (automacao escondida e

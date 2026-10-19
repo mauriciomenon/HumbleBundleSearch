@@ -110,15 +110,26 @@ public enum CoverStore {
     }
 
     /// Bytes da capa guardada (UI) — nil sem banco anexado ou sem capa.
+    /// Pela conexao de leitura: a `queue` fica presa durante a copia do
+    /// banco (guarded/backup) e a UI chama isto na thread principal.
     public static func cached(_ url: URL) -> Data? {
-        try? attached?.read { try data($0, url) }
+        try? SharedDatabase.readQueue?.read { try data($0, url) }
     }
 
     /// Guarda a capa baixada pela UI (exibicao sob demanda).
     public static func store(_ blob: Data, for url: URL) throws {
         guard let q = attached else { throw StoreError.noDatabase }
+        try store(blob, for: url, in: q)
+    }
+
+    /// Fila capturada por quem chama: fora da main, ler SharedDatabase.queue
+    /// corre com a troca dela na restauracao.
+    public static func store(_ blob: Data, for url: URL, in q: DatabaseQueue) throws {
         try q.write { try put($0, blob, url) }
     }
+
+    /// A fila de agora (na main), para passar a store(_:for:in:).
+    public static var currentQueue: DatabaseQueue? { attached }
 }
 
 extension LibraryDatabase {

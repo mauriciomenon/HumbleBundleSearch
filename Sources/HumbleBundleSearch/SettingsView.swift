@@ -27,7 +27,7 @@ struct SettingsView: View {
             AutomationSettings()
                 .tabItem { Label("Automação", systemImage: "clock.arrow.2.circlepath") }.tag("automacao")
             BackupSettings(model: model)
-                .tabItem { Label("Cópias", systemImage: "externaldrive.badge.timemachine") }.tag("copias")
+                .tabItem { Label("Backups", systemImage: "externaldrive.badge.timemachine") }.tag("copias")
         }
         .frame(width: 680, height: 620)
     }
@@ -320,7 +320,7 @@ private struct BackupSettings: View {
         Form {
             if usage.overLimit {
                 Section {
-                    Label("Cópias ocupam \(size(usage.total)), acima do limite de \(size(usage.limit)). Apague cópias aqui ou aumente o limite.",
+                    Label("Os backups ocupam \(size(usage.total)), acima do limite de \(size(usage.limit)). Os mais antigos saem quando o próximo backup for gravado (em até \(fullEveryDays) dias); para liberar espaço agora, apague backups aqui.",
                           systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                 }
@@ -336,8 +336,8 @@ private struct BackupSettings: View {
                 Stepper("Tamanho máximo das cópias: \(maxGB) GB", value: $maxGB, in: 1...50)
                 Stepper(minFull == 1 ? "Manter pelo menos 1 cópia completa"
                                      : "Manter pelo menos \(minFull) cópias completas",
-                        value: $minFull, in: 1...10)
-                Hint("Passou do limite, as cópias mais antigas saem na próxima cópia (segurança, depois diárias, depois completas além do mínimo). A completa mais recente nunca sai; se ainda assim não couber, o app avisa.")
+                        value: $minFull, in: 1...max(1, keepFull))
+                Hint("Passou do limite, as cópias mais antigas saem quando a próxima cópia for gravada: a diária só é gravada se o catálogo mudou, e a completa vem em até \(fullEveryDays) dias. Saem primeiro as de segurança, depois as diárias, depois as completas além do mínimo. A completa mais recente nunca sai; se ainda assim não couber, o app avisa.")
             }
             Section {
                 if list.isEmpty { Hint("Nenhuma cópia ainda. A primeira é feita ao abrir o app.") }
@@ -350,19 +350,21 @@ private struct BackupSettings: View {
                         }
                         Spacer()
                         Button("Restaurar…") { restore = b }
+                            .disabled(model.isBusy || model.enrichBusy || model.isbnAuditRunning || model.restoring)
                         Button(role: .destructive) { delete = b } label: { Image(systemName: "trash") }
                             .help("Apagar esta cópia")
                     }
                 }
             } header: {
-                Text("Cópias da biblioteca · \(list.count) · \(size(list.reduce(0) { $0 + $1.bytes }))")
+                Text("Backups da biblioteca · \(list.count) · \(size(list.reduce(0) { $0 + $1.bytes }))")
             } footer: {
-                Hint("Completa a cada \(fullEveryDays) dias (as \(keepFull) mais recentes); diária leve sem capas se o catálogo mudou (as \(keepDaily) mais recentes e a primeira de cada mês); cópias de segurança antes de atualizar o banco, busca de dados ou restauração (as \(keepSafety) mais recentes de cada tipo). Toda busca de dados é conferida no fim e desfeita se perder dado bom.")
+                Hint("Completa a cada \(fullEveryDays) dias (as \(keepFull) mais recentes); diária leve sem capas se o catálogo mudou (as \(keepDaily) mais recentes e a primeira de cada um dos últimos 6 meses); cópias de segurança antes de atualizar o banco, busca de dados ou restauração (as \(keepSafety) mais recentes de cada tipo). Acima de \(maxGB) GB, as mais antigas saem antes desses números. Toda busca de dados é conferida no fim e desfeita se perder dado bom.")
             }
         }
         .formStyle(.grouped)
         .onAppear { list = model.backups() }
         .onChange(of: maxGB) { model.refreshBackupUsage() }
+        .onChange(of: keepFull) { if minFull > keepFull { minFull = keepFull } }
         .confirmationDialog("Restaurar a biblioteca desta cópia?", isPresented: Binding(
             get: { restore != nil }, set: { if !$0 { restore = nil } }), titleVisibility: .visible) {
             Button("Restaurar", role: .destructive) {

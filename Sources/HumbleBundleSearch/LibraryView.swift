@@ -363,10 +363,17 @@ struct LibraryView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            for p in providers {
-                _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { await model.importFile(url) } }
+            // um lote so: um Task por arquivo fazia o alerta do ultimo
+            // apagar a falha dos outros
+            Task {
+                var urls: [URL] = []
+                for p in providers {
+                    let u: URL? = await withCheckedContinuation { c in
+                        _ = p.loadObject(ofClass: URL.self) { url, _ in c.resume(returning: url) }
+                    }
+                    if let u { urls.append(u) }
                 }
+                if !urls.isEmpty { await model.importFiles(urls) }
             }
             return !providers.isEmpty
         }
@@ -1015,6 +1022,9 @@ struct LibraryView: View {
             .overlay {
                 if model.works.isEmpty && !model.searchText.isEmpty {
                     ContentUnavailableView.search(text: model.searchText)
+                } else if model.works.isEmpty {
+                    ContentUnavailableView("Nenhuma obra aqui", systemImage: "square.on.square",
+                                           description: Text("Os filtros ativos podem estar escondendo obras."))
                 }
             }
         } else if case .purchase(let pid) = model.selection,
@@ -1085,7 +1095,7 @@ struct LibraryView: View {
                 if model.items.isEmpty && !model.searchText.isEmpty {
                     ContentUnavailableView.search(text: model.searchText)
                 } else if model.items.isEmpty {
-                    ContentUnavailableView("Nenhum livro aqui",
+                    ContentUnavailableView(model.selection == .extras ? "Nenhum item aqui" : "Nenhum livro aqui",
                                            systemImage: "book.closed")
                 }
             }
@@ -2061,7 +2071,9 @@ struct ItemDetailView: View {
             } else {
                 siblings = []
             }
-            provenance = await model.read("origem dos dados") { try await db?.provenance(itemId: row.id) } ?? []
+            let prov = await model.read("origem dos dados") { try await db?.provenance(itemId: row.id) } ?? []
+            guard !Task.isCancelled else { return }
+            provenance = prov
             loaded = true
         }
     }

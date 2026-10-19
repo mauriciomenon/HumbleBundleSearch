@@ -144,7 +144,9 @@ struct ReaderPane: View {
                     Button { ctl.toggle(.marks) } label: { Image(systemName: "bookmark") }
                         .help("Marcadores e trechos marcados")
                 }
-                Button("Abrir no app padrão") { NSWorkspace.shared.open(URL(fileURLWithPath: target.path)) }
+                if FilesGrid.openable(target.path) {
+                    Button("Abrir no app padrão") { NSWorkspace.shared.open(URL(fileURLWithPath: target.path)) }
+                }
                 Button("Revelar") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: target.path)])
                 }
@@ -170,8 +172,14 @@ struct ReaderPane: View {
                 ContentUnavailableView {
                     Label("\(target.format.uppercased()) não tem leitor interno", systemImage: "doc")
                 } actions: {
-                    Button("Abrir no app padrão") {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: target.path))
+                    if FilesGrid.openable(target.path) {
+                        Button("Abrir no app padrão") {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: target.path))
+                        }
+                    } else {
+                        Button("Revelar no Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: target.path)])
+                        }
                     }
                 }
             }

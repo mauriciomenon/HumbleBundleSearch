@@ -4,9 +4,9 @@ Uma biblioteca local dos livros que você comprou no Humble Bundle (e em outras 
 
 ## Home, estrelas e colunas
 
-- **Home** (casinha no topo da barra lateral e na barra de cima): as capas da biblioteca com as estrelas embaixo. Clique na capa abre a leitura; "Voltar" retorna à Home. Os botões − e + mudam o tamanho das capas e ↺ volta ao padrão (6 colunas e 4 linhas na janela cheia).
+- **Home** (casinha no topo da barra lateral e na barra de cima): as capas da biblioteca com as estrelas embaixo. Clique na capa abre a leitura; "Voltar" retorna à Home. O botão de setas, antes do −, ordena as capas (título, autor, editora, ano, compra recente, cópias, avaliação; com ordem invertida). Os botões − e + mudam o tamanho das capas e ↺ volta ao padrão (6 colunas e 4 linhas na janela cheia).
 - **Ajustes da Home:** botão direito em "Home" ou na área das capas → "Ajustes da Home…". Ordem (e ordem invertida), agrupar por loja, editora, ano de compra ou avaliação, filtrar por avaliação e loja, só livros que abrem no leitor, mostrar cada cópia e tamanho das capas. Tudo muda na hora.
-- **Estrelas:** na ficha do livro, embaixo, rente à capa; e na Home. Clique na estrela grava a nota; clique na mesma nota apaga. A nota vale para todas as cópias do mesmo livro. Filtro "Avaliação" em Filtrar e ordem "Avaliação" em Exibição → Ordenar por.
+- **Estrelas:** na ficha do livro, embaixo, rente à capa; e na Home. Clique na estrela grava a nota; clique na mesma nota apaga. A nota vale para todas as cópias do mesmo livro. Filtro "Avaliação" em Filtrar e ordem "Avaliação" em Exibição → Ordenar por ou no botão de setas da lista (vale também em Livros (Obras)).
 - **Colunas:** os ícones ao lado do ícone da barra lateral (no alto) escondem e mostram a lista e o detalhe.
 
 ## Primeiros passos
@@ -42,7 +42,7 @@ Em Ajustes → Metadados cada fonte pode ser desligada: Google Books (precisa de
 - **Sessão do Safari (não recomendado, desligada por padrão):** o app pode ler apenas o cookie do Humble do arquivo de cookies do Safari quando a sessão expirar. Isso tira de dentro do Safari, onde o macOS a protege, uma sessão que passa a ser usada sem você entrar de novo. A sessão do app (do login normal ou do Safari) fica no Keychain e num arquivo do app que só o seu usuário tem permissão de ler, mas que programas rodando na sua conta conseguem ler. Prefira "Entrar no Humble…" em Ajustes → Contas. "Sair…" também desliga essa opção.
 - **Chave do Google:** fica no Keychain. Nunca vai para o banco de dados, para o log nem para o arquivo de respostas guardadas.
 - **Pedidos de acesso ao Keychain:** na primeira abertura o macOS pergunta se o app pode ler a chave do Google e a sessão do Humble. Clique "Sempre permitir". Atualizações do app não perguntam de novo.
-- **Tudo é local.** Biblioteca, cópias diárias, log e capas ficam em ~/Library/Application Support/HumbleBundleSearch. Não há conta própria do app, servidor do autor nem telemetria.
+- **Tudo é local.** Biblioteca, cópias de segurança, log e capas ficam em ~/Library/Application Support/HumbleBundleSearch. Não há conta própria do app, servidor do autor nem telemetria.
 - **Fanatical:** o login também é feito no site oficial, numa janela descartável. O app guarda só o token de sessão no Keychain; "Sair…" em Ajustes → Contas apaga. O link de cada arquivo é pedido na hora do download e nunca é guardado.
 - **Sites que o app acessa:** humblebundle.com (sua conta e os downloads), o CDN de imagens do Humble, fanatical.com e o servidor de arquivos dela (se você conectar a conta), e as fontes de metadados que estiverem ligadas. Nenhum outro.
 - **Rodar sozinho:** o agente diário (09:00, com reserva às 09:30) e o "continuar depois de fechar o app" ficam em Ajustes → Automação, com liga/desliga.
@@ -52,5 +52,5 @@ Em Ajustes → Metadados cada fonte pode ser desligada: Google Books (precisa de
 
 - **Registro de atividade** (⌥⌘L) mostra o que cada passo fez, por que um livro não recebeu dado e quais sites estão em pausa. Dá para selecionar e copiar.
 - **Site em pausa:** quando um site recusa acesso (limite de uso, captcha), o app espera antes de tentar de novo, em vez de insistir. Isso aparece no registro como "em pausa".
-- **Cópias de segurança:** Ajustes → Cópias. Toda alteração em lote faz uma cópia do banco antes.
+- **Cópias de segurança (backups):** Ajustes → Backups. A cada 7 dias o app faz uma cópia completa (com as capas); nos outros dias, uma diária leve só do catálogo, e só se algo mudou. Restaurar uma diária mantém as capas atuais. Toda alteração em lote também faz uma cópia antes. As cópias têm limite de tamanho (padrão 3 GB): passando dele, o app apaga primeiro as de segurança e as diárias mais antigas e mantém pelo menos uma completa. Se aparecer "Backups acima do limite" (no rodapé ou, no máximo uma vez por dia, num alerta), apague backups em Ajustes → Backups ou aumente o limite.
 - **Capa com o selo padrão:** a imagem guardada não tinha forma de capa (por exemplo, o logo da editora tirado do EPUB). "Completar dados" busca a capa de novo, de outro arquivo do livro.

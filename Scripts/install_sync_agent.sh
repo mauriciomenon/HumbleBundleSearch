@@ -3,7 +3,7 @@
 # `--enrich` todo dia 09:00 — sync traz compras novas, enrich aproveita a
 # quota diária do Google Books para cobrir itens sem edição.
 # Requer: ./Scripts/package_app.sh antes (precisa do binário do .app)
-#         e login no Safari (cookie lido do Cookies.binarycookies).
+#         e login no app (Ajustes → Contas → Entrar no Humble…).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # prefere a copia instalada — sobrevive a o repo ser movido/apagado

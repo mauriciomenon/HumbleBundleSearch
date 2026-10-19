@@ -8,7 +8,8 @@ struct DisplayMenuItems: View {
     @Pref("appearance") private var appearance = 0
     @Pref("appTheme") private var appTheme = AppTheme.padrao.rawValue
     var body: some View {
-        Picker("Ordenar por", selection: $model.sortMode) {
+        let sortBinding = model.selection == .home ? $model.homeSort : $model.sortMode
+        Picker(model.selection == .home ? "Ordenar as capas por" : "Ordenar por", selection: sortBinding) {
             Text("Título").tag(LibraryDatabase.ItemSort.title)
             Text("Autor").tag(LibraryDatabase.ItemSort.author)
             Text("Editora").tag(LibraryDatabase.ItemSort.publisher)
@@ -112,7 +113,7 @@ struct AppCommands: Commands {
                 .disabled(model.isBusy)
             Button("Completar dados") { model.enrich() }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(model.enrichBusy)
+                .disabled(model.enrichBusy || model.restoring)
             Button("Completar dados dos pendentes (\(model.pendingCount))") { model.enrichPending() }
                 .disabled(model.isBusy || model.pendingCount == 0)
             Button("Conferir e completar ISBN dos arquivos…") { model.auditFileISBNs() }
@@ -162,7 +163,7 @@ struct AppCommands: Commands {
     /// ⌘1…⌘5: as secoes fixas da barra lateral.
     @ViewBuilder private var sections: some View {
         let fixed: [(SidebarSel, KeyEquivalent)] = [
-            (.all, "1"), (.works, "2"), (.stats, "3"), (.compare, "4"), (.search, "5")]
+            (.all, "1"), (.works, "2"), (.search, "3"), (.stats, "4"), (.compare, "5")]
         ForEach(fixed, id: \.0) { sel, key in
             Button(model.sectionName(sel)) { model.selection = sel }
                 .keyboardShortcut(key, modifiers: .command)

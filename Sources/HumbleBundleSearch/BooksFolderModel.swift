@@ -78,8 +78,13 @@ final class BooksFolderModel {
         start(db, settings: s)
     }
 
+    /// restauracao em andamento: download gravaria local_path de ids do
+    /// banco de antes no banco restaurado
+    var refuseStart = false
+
     func start(_ db: LibraryDatabase?, settings override: DownloadSettings? = nil) {
         guard let db, task == nil else { return }
+        guard !refuseStart else { error = "Espere a restauração terminar."; return }
         error = nil; report = nil
         let s = override ?? settings
         task = Task { [weak self] in

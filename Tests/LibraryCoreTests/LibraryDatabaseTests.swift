@@ -1847,7 +1847,9 @@ import GRDB
         .appendingPathComponent("hbs-arch-\(UUID().uuidString).sqlite").path
     defer { for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + s) } }
     let lib = try LibraryDatabase(path: path)
-    SharedDatabase.attach(lib)
+    // set, nao attach: attach (banco em arquivo) anexa o PrefStore.shared e
+    // troca as opcoes no meio dos testes da BackupPolicySuite
+    SharedDatabase.set(lib.db)
     defer { SharedDatabase.set(nil) }
 
     let u = URL(string: "https://books.example.invalid/v1?q=isbn:1&key=SECRET")!

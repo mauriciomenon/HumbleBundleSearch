@@ -44,7 +44,7 @@ struct BooksFolderView: View {
 }
 
 private func bytes(_ n: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    bytesText(n)
 }
 
 /// Numero grande + rotulo — os tres da situacao.
@@ -79,12 +79,12 @@ struct DownloadStatusSection: View {
             if let s = folder.summary {
                 let missing = s.files - s.have
                 HStack(alignment: .top, spacing: 24) {
-                    StatTile(value: s.have.formatted(), label: "na pasta",
-                             detail: "de \(s.files.formatted()) arquivos")
-                    StatTile(value: missing.formatted(), label: "faltam",
+                    StatTile(value: countText(s.have), label: "na pasta",
+                             detail: "de \(countText(s.files)) arquivos")
+                    StatTile(value: countText(missing), label: "faltam",
                              detail: missing > 0 ? bytes(s.bytesMissing) : "nada a baixar",
                              highlight: missing > 0)
-                    StatTile(value: s.skipped.count.formatted(), label: "fora pelos filtros",
+                    StatTile(value: countText(s.skipped.count), label: "fora pelos filtros",
                              detail: s.skipped.isEmpty ? nil : "programas ou acima do limite")
                     Spacer(minLength: 12)
                     if !folder.running {
@@ -105,10 +105,10 @@ struct DownloadStatusSection: View {
                             GridRow {
                                 Text(storeDisplayName(r.store))
                                     .font(uiStyle(.callout, weight: .semibold))
-                                Text("\(r.have.formatted()) de \(r.files.formatted()) na pasta")
+                                Text("\(countText(r.have)) de \(countText(r.files)) na pasta")
                                     .font(uiStyle(.callout)).monospacedDigit()
                                 Text(r.files > r.have
-                                     ? "faltam \((r.files - r.have).formatted()) · \(bytes(r.bytesMissing))"
+                                     ? "faltam \(countText(r.files - r.have)) · \(bytes(r.bytesMissing))"
                                      : "completo")
                                     .font(uiStyle(.callout))
                                     .foregroundStyle(r.files > r.have ? Palette.accent : .secondary)

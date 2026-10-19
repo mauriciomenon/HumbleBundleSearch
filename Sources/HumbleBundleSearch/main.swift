@@ -31,7 +31,7 @@ private func lockedWithBackup<T>(_ db: LibraryDatabase,
     }
     defer { close(lockFd) }
     let dir = db.path.map(LibraryDatabase.backupDir(for:)) ?? FileManager.default.temporaryDirectory
-    try await db.dailyBackup(dir: dir) // sem copia, nao mexe
+    try db.dailyBackup(dir: dir) // sem copia, nao mexe
     // a copia do dia pode ser das 08:00; antes de ALTERAR em lote, uma
     // copia de agora (as 3 mais recentes ficam — rotateBackups)
     let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
@@ -54,7 +54,7 @@ private func runEnrichItemsJob(_ db: LibraryDatabase, _ ids: [Int64]) async thro
     defer { close(lockFd); EnrichJob.clear() }
     let dir = db.path.map(LibraryDatabase.backupDir(for:))
         ?? FileManager.default.temporaryDirectory
-    do { try await db.dailyBackup(dir: dir) } catch {
+    do { try db.dailyBackup(dir: dir) } catch {
         Log.write("backup", "copia diaria (lote) falhou: \(error)")
     }
     let (out, damage) = try await db.guarded(snapshotDir: dir) { () async throws -> Int in
@@ -90,7 +90,7 @@ private func runEnrichJob(_ db: LibraryDatabase) async throws -> Bool {
     // dado bom, o banco volta sozinho ao estado de antes
     // sem copia o guarda ainda protege (snapshot proprio), mas a falha
     // precisa aparecer no log — antes sumia
-    do { try await db.dailyBackup(dir: dir) } catch {
+    do { try db.dailyBackup(dir: dir) } catch {
         Log.write("backup", "copia diaria do agente falhou: \(error)")
     }
     let (out, damage) = try await db.guarded(snapshotDir: dir) {
@@ -629,7 +629,7 @@ struct HumbleBundleSearchApp: App {
                 // a importacao grava pedidos/itens/downloads: copia do dia
                 // ANTES (antes so o enriquecimento, depois, fazia a copia)
                 let dir = db.path.map(LibraryDatabase.backupDir(for:)) ?? FileManager.default.temporaryDirectory
-                do { try await db.dailyBackup(dir: dir) } catch {
+                do { try db.dailyBackup(dir: dir) } catch {
                     Log.write("backup", "copia diaria (sync) falhou: \(error)")
                 }
                 let r = try await db.syncHumbleAuto()

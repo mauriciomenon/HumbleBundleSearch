@@ -177,12 +177,24 @@ final class LibraryModel {
     /// com isto true; isBusy generico exibia o texto durante enrich,
     /// import e sync que nao tinham pagina nenhuma.
     var reportRunning = false
+    /// copia do dia em andamento (restaurar espera por ela)
+    private var dailyBackupTask: Task<Void, Never>?
+    /// restoreBackup do comeco ao fim: import, sync, download e Completar
+    /// dados gravariam no banco no meio da restauracao.
+    private(set) var restoring = false
+    /// true = recusado (alerta ja exibido).
+    func refuseIfRestoring(_ title: String) -> Bool {
+        guard restoring else { return false }
+        alertTitle = title
+        alertMessage = "Espere a restauração terminar."
+        return true
+    }
     private func withBusy<R>(_ op: String,
                              _ work: () async -> R) async -> R {
         let labels: [String: String] = [
             "import": "Importando…", "sync": "Sincronizando…",
             "link": "Vinculando arquivos…", "report": "Gerando relatório…",
-            "enrich": "Completando dados…",
+            "enrich": "Completando dados…", "restore": "Restaurando cópia…",
         ]
         busyOps += 1
         if busyLabel == nil { busyLabel = labels[op] }
@@ -517,7 +529,7 @@ final class LibraryModel {
         switch sel {
         case .home: "Home"
         case .all: "Todos os livros"
-        case .works: "Obras"
+        case .works: "Livros (Obras)"
         case .stats: "Estatísticas"
         case .compare: "Comparar bundle"
         case .search: "Pesquisa"
@@ -555,10 +567,23 @@ final class LibraryModel {
               PrefStore.shared.get(BackupPrefs.lastOverWarnDayKey, as: String.self) != today else { return }
         PrefStore.shared.set(BackupPrefs.lastOverWarnDayKey, today)
         let size = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        alertTitle = "Cópias acima do limite"
+        alertTitle = "Backups acima do limite"
         alertMessage = "As cópias ocupam \(size(backupUsage.total)), acima do limite de \(size(backupUsage.limit)). "
             + "Nada mais foi apagado para não perder a última cópia completa. "
-            + "Apague cópias em Ajustes → Cópias ou aumente o limite."
+            + "Apague backups em Ajustes → Backups ou aumente o limite."
+    }
+
+    /// O limite apagou copias (aqui ou no agente das 09:00): avisa uma vez.
+    /// Le do banco, nao do PrefStore: o agente grava de outro processo.
+    func warnIfLimitRemoved(_ db: LibraryDatabase) async {
+        // outro alerta na tela: a chave fica para a proxima abertura
+        guard alertMessage == nil,
+              let msg = try? await db.pref(BackupPrefs.lastLimitRemovedKey, as: String.self),
+              alertMessage == nil else { return }
+        alertTitle = "Backups antigos apagados pelo limite"
+        alertMessage = "O limite de \(BackupPrefs.maxGB) GB apagou \(msg). Detalhes no Registro de atividade. "
+            + "Para guardar mais, aumente o limite em Ajustes → Backups."
+        try? await db.setPref(BackupPrefs.lastLimitRemovedKey, nil as String?)
     }
 
     /// Apaga uma copia; erro vira alerta (nao some calado).
@@ -574,6 +599,13 @@ final class LibraryModel {
     /// o estado atual como copia "antes-de-restaurar" — desfazer o desfazer.
     func restoreBackup(_ url: URL) async {
         guard let db, let path = db.path else { return }
+        // import/sync/vinculacao/download entre awaits gravariam ids do
+        // banco de antes no banco restaurado
+        guard !isBusy, !enrichBusy, !booksFolder.running, !isbnAuditRunning else {
+            alertTitle = "Restauração adiada"
+            alertMessage = "Uma importação, sincronização, busca de dados, conferência de ISBN ou download está em andamento. Espere terminar e restaure de novo."
+            return
+        }
         // enriquecimento rodando gravaria por cima da copia restaurada (e o
         // guarda dele mediria a restauracao como dano): segura o lock dele
         guard let lockFd = EnrichJob.acquireLock() else {
@@ -582,43 +614,75 @@ final class LibraryModel {
             return
         }
         defer { close(lockFd) }
-        var undoMade: URL?
-        do {
-            // uma por restauracao (nome unico): restaurar A e depois B nao
-            // apaga o estado ORIGINAL de antes de A
-            let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)
-                .dateTimeSeparator(.standard).timeSeparator(.omitted))
-            let undo = LibraryDatabase.backupDir(for: path)
-                .appendingPathComponent("antes-de-restaurar-\(stamp).sqlite")
-            try await db.snapshot(to: undo)
-            undoMade = undo
-            // diaria leve nao tem capas: o estado atual (undo) e a completa
-            // mais recente da pasta repoem cover_blobs depois do restore
-            try await db.restore(from: url, coversFrom: [undo])
-            Log.write("backup", "restaurado de \(url.lastPathComponent)")
-            // opcoes tambem voltaram: recarrega o cache e o que o model guarda
-            SharedDatabase.attach(db)
-            await loadPrefs(db)
-            await load()
-            alertTitle = "Cópia restaurada"
-            alertMessage = "Biblioteca voltou a \(url.lastPathComponent). "
-                + "O estado anterior ficou em \(undo.lastPathComponent) (aparece na lista de cópias)."
-        } catch {
-            alertTitle = "Falha ao restaurar"
-            alertMessage = error.localizedDescription
-            // falha DEPOIS de sobrescrever (migracao, disco ocupado) deixava a
-            // biblioteca pela metade (copia leve sem capas): volta ao estado
-            // de antes, que esta inteiro em undo
-            if let undoMade {
-                do {
-                    try await db.restore(from: undoMade)
-                    alertMessage = (alertMessage ?? "") + " A biblioteca voltou ao estado de antes."
-                } catch {
-                    alertMessage = (alertMessage ?? "") + " Não deu para voltar sozinho: restaure \(undoMade.lastPathComponent) em Ajustes → Cópias."
-                }
+        restoring = true
+        booksFolder.refuseStart = true
+        defer { restoring = false; booksFolder.refuseStart = false }
+        // a copia do dia le o banco por conexao propria: no meio da
+        // restauracao gravaria uma completa sem capas
+        // aviso que ja estava na tela (ex.: backups apagados pelo limite)
+        // nao some com o "Cópia restaurada"
+        await withBusy("restore") {
+            await dailyBackupTask?.value
+            // depois da espera: a copia do dia pode ter avisado no meio dela
+            let earlier = alertMessage.map { (alertTitle, $0) }
+            var undoMade: URL?
+            do {
+                // uma por restauracao (nome unico): restaurar A e depois B nao
+                // apaga o estado ORIGINAL de antes de A
+                let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)
+                    .dateTimeSeparator(.standard).timeSeparator(.omitted))
+                let undo = LibraryDatabase.backupDir(for: path)
+                    .appendingPathComponent("antes-de-restaurar-\(stamp).sqlite")
+                try await db.snapshot(to: undo)
+                undoMade = undo
+                // diaria leve nao tem capas: o estado atual (undo) e a completa
+                // mais recente da pasta repoem cover_blobs depois do restore;
+                // os antes-de-restaurar antigos (mais novo primeiro) tem as capas
+                // de antes de uma restauracao anterior (completa A, depois leve B)
+                let olderUndos = Backups.list(in: undo.deletingLastPathComponent())
+                    .map(\.url).filter {
+                        $0.lastPathComponent.hasPrefix("antes-de-restaurar") && $0.lastPathComponent != undo.lastPathComponent
+                    }
+                try await db.restore(from: url, coversFrom: [undo] + olderUndos)
+                Log.write("backup", "restaurado de \(url.lastPathComponent)")
+                // opcoes tambem voltaram: recarrega o cache e o que o model guarda
                 SharedDatabase.attach(db)
+                alertMessage = nil
                 await loadPrefs(db)
                 await load()
+                let extra = alertMessage
+                alertTitle = "Cópia restaurada"
+                alertMessage = "Biblioteca voltou a \(url.lastPathComponent). "
+                    + "O estado anterior ficou em \(undo.lastPathComponent) (aparece na lista de cópias)."
+                    + (extra.map { "\n\n" + $0 } ?? "")
+                    + (earlier.map { "\n\n" + $0.1 } ?? "")
+            } catch {
+                var msg = error.localizedDescription
+                Log.write("backup", "restaurar \(url.lastPathComponent) falhou: \(error)"
+                    + (undoMade.map { "; estado anterior em \($0.lastPathComponent)" } ?? ""))
+                // falha DEPOIS de sobrescrever (migracao, disco ocupado) deixava a
+                // biblioteca pela metade (copia leve sem capas): volta ao estado
+                // de antes, que esta inteiro em undo
+                if let undoMade {
+                    do {
+                        try await db.restore(from: undoMade, keepCurrentPolicy: false)
+                        msg += " A biblioteca voltou ao estado de antes."
+                    } catch {
+                        msg += " Não deu para voltar sozinho: restaure \(undoMade.lastPathComponent) em Ajustes → Backups."
+                        Log.write("backup", "voltar de \(undoMade.lastPathComponent) falhou: \(error)")
+                    }
+                    SharedDatabase.attach(db)
+                    alertMessage = nil
+                    await loadPrefs(db)
+                    await load()
+                    let extra = alertMessage
+                    alertTitle = "Falha ao restaurar"
+                    alertMessage = msg + (extra.map { "\n\n" + $0 } ?? "")
+                        + (earlier.map { "\n\n" + $0.1 } ?? "")
+                } else {
+                    alertTitle = "Falha ao restaurar"
+                    alertMessage = msg
+                }
             }
         }
     }
@@ -708,7 +772,7 @@ final class LibraryModel {
                 alertTitle = "Não foi possível abrir a biblioteca"
                 alertMessage = "\(error.localizedDescription)\n\nNada foi alterado. "
                     + "As cópias de segurança ficam em Application Support/"
-                    + "HumbleBundleSearch/backups (Ajustes → Cópias de segurança)."
+                    + "HumbleBundleSearch/backups (Ajustes → Backups)."
                 return
             }
             self.db = opened
@@ -717,10 +781,16 @@ final class LibraryModel {
             await loadPrefs(opened)
             // copia do dia (7 guardadas) — em segundo plano, nao trava a UI
             let dir = LibraryDatabase.backupDir(for: path)
-            Task.detached { [weak self] in
+            dailyBackupTask = Task.detached { [weak self] in
                 let made: URL?
-                do { made = try await opened.dailyBackup(dir: dir) }
-                catch { Log.write("backup", "copia diaria falhou: \(error)"); return }
+                do { made = try opened.dailyBackup(dir: dir) }
+                catch {
+                    Log.write("backup", "copia diaria falhou: \(error)")
+                    await self?.warnIfLimitRemoved(opened)
+                    return
+                }
+                // sempre: o que o agente apagou tambem precisa de aviso
+                await self?.warnIfLimitRemoved(opened)
                 // so com copia nova o limite rodou; sem ela o aviso diria
                 // "nada mais foi apagado" sem ter tentado (o rodape segue)
                 if made != nil { await self?.warnIfBackupsOverLimit() }
@@ -812,19 +882,6 @@ final class LibraryModel {
                 // detalhe caía num fallback duplicado
                 items = (try await db?.itemRows(
                     purchaseId: selectedPurchaseId, sort: sortMode)) ?? []
-            case .order(let key):
-                // livros de todos os bundles do pedido, na ordem da lista
-                var rows: [ItemRow] = []
-                for pid in orders.first(where: { $0.id == key })?.purchaseIds ?? [] {
-                    rows += (try await db?.itemRows(purchaseId: pid, sort: sortMode)) ?? []
-                    if Task.isCancelled { return }
-                }
-                // outro pedido escolhido no meio da carga: nao publica os
-                // livros deste sob a nova selecao
-                guard selection == .order(key) else { return }
-                items = rows
-            case .extras:
-                items = (try await db?.itemRows(scope: .extras, sort: sortMode)) ?? []
             case .home:
                 // a biblioteca inteira, sem filtros (a Home nao mostra a
                 // barra de filtros — filtro escondido sumiria com livros)
@@ -835,16 +892,33 @@ final class LibraryModel {
                 }
                 if homeReversed { rows.reverse() }
                 items = rows
-            case .all:
+            case .all, .extras, .order:
                 let fuzzy = fuzzyMode && !searchText.isEmpty
-                var rows = try await db?.itemRows(
-                    purchaseId: selectedPurchaseId,
-                    search: fuzzy ? "" : searchText, format: formatFilter,
-                    publisher: publisherFilter, year: yearFilter,
-                    pubYear: pubYearFilter, author: authorFilter,
-                    store: storeFilter, pendingOnly: pendingOnly,
-                    minRating: ratingFilter,
-                    scope: .library, sort: sortMode) ?? []
+                let loadedFor = selection
+                var rows: [ItemRow] = []
+                if case .order(let key) = selection {
+                    // livros de todos os bundles do pedido, na ordem da lista
+                    for pid in orders.first(where: { $0.id == key })?.purchaseIds ?? [] {
+                        rows += (try await db?.itemRows(
+                            purchaseId: pid,
+                            search: fuzzy ? "" : searchText, format: formatFilter,
+                            publisher: publisherFilter, year: yearFilter,
+                            pubYear: pubYearFilter, author: authorFilter,
+                            store: storeFilter, pendingOnly: pendingOnly,
+                            minRating: ratingFilter, sort: sortMode)) ?? []
+                        if Task.isCancelled { return }
+                    }
+                } else {
+                    rows = try await db?.itemRows(
+                        purchaseId: selection == .all ? selectedPurchaseId : nil,
+                        search: fuzzy ? "" : searchText, format: formatFilter,
+                        publisher: publisherFilter, year: yearFilter,
+                        pubYear: pubYearFilter, author: authorFilter,
+                        store: storeFilter, pendingOnly: pendingOnly,
+                        minRating: ratingFilter,
+                        scope: selection == .extras ? .extras : .library,
+                        sort: sortMode) ?? []
+                }
                 if fuzzy {
                     rows = rows
                         .compactMap { row -> (ItemRow, Int)? in
@@ -859,6 +933,9 @@ final class LibraryModel {
                         .map(\.0)
                 }
                 rows = try await applyConditions(rows)
+                // outra secao/pedido escolhido no meio da carga: nao publica
+                // os livros desta sob a nova selecao
+                guard selection == loadedFor else { return }
                 items = rows
             }
         } catch {
@@ -871,30 +948,53 @@ final class LibraryModel {
     }
 
     func importFile(_ url: URL) async {
-        guard let db else { return }
+        await importFiles([url])
+    }
+
+    /// Varios arquivos soltos juntos: um resumo so — um alerta por arquivo
+    /// fazia o sucesso do ultimo apagar a falha dos anteriores.
+    func importFiles(_ urls: [URL]) async {
+        guard let db, !urls.isEmpty, !refuseIfRestoring("Importação") else { return }
         await withBusy("import") {
-            do {
-                let data = try Data(contentsOf: url)
-                let r = url.pathExtension.lowercased() == "csv"
-                    ? try await db.importCSV(data, source: url.lastPathComponent)
-                    : try await db.importHumbleExport(data)
-                alertTitle = "Importação"
-                alertMessage = "\(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
-                    + (r.ordersFailed > 0
-                       ? " — \(r.ordersFailed) orders ignoradas (payload inválido)"
-                       : "")
-                await load()
-            } catch {
-                alertTitle = "Falha na importação"
-                alertMessage = error.localizedDescription
+            var lines: [String] = []
+            var failed = 0
+            var imported = 0
+            for url in urls {
+                let prefix = urls.count > 1 ? "\(url.lastPathComponent): " : ""
+                do {
+                    let data = try Data(contentsOf: url)
+                    let r = url.pathExtension.lowercased() == "csv"
+                        ? try await db.importCSV(data, source: url.lastPathComponent)
+                        : try await db.importHumbleExport(data)
+                    imported += 1
+                    lines.append(prefix
+                        + "\(r.ordersSeen) compras, \(r.itemsUpserted) itens, \(r.downloadsUpserted) arquivos"
+                        + (r.ordersFailed > 0
+                           ? " — \(r.ordersFailed) orders ignoradas (payload inválido)"
+                           : ""))
+                } catch {
+                    failed += 1
+                    lines.append(urls.count > 1
+                        ? prefix + "falhou: \(error.localizedDescription)"
+                        : error.localizedDescription)
+                }
             }
+            // load() pode avisar de leitura parcial: anexa, nao apaga
+            let earlier = alertMessage
+            alertMessage = nil
+            if imported > 0 { await load() }
+            let loadWarning = alertMessage
+            alertTitle = failed > 0 ? "Falha na importação" : "Importação"
+            alertMessage = lines.joined(separator: "\n")
+                + (loadWarning.map { "\n\n" + $0 } ?? "")
+                + (earlier.map { "\n\n" + $0 } ?? "")
         }
     }
 
     /// Biblioteca do Kobo/Kindle/Apple Books lida do app local (ou de um
     /// arquivo escolhido). Leitura fora da main: copia e le o banco.
     func importPlatform(_ p: EbookPlatform, from url: URL? = nil) async {
-        guard let db else { return }
+        guard let db, !refuseIfRestoring(p.displayName) else { return }
         await withBusy("import") {
             do {
                 let books = try await Task.detached { try p.read(url) }.value
@@ -941,7 +1041,7 @@ final class LibraryModel {
 
     /// Le a biblioteca pela API com o refresh token guardado.
     func syncGooglePlay() async {
-        guard let db else { return }
+        guard let db, !refuseIfRestoring("Google Play Livros") else { return }
         await withBusy("sync") {
             do {
                 let r = try await GooglePlayBooks.sync(into: db)
@@ -958,7 +1058,7 @@ final class LibraryModel {
 
     /// Pasta ou .zip do Google Takeout ("Play Livros").
     func importGooglePlayTakeout(_ url: URL) async {
-        guard let db else { return }
+        guard let db, !refuseIfRestoring("Google Play Livros (Takeout)") else { return }
         let skip = [booksFolder.settings.root]
         await withBusy("import") {
             do {
@@ -979,7 +1079,7 @@ final class LibraryModel {
     /// editora, Kobo) entram na loja escolhida. A pasta de downloads do app
     /// fica de fora (os arquivos dela ja sao da biblioteca).
     func importFolder(_ url: URL, store: String) async {
-        guard let db else { return }
+        guard let db, !refuseIfRestoring("Importar pasta") else { return }
         let skip = [booksFolder.settings.root]
         await withBusy("import") {
             do {
@@ -1000,7 +1100,7 @@ final class LibraryModel {
 
     /// Pedidos da Fanatical (token da janela de login em Ajustes → Contas).
     func syncFanatical() async {
-        guard let db else { return }
+        guard let db, !refuseIfRestoring("Fanatical") else { return }
         guard let token = Fanatical.token else {
             alertTitle = "Fanatical"
             alertMessage = "Entre na sua conta da Fanatical em Ajustes → Contas (⌘,)."
@@ -1024,7 +1124,7 @@ final class LibraryModel {
     }
 
     func syncHumble() async {
-        guard let db else { return }
+        guard let db, !refuseIfRestoring("Sincronizar") else { return }
         await withBusy("sync") {
             do {
                 let r = try await db.syncHumbleAuto()
@@ -1157,6 +1257,7 @@ final class LibraryModel {
     /// `items`: lote escolhido (pendentes/selecionados) — tambem no
     /// processo separado, dentro do guarda (`--enrich-items`).
     func enrich(items: [Int64]? = nil) {
+        if refuseIfRestoring("Completar dados") { return }
         guard db != nil, enrichTask == nil, !enrichRunning,
               !enrichChildRunning else { return }
         if let st = EnrichJob.read(), EnrichJob.alive(st.pid) {
@@ -1318,7 +1419,7 @@ final class LibraryModel {
     /// Varre as pastas com livros configuradas (Ajustes → Geral) e vincula
     /// tudo que casar por md5 — o item atual atualiza via dataVersion.
     func linkConfiguredFolders() async {
-        guard let db else { return }
+        guard let db, !refuseIfRestoring("Pastas com livros") else { return }
         let folders = SearchFolders.all
         guard !folders.isEmpty else {
             alertTitle = "Vinculação"
@@ -1382,6 +1483,7 @@ final class LibraryModel {
     /// sobrescrever com "Sem resultado").
     @discardableResult
     func enrichItem(_ id: Int64) async -> Bool? {
+        if refuseIfRestoring("Completar dados") { return nil }
         // mesmo guard dos lotes: o retry solto rodava em paralelo com
         // enrichAll e nao marcava isBusy (botao seguia clicavel).
         // Sem alerta aqui era no-op mudo — o chamador trata nil como
@@ -1467,7 +1569,7 @@ final class LibraryModel {
     /// com a edicao, em segundo plano (~40 s por passada para 2 mil
     /// arquivos). O resultado vai pro aviso e, linha a linha, pro Registro.
     func auditFileISBNs() {
-        guard let db, !isbnAuditRunning else { return }
+        guard let db, !isbnAuditRunning, !refuseIfRestoring("Conferir ISBN") else { return }
         isbnAuditRunning = true
         Task {
             let (got, rows) = await Task.detached(priority: .utility) { () -> ((files: Int, added: Int, primaries: Int)?, [FileISBNCheck]) in
@@ -1585,6 +1687,7 @@ final class LibraryModel {
     func addManualBook(title: String, authors: [String], publisher: String?,
                        isbn13: String?, pubDate: String?, kind: String,
                        format: String?) async {
+        if refuseIfRestoring("Adicionar livro") { return }
         do {
             _ = try await db?.addManualBook(
                 title: title, authors: authors, publisher: publisher,

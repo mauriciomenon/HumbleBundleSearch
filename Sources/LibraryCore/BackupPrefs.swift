@@ -11,6 +11,8 @@ public enum BackupPrefs {
     public static let minFullKey = "backup.minFull"
     /// "AAAA-MM-DD" do ultimo aviso de copias acima do limite (um por dia).
     public static let lastOverWarnDayKey = "backup.lastOverWarnDay"
+    /// Resumo do que o limite apagou na ultima rotacao (app ou agente), ate o app avisar.
+    public static let lastLimitRemovedKey = "backup.lastLimitRemoved"
     /// Na copia diaria leve: marca que cover_blobs foi omitido (nao no banco principal).
     public static let coversOmittedKey = "backup.coversOmitted"
 
@@ -27,8 +29,9 @@ public enum BackupPrefs {
     public static var maxGB: Int { clamped(maxGBKey, 3, 1...50) }
     /// Mesmo GB do ByteCountFormatter .file (10^9), para a tela bater com a regra.
     public static var maxBytes: Int64 { Int64(maxGB) * 1_000_000_000 }
-    /// Completas que o limite nunca apaga (1…10); padrao 1.
-    public static var minFull: Int { clamped(minFullKey, 1, 1...10) }
+    /// Completas que o limite nunca apaga (1…10); padrao 1. Nunca acima de
+    /// keepFull: a rotacao ja apaga as completas alem dele.
+    public static var minFull: Int { min(clamped(minFullKey, 1, 1...10), keepFull) }
 
     private static func clamped(_ key: String, _ def: Int, _ range: ClosedRange<Int>) -> Int {
         let v = PrefStore.shared.get(key, as: Int.self) ?? def

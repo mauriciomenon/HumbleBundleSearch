@@ -3,7 +3,7 @@
 App macOS nativo (SwiftUI + SQLite) para pesquisar e gerenciar sua biblioteca
 de ebooks comprados no Humble Bundle — e outras lojas.
 
-**Versão atual: v1.5.0** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
+**Versão atual: v2.0.0** — [releases](https://github.com/mauriciomenon/HumbleBundleSearch/releases)
 
 ## O que faz
 
@@ -196,7 +196,7 @@ de ebooks comprados no Humble Bundle — e outras lojas.
 
 ## Requisitos
 
-- macOS 14+ (arm64)
+- macOS 15+ (arm64)
 - Swift 6.2+ toolchain (Xcode ou `xcode-select` CLT)
 - Sem Xcode project — 100% SwiftPM; única dependência: GRDB.swift
 
@@ -308,7 +308,7 @@ Sources/
     Enrichment.swift       # passos do enriquecimento (esqueleto, sinopse, autor…)
     MetadataSources.swift  # cadeia de fontes com fallback + Apple Books
     SourceArchive.swift    # respostas cruas das fontes guardadas no banco
-    Safeguards.swift       # guarda do enriquecimento + cópias diárias
+    Safeguards.swift       # guarda do enriquecimento + cópias completa/diária
     AutomationPrefs.swift  # chaves de tudo que roda sem clique
     Dedup.swift            # works/copies/merge/séries
     Stats.swift            # agregações p/ charts + canonicalPublisher
@@ -321,13 +321,14 @@ Sources/
     BookCoverExtractor.swift # capa embutida de EPUB/CBZ/PDF
     LocalFiles.swift       # pastas com livros + link por md5 (as 2 versões)
     LocalMetadata.swift    # metadados do próprio arquivo (OPF, ISBN do PDF)
-    Backups.swift          # cópias: listar, apagar, rotação
+    Backups.swift          # cópias: listar, apagar, rotação, limite de tamanho
+    BackupPrefs.swift      # intervalo, quantidades e limite das cópias
     GoogleBooksKey.swift   # teste real da chave do Google
     ReaderPaths.swift      # o que o leitor pode ler (sem sair da pasta)
     SearchHistory.swift    # histórico de buscas
   HumbleBundleSearch/   # SwiftUI (views, model, tema, leitor, login)
     Resources/foliate/  # foliate-js (leitor de EPUB/MOBI) + hbs-reader
-Tests/LibraryCoreTests/ # 169 testes (unidade, DBs in-memory/tmp)
+Tests/LibraryCoreTests/ # testes (unidade, DBs in-memory/tmp)
 Scripts/smoke.sh        # smoke da UI na janela real, numa cópia do banco
 ```
 
@@ -354,10 +355,21 @@ em `purchases.remote_payload`; o sync é incremental (pedido já baixado há
 <30 dias não é rebaixado). Respostas das fontes valem 180 dias (404: 30) —
 reprocessar com regra nova não volta à rede.
 
-**Durabilidade** — WAL com `synchronous=FULL` (fsync por commit). Cópia
-diária em `backups/` (7 + a primeira de cada mês) ao abrir o app e antes de cada
-enriquecimento; Ajustes → Cópias lista todas (tipo, data, tamanho), restaura
-e apaga; as de antes de migração/restauração ficam nas 3 mais recentes (restaurar espera um
+**Durabilidade** — WAL com `synchronous=FULL` (fsync por commit). Cópias
+em `backups/` ao abrir o app e antes de cada enriquecimento: uma **completa**
+(`completa-AAAA-MM-DD`, com as capas) a cada 7 dias, guardando as 2 últimas;
+nos outros dias uma **diária leve** (`library-AAAA-MM-DD`, só o catálogo, sem
+as capas), gravada só se o banco mudou, guardando 14 e a primeira de cada
+mês (até 6 meses). Restaurar uma diária mantém as capas atuais (vêm da
+cópia de antes de restaurar e da completa mais recente).
+As cópias têm limite de tamanho (padrão 3 GB, de 1 a 50): passando dele, saem
+primeiro as de segurança mais antigas, depois as diárias antigas e por fim as
+completas além do mínimo (padrão 1). A completa mais nova com capas nunca sai
+pelo limite. Acima do limite aparece um aviso em Ajustes → Backups, no rodapé
+e, no máximo uma vez por dia, num alerta. Intervalo, quantidades e limite
+ficam em Ajustes → Backups, que também lista todas (tipo, data, tamanho),
+restaura e apaga; as de antes de migração/restauração ficam nas 3 mais
+recentes, ou menos acima do limite de tamanho (restaurar espera um
 enriquecimento em andamento; cópia de esquema antigo é migrada). Todo
 enriquecimento que perder ou trocar dado bom (ISBN-13/10, autor, sinopse,
 edição, itens) é **desfeito sozinho** — só o que ELE gravou: triggers TEMP
@@ -374,8 +386,12 @@ vazia.
 `bash Scripts/smoke.sh` (o app percorre todas as telas sozinho e sai 0;
 crash = falha), depois `bash Scripts/install_app.sh` (fecha o app aberto,
 copia e confere a assinatura ao lado, manda o antigo para o Lixo e só então
-troca). O agente diário (`Scripts/install_sync_agent.sh`) roda o binário
-de `/Applications` — sem o app lá, o sync/enriquecimento diário não roda.
+troca). O agente diário roda o binário que estava aberto quando foi ligado:
+a chave em Ajustes → Automação usa o app em execução, e
+`Scripts/install_sync_agent.sh` usa o de `/Applications` (ou o do repo, se
+não houver). Ligue a chave a partir do app instalado em `/Applications`;
+ligada a partir de um build do repo, o agente roda esse build (e não roda
+enquanto `package_app.sh` o recria).
 Testar a interface numa cópia: `HBS_DB=<copia>.sqlite` (banco e opções ficam
 na cópia).
 
@@ -414,9 +430,10 @@ O mesmo conteúdo, escrito para quem usa o app, está no menu Ajuda (⌘?,
 - "Sair…" (Ajustes → Contas) apaga os dois.
 
 **Sessão do Safari (opcional)**
-- Com `auto.readSafariSession` ligado (padrão; Ajustes → Contas), o
-  app lê do `Cookies.binarycookies` do Safari apenas o cookie do Humble.
-  Desligado, vale só o login pela janela do app.
+- Desligado por padrão e não recomendado (`auto.readSafariSession`,
+  Ajustes → Contas → Avançado). Ligado, quando a sessão expira, o app lê do
+  `Cookies.binarycookies` do Safari apenas o cookie do Humble. Desligado,
+  vale só o login pela janela do app.
 
 **Chave do Google Books**
 - Fica no Keychain (conta `google_books_key`), ou na variável de ambiente

@@ -490,7 +490,7 @@ extension LibraryDatabase {
         do { try await refresh(key); return false }
         catch DownloadError.noSession { return true }
         catch {
-            Log.write("download", "nao renovou o pedido \(key): \(error.localizedDescription)")
+            Log.write("download", "nao renovou o pedido \(Redact.gamekey(key)): \(error.localizedDescription)")
             return false
         }
     }
