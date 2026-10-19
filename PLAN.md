@@ -146,6 +146,12 @@ books_fts                                         -- FTS5: title+author+pub+isbn
   livros, licença GPL v2, Home com capas, estrelas (v25), colunas ocultáveis,
   Ajustes → Home, capas ruins recusadas. 248 testes.
 
+- [x] **C20** — v2.0.0 (17–19/10): inventário visual; cópias completa a cada X
+  dias + diária leve só do catálogo (28 MB, 0,1 s), limite de tamanho (3 GB)
+  com mínimo de completas e aviso; levantamento em 7 dimensões (38 achados,
+  conferidos um a um, todos corrigidos), revisado por red team, codex (2
+  passadas) e Cursor; ensaio numa cópia do banco real. 309 testes.
+
 ## Pendências (15/10)
 
 - [x] Livros sem capa com arquivo presente: era a capa aberta da gráfica (PDF em paisagem) recusada pela tela; EPUB/MOBI/CBZ agora vêm antes do PDF e o PDF em paisagem fica só com a capa (16/10). Limpeza de capas não remove mais a escolhida à mão
@@ -153,7 +159,7 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Google Play: criar cliente OAuth "App para computador", conectar e ajustar o mapeamento com a resposta real
 - [ ] Takeout: testar com exportação real
 - [x] Revisão externa de 97d7f58..HEAD (16/10, `.build/lwcr/run-review5.sh`: codex, codewhale, hermes, omp, CodeRabbit, Bito; cursor/gemini/pi sem cota). Corrigidos: crash "ISBN X (Y)", apagar fora da tela, filtro de estrelas das Obras, dedup Google Play, Takeout (RAM, reimport destrutivo, zumbi), capas na RAM, Home (formato no disco, homônimos), desfazer edition_isbns, v22 UNIQUE, reimport de pasta duplicando, OAuth (Keychain, cliente antes do login, desconectar durante login), teto de páginas sem log
-- [ ] Da revisão, em aberto (baixo): capa larga escolhida à mão aparece como selo na lista; filtros sem efeito em Extras; Kindle sem ZBOOK dá erro técnico; `defaultFile()` na main; capa de arquivo recusada é re-extraída a cada "Completar dados"
+- [ ] Da revisão, em aberto (baixo): capa larga escolhida à mão aparece como selo na lista; ~~filtros sem efeito em Extras~~ (v2.0.0); Kindle sem ZBOOK dá erro técnico; `defaultFile()` na main; capa de arquivo recusada é re-extraída a cada "Completar dados"
 - Rejeitados: `availableData` truncar (em pipe ele bloqueia até EOF); `NSImage(size: .zero)` (zero = tamanho em pixels); ".." no ContentID do Kobo (bloqueio proposital); ISBN do nome do arquivo (só preenche edição sem ISBN, origem "arquivo"); SQLite fora do actor (GRDB serializa); achados do Bito só em testes
 - [x] Capas ruins no banco real: o app refaz sozinho ao abrir (uma vez por versão da regra, cópia `pre-capas-*` antes). Rodou em 16/10: 6 de 6 trocadas pela capa do próprio arquivo
 - [x] Interface (16/10): Baixar livros embutido; abas BUNDLES/COMPRAS; lojas A→Z/Z→A; barra superior na ordem pedida; Livros por loja em meia largura acima da Saúde; "pdf 2" exibido como PDF e arquivo repetido como nome2.pdf; Filtrar sem a cor do tema na setinha
@@ -164,14 +170,18 @@ books_fts                                         -- FTS5: title+author+pub+isbn
 - [ ] Kindle novo (ZBOOK) e prévia do Kobo validados só com dados sintéticos (capa do Kobo pelo ImageId feita em 16/10, formato do CDN visto no calibre-web)
 - [x] Livro do Takeout + API aparecia duas vezes: junta por ISBN com título igual ou pela chave título+autor (16/10)
 - [x] ISBN do corpo do EPUB: descartado (16/10). Nos 4 EPUBs sem ISBN, o corpo só traz ISBN de OUTROS livros ("Other books you may enjoy" da Packt) ou nenhum; ler o corpo gravaria ISBN errado
-- [ ] Inventário visual: Estatísticas, Extras, Ajustes e Baixar livros revistos em c4e949f; falta Pesquisa
-- [ ] Da validação multi-modelo de 16/10 (rev6), em aberto (médio/baixo): Takeout (metadados + arquivos do mesmo livro) vira duas compras; dedup Google Play com Takeout sem ISBN e dois volumes de mesmo título; importar pasta reaproveita item quando o EPUB novo tem ISBN conflitante; COMPRAS ignora os filtros da lista; Fanatical confiável pelo prefixo do gamekey e não pelo host; `load()` do reparo de capas concorrente com o `load()` inicial; leitura da rede byte a byte (CPU em corpo grande) e sem prazo total
+- [ ] Inventário visual: Estatísticas, Extras, Ajustes e Baixar livros revistos em c4e949f; falta Pesquisa e os temas escuro/texto grande
+- [ ] Da revisão da 2.0 (baixo, aceito): ATTACH das fontes de capa em leitura-escrita (outro processo apagando a fonte no instante do ATTACH cria arquivo vazio); agente `--sync` faz cópia diária sem o lock da restauração (corrida antiga, só entre processos)
+- [ ] Da validação multi-modelo de 16/10 (rev6), em aberto (médio/baixo): Takeout (metadados + arquivos do mesmo livro) vira duas compras; dedup Google Play com Takeout sem ISBN e dois volumes de mesmo título; importar pasta reaproveita item quando o EPUB novo tem ISBN conflitante; ~~COMPRAS ignora os filtros da lista~~ (v2.0.0, Extras/pedido filtram); Fanatical confiável pelo prefixo do gamekey e não pelo host; `load()` do reparo de capas concorrente com o `load()` inicial; leitura da rede byte a byte (CPU em corpo grande) e sem prazo total
 
 ## Releases
 
-- **v2.0.0 (não liberada)** — cópias completa a cada X dias + diária leve
-  sem capas, configuráveis; limite de tamanho das cópias (padrão 3 GB) com
-  mínimo de completas e aviso; ordenar em Obras e na Home; inventário visual.
+- **v2.0.0** — cópias completa a cada X dias + diária leve só do catálogo
+  (sem capas), configuráveis; limite de tamanho (padrão 3 GB) com mínimo de
+  completas e aviso quando apaga; restauração exclusiva que preserva capas e
+  a política de cópias; guarda do "Completar dados" sem copiar as capas;
+  ordenar em Obras e na Home; aba Backups; leitor não abre zip/rar; gamekey
+  fora do log; filtros em Extras; macOS 15+.
 - **v1.5.0** — Home com capas e estrelas; avaliações; Fanatical e Google
   Play (API e Takeout), Kobo/Kindle/Apple Books; Baixar livros embutido na
   janela; abas Bundles/Compras; capas tiradas do arquivo mais confiáveis

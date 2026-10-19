@@ -10,3 +10,7 @@ build/
 Icon.icns
 Icon.iconset/
 .clawness/
+
+# arquivos locais de agentes de IA (nao versionar)
+AGENTS.md
+.codewhale/
