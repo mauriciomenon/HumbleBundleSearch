@@ -9,8 +9,25 @@ build/
 # ícone gerado
 Icon.icns
 Icon.iconset/
-.clawness/
 
-# arquivos locais de agentes de IA (nao versionar)
+# agentes de IA e ferramentas locais: nunca versionar
+CLAUDE.md
+CLAUDE.local.md
 AGENTS.md
+GEMINI.md
+.claude/
+.clawness/
 .codewhale/
+.codex/
+.cursor/
+.cursorrules
+.gemini/
+.remember/
+.serena/
+.aider*
+.windsurf/
+.continue/
+.kiro/
+.video-creater-work/
+videos/
+scratch-audit/
